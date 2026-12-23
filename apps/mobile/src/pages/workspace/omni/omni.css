@@ -127,7 +127,7 @@
   )
   and (background: color-mix(in srgb, currentColor, transparent)) {
   .omni-header::before {
-    background: color-mix(in srgb, var(--surface-canvas) 74%, transparent);
+    background: color-mix(in srgb, var(--surface-canvas) 58%, transparent);
     -webkit-backdrop-filter: blur(14px) saturate(125%);
     backdrop-filter: blur(14px) saturate(125%);
   }
@@ -1223,14 +1223,17 @@
   box-shadow: none;
 }
 
-.omni-workspace .omni-directory-controls .omni-attachment-link {
+.omni-workspace
+  .omni-directory-controls
+  :is(.omni-add-project-link, .omni-attachment-link) {
   flex: none;
   justify-content: center;
   width: 28px;
   padding: 0;
 }
 
-.omni-workspace .omni-attachment-link[aria-disabled='true'] {
+.omni-workspace
+  :is(.omni-add-project-link, .omni-attachment-link)[aria-disabled='true'] {
   opacity: 0.65;
 }
 

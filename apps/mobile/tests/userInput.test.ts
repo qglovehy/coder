@@ -192,7 +192,8 @@ for (const platform of ['h5', 'app'] as const) {
         const skip = find(
           root,
           (element) =>
-            element.type === 'button' && element.props.class === 'skip-button',
+            element.type === 'button' &&
+            String(element.props.class).split(' ').includes('skip-button'),
         )!
 
         ;(skip.props.onClick as () => void)()
@@ -348,7 +349,7 @@ test('会话卡片点选立即发送，禁用期间不发送，不默认提交�
 
   assert.equal(option.props['aria-pressed'], true)
 
-  assert.ok(String(option.props.class).includes('selected'))
+  assert.ok(String(option.props.class).includes('workspace-selection-surface'))
 
   assert.ok(
     find(option, (element) =>

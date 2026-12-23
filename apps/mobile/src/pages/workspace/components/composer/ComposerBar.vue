@@ -80,6 +80,7 @@ interface ComposerProps {
   stopAvailable?: boolean
   stopping: boolean
   sending: boolean
+  awaitingReply?: boolean
   modelDisabled?: boolean
   modelSaving?: boolean
   modelDefault?: { modelId: string; effort: string; name: string }
@@ -225,7 +226,7 @@ const queueEntries = computed(() => {
 })
 const showSteerAll = computed(
   () =>
-    queueEntries.value.length > 0 &&
+    queueEntries.value.length > 1 &&
     props.busy &&
     (props.steeringAll || (props.canSteer && queueEntries.value.some(canSteerQueuedPrompt))),
 )
@@ -735,6 +736,47 @@ const submitDisabled = computed(
   () =>
     submitUnavailable.value || sendAfterSpeech.value || !hasSubmitContent.value,
 )
+const submitLoading = computed(
+  () =>
+    sendAfterSpeech.value ||
+    (props.awaitingReply === true && (props.sending || !hasSubmitContent.value)),
+)
+const showStop = computed(
+  () =>
+    !sendAfterSpeech.value &&
+    (props.awaitingReply && submitLoading.value
+      ? props.stopAvailable
+      : (props.busy && !hasSubmitContent.value) ||
+        (props.stopAvailable &&
+          (!hasSubmitContent.value ||
+            (props.disabled && !props.submittingGuidance)))),
+)
+const actionDisabled = computed(() =>
+  showStop.value
+    ? props.stopping || (props.sending && !props.awaitingReply)
+    : submitDisabled.value || submitLoading.value,
+)
+const actionLabel = computed(() => {
+  if (showStop.value) {
+    return '停止任务'
+  }
+
+  if (submitLoading.value) {
+    return '正在发送任务'
+  }
+
+  if (props.submittingGuidance) {
+    return '引导小R'
+  }
+
+  if (props.busy) {
+    return props.queueAvailable === false
+      ? '等待当前任务结束后发送'
+      : '加入待发送列表'
+  }
+
+  return '发送任务'
+})
 const screenshotUnavailable = computed(
   () =>
     props.textOnly ||
@@ -1404,50 +1446,31 @@ function onInput(event: Event) {
           </view>
 
           <button
-            v-if="
-              !sendAfterSpeech &&
-              ((busy && !hasSubmitContent) ||
-                (stopAvailable &&
-                  (!hasSubmitContent || (disabled && !submittingGuidance))))
-            "
             hover-class="none"
             class="submit-button"
             :class="{ 'liquid-glass': singleScreen && liquidGlass }"
             :role="singleScreen ? 'button' : undefined"
             :data-omni-keyboard="singleScreen ? '' : undefined"
             :data-tooltip="singleScreen ? '' : undefined"
-            :tabindex="singleScreen && !stopping && !sending ? 0 : undefined"
-            :aria-disabled="singleScreen ? stopping || sending : undefined"
-            :disabled="stopping || sending"
-            aria-label="停止任务"
-            @click="emit('stop')"
+            :tabindex="singleScreen && !actionDisabled ? 0 : undefined"
+            :aria-disabled="singleScreen ? actionDisabled : undefined"
+            :disabled="actionDisabled"
+            :aria-label="actionLabel"
+            :aria-busy="submitLoading ? 'true' : undefined"
+            @click="showStop ? emit('stop') : requestSend()"
           >
-            <AppIcon name="stop" :size="20" />
-          </button>
-
-          <button
-            v-else
-            hover-class="none"
-            class="submit-button"
-            :class="{ 'liquid-glass': singleScreen && liquidGlass }"
-            :role="singleScreen ? 'button' : undefined"
-            :data-omni-keyboard="singleScreen ? '' : undefined"
-            :data-tooltip="singleScreen ? '' : undefined"
-            :tabindex="singleScreen && !submitDisabled ? 0 : undefined"
-            :aria-disabled="singleScreen ? submitDisabled : undefined"
-            :disabled="submitDisabled"
-            :aria-label="
-              submittingGuidance
-                ? '引导小R'
-                : busy
-                  ? queueAvailable === false
-                    ? '等待当前任务结束后发送'
-                    : '加入待发送列表'
-                  : '发送任务'
-            "
-            @click="requestSend"
-          >
+            <view
+              v-if="submitLoading"
+              class="loading-orbit loading-orbit--inline submit-loading"
+              aria-hidden="true"
+            />
             <AppIcon
+              v-if="showStop"
+              name="stop"
+              :size="submitLoading ? 10 : 20"
+            />
+            <AppIcon
+              v-else-if="!submitLoading"
               :name="singleScreen ? 'arrow-up' : 'arrow'"
               :size="singleScreen ? 15 : 21"
             />
@@ -1689,6 +1712,7 @@ function onInput(event: Event) {
   filter: var(--icon-active-filter);
 }
 .submit-button {
+  position: relative;
   width: 30px;
   height: 30px;
   flex-shrink: 0;
@@ -1704,8 +1728,16 @@ function onInput(event: Event) {
 .submit-button :deep(.app-icon) {
   filter: var(--submit-icon-filter, var(--icon-inverse-filter));
 }
-.submit-button:disabled {
+.submit-button:disabled:not([aria-busy='true']) {
   opacity: 0.3;
+}
+.submit-button .submit-loading {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: transparent;
+  border-top-color: currentColor;
+  border-right-color: currentColor;
 }
 .composer-footnote {
   text-align: center;

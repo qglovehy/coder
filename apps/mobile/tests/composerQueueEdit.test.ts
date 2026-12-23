@@ -323,6 +323,13 @@ test('手机排队编辑回填后同步输入控件，连续编辑相同文字�
     ),
     { '../../../../components/AppIcon.vue': stub },
   )
+  const steerAllButton = compileComponent(
+    new URL(
+      '../src/pages/workspace/components/composer/QueueSteerAllButton.vue',
+      import.meta.url,
+    ),
+    { '@/components/AppIcon.vue': stub },
+  )
   const composer = compileComponent(
     new URL(
       '../src/pages/workspace/components/composer/ComposerBar.vue',
@@ -330,6 +337,7 @@ test('手机排队编辑回填后同步输入控件，连续编辑相同文字�
     ),
     {
       './PromptQueue.vue': queue,
+      './QueueSteerAllButton.vue': steerAllButton,
       './ComposerAttachmentMenu.vue': stub,
       '@/components/ModelControls.vue': stub,
       './PermissionControl.vue': stub,
@@ -367,6 +375,12 @@ test('手机排队编辑回填后同步输入控件，连续编辑相同文字�
   const steeringAll = ref(false)
   const input = ref<{ restoreInput: () => Promise<void> } | null>(null)
   const root = node('root')
+  /** 查找输入框上方的批量引导按钮。 */
+  const findSteerAll = () =>
+    find(root, (item) =>
+      String(item.props.class).split(' ').includes('composer-steer-all'),
+    )
+
   const app = renderer().createApp({
     render: () =>
       h(composer, {
@@ -504,8 +518,18 @@ test('手机排队编辑回填后同步输入控件，连续编辑相同文字�
 
     assert.deepEqual(remoteEvents, ['edit:remote', 'steer:remote'])
 
-    const toolbar = find(root, (item) => item.props.class === 'queue-toolbar')!
-    const sendAll = find(toolbar, 'button')!
+    assert.equal(findSteerAll(), undefined)
+
+    remoteEntries.value = [
+      ...remoteEntries.value,
+      { ...remoteEntries.value[0]!, id: 'second-remote', text: '第二条引导' },
+    ]
+
+    await nextTick()
+
+    const sendAll = findSteerAll()
+
+    assert.ok(sendAll)
 
     assert.ok(find(sendAll, (item) => item.text === '发送全部引导'))
 
@@ -516,6 +540,12 @@ test('手机排队编辑回填后同步输入控件，连续编辑相同文字�
     assert.deepEqual(remoteEvents, ['edit:remote', 'steer:remote', 'steer-all'])
 
     assert.equal(sendAll.props.disabled, true)
+
+    remoteEntries.value = remoteEntries.value.slice(1)
+
+    await nextTick()
+
+    assert.equal(findSteerAll(), undefined)
 
     assert.equal(
       find(root, (item) => item.props.class === 'queue-owner'),

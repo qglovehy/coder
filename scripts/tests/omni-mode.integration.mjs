@@ -1173,7 +1173,7 @@ test('全能模式保存选项、保留草稿、发送到选中项目并打开�
 
     assert.equal(await glass.locator('.omni-dock-button.liquid-glass').count(), 11)
 
-    assert.equal(await glass.locator('.omni-directory-controls .liquid-glass').count(), 2)
+    assert.equal(await glass.locator('.omni-directory-controls .liquid-glass').count(), 3)
 
     assert.match(await shadow(dock), new RegExp('inset'))
 
@@ -2266,7 +2266,7 @@ test('全能模式保存选项、保留草稿、发送到选中项目并打开�
     assert.deepEqual(errors, [])
   })
 
-  await t.test('运行中可查看当前目录和打开新聊天，新对话可以选目录', async () => {
+  await t.test('运行中可查看当前目录、所有项目和新聊天入口', async () => {
     for (const trigger of [directory, directoryLabel]) {
       await trigger.click()
 
@@ -2280,7 +2280,7 @@ test('全能模式保存选项、保留草稿、发送到选中项目并打开�
 
       assert.equal(
         await selectDirectory.locator('.omni-directory-list button').count(),
-        0,
+        projects.length,
       )
 
       await page.keyboard.press('Escape')

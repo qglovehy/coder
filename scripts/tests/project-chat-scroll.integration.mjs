@@ -353,7 +353,7 @@ test('项目会话接近底部时仍完整显示最终提醒卡片，翻历史�
 
   assert.equal(header.filter, 'blur(14px) saturate(1.25)')
 
-  assert.match(header.background, new RegExp('[,/]\\s*0\\.74\\s*\\)$'))
+  assert.match(header.background, new RegExp('[,/]\\s*0\\.58\\s*\\)$'))
 
   if (process.env.CODER_TEST_CHAT_SCREENSHOT) {
     await mkdir('.cache/omni-ui', { recursive: true })

@@ -1011,6 +1011,33 @@ const composerSubmitting = computed(
 const composerSending = computed(
   () => composerSubmitting.value || attachments.uploading.value,
 )
+const composerAwaitingReply = computed(() => {
+  if (!connected.value) {
+    return false
+  }
+
+  if (!threads.activeTurnId) {
+    return workspace.submitting.value || threads.sending
+  }
+
+  const turn = threads.current?.turns.find(
+    ({ id }) => id === threads.activeTurnId,
+  )
+
+  return (
+    !threads.opening &&
+    !threads.compacting &&
+    !threads.questions.length &&
+    !approvals.queue.length &&
+    !turn?.items.some(({ type, text, presentation }) => {
+      if (type === 'agentMessage' || type === 'reasoning') {
+        return Boolean(text.trim() || presentation)
+      }
+
+      return type !== 'userMessage' && type !== 'retry'
+    })
+  )
+})
 const omniCaptureDisabled = computed(() =>
   omniAssistant.value
     ? !connected.value ||
@@ -1913,7 +1940,6 @@ const omniNewChatUnavailable = computed(
 )
 const omniProjectUnavailable = computed(
   () =>
-    omniInThread.value ||
     omniNewThreadUnavailable.value ||
     (omniAssistant.value && !assistant.state.value),
 )
@@ -2084,11 +2110,11 @@ async function moveProjectDraftToAssistant() {
   return true
 }
 
-/** 选择新任务的目录，保留已经输入的文字和附件。
+/** 打开所选项目的新会话草稿，保留原会话和未发送内容。
  * @param projectId 选中的已保存项目。
  */
 async function chooseOmniProject(projectId: string) {
-  if (omniProjectUnavailable.value) {
+  if (appLock.locked || omniProjectUnavailable.value) {
     return
   }
 
@@ -2096,10 +2122,14 @@ async function chooseOmniProject(projectId: string) {
     return
   }
 
+  const inThread = omniInThread.value
+
   omniAutoSelectionPending.value = false
 
   if (assistantSupported.value && projectId === assistantWorkProject.id) {
-    if (
+    if (inThread) {
+      assistant.newSession()
+    } else if (
       !threads.current &&
       !assistant.draft.value &&
       !assistant.attachments.files.value.length
@@ -2145,7 +2175,7 @@ async function chooseOmniProject(projectId: string) {
       await workspace.newThread(
         projectId === assistantWorkProject.id ? null : projectId,
         false,
-        !switchingFromAssistant && !threads.current,
+        !inThread && !switchingFromAssistant && !threads.current,
       )
     ) {
       if (!omniActive.value || context !== preferences.agentContext) {
@@ -2153,6 +2183,7 @@ async function chooseOmniProject(projectId: string) {
       }
 
       if (
+        !inThread &&
         switchingFromAssistant &&
         session === assistant.session.value &&
         !draft.value &&
@@ -3859,6 +3890,11 @@ async function resetUsage() {
             :name="omniProjectName"
             :path="omniPath"
             :capture-disabled="omniCaptureDisabled"
+            :project-selection-available="
+              projectSelectionAvailable && !workspace.submitting.value
+            "
+            :project-picking="projectPicker.nativePicking.value"
+            @select-project="projectPicker.open(true)"
             @attach="assistant.attachments.pick('file')"
             @directory="
               omniPanel = omniPanel === 'directory' ? null : 'directory'
@@ -4102,7 +4138,9 @@ async function resetUsage() {
           (!composerInputDisabled || (omniActive && omniNeedsAccess)) &&
           !threads.current?.archived
         "
-        :sending="composerSending || (omniActive && workspace.submitting.value)"
+        :sending="composerSending || workspace.submitting.value"
+        :awaiting-reply="composerAwaitingReply"
+        :stop-available="Boolean(threads.activeTurnId)"
         :stopping="threads.interrupting"
         :models="models"
         :model-catalog="
@@ -4223,9 +4261,14 @@ async function resetUsage() {
         :name="omniProjectName"
         :path="omniPath"
         :capture-disabled="omniCaptureDisabled"
+        :project-selection-available="
+          projectSelectionAvailable && !workspace.submitting.value
+        "
+        :project-picking="projectPicker.nativePicking.value"
         :needs-access="omniNeedsAccess"
         :login="omniLogin"
         @click="dismissOmniProgressOnContentClick"
+        @select-project="projectPicker.open(true)"
         @attach="attachments.pick('file')"
         @directory="omniPanel = omniPanel === 'directory' ? null : 'directory'"
         @access="omniLogin ? (omniLogin = false) : (omniPanel = 'models')"

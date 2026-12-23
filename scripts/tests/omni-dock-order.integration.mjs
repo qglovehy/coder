@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { chromium } from 'playwright-core'
 
@@ -1226,6 +1227,488 @@ test('知识库列表滚动、实时搜索和整行预览', async (t) => {
   await page.getByRole('region', { name: '最近资料' }).waitFor()
 })
 
+test('运行中从工作目录进入同一项目或其他项目的新会话，原任务继续运行', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 786 },
+    reducedMotion: 'reduce',
+  })
+
+  page.setDefaultTimeout(20000)
+  const current = { id: 'fixture', name: '当前项目', path: 'D:/fixture', runningThreadIds: ['running'] }
+  const others = Array.from({ length: 15 }, (_, index) => ({
+    id: 'project-' + index,
+    name: '项目 ' + index,
+    path: 'D:/project-' + index,
+  }))
+  const target = others.at(-1)
+  const { actions } = await connectFixture(page, false, 'glass', true, {
+    'project.list': [current, ...others],
+    'thread.resume': {
+      thread: {
+        id: 'running',
+        projectId: current.id,
+        name: '运行中的原会话',
+        running: true,
+        turns: [{ id: 'turn', status: 'inProgress', items: [] }],
+      },
+      activeTurnId: 'turn',
+      approvals: [],
+    },
+  })
+
+  await page.goto(origin, { timeout: 90000 })
+
+  const progress = page.getByRole('button', { name: '会话进展', exact: true })
+  const heading = page.locator('.omni-thread-heading')
+  const directory = page.getByRole('button', { name: '查看工作目录' })
+  const menu = page.locator('.omni-directory-menu')
+  const projects = menu.locator('.omni-directory-list')
+  const composer = page.locator('.single-screen-composer textarea:visible')
+
+  for (const project of [current, target]) {
+    await progress.click()
+
+    await page.locator('.omni-task').first().click()
+
+    await heading.getByText('运行中的原会话').waitFor()
+
+    if (project === current) {
+      await composer.fill('保留原会话草稿')
+    } else {
+      assert.equal(await composer.inputValue(), '保留原会话草稿')
+
+      await page.setViewportSize({ width: 390, height: 760 })
+    }
+
+    await directory.click()
+
+    await menu.locator('.omni-directory-current').getByText(current.path).waitFor()
+
+    assert.equal(await projects.getByRole('button').count(), others.length + 2)
+
+    assert.equal(await projects.evaluate((list) => list.previousElementSibling.classList.contains('omni-directory-current') && list.nextElementSibling.classList.contains('omni-directory-chat')), true)
+
+    await projects.getByRole('button', { name: project.name, exact: true }).click()
+
+    await menu.waitFor({ state: 'hidden' })
+
+    await heading.waitFor({ state: 'hidden' })
+
+    await directory.getByText(project.name, { exact: true }).waitFor()
+
+    assert.equal(await composer.inputValue(), '')
+  }
+
+  assert.equal(actions.includes('turn.interrupt'), false)
+
+  assert.equal(actions.includes('thread.start'), false)
+
+  await progress.click()
+
+  await page.locator('.omni-task').first().click()
+
+  await heading.getByText('运行中的原会话').waitFor()
+
+  assert.equal(await composer.inputValue(), '保留原会话草稿')
+})
+
+test('全能模式附件旁的加号复用电脑目录选择，取消保留会话，确认添加项目', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 786 },
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CodeRDesktop/1',
+  })
+
+  page.setDefaultTimeout(20000)
+  const selection = Promise.withResolvers()
+  const project = { id: 'added-project', name: '新项目', path: 'D:/added-project' }
+  const added = []
+  let directoryRequests = 0
+
+  await connectFixture(page, false, 'glass', true, {
+    'thread.resume': {
+      thread: {
+        id: 'running',
+        projectId: 'fixture',
+        name: '原项目会话',
+        running: true,
+        turns: [{ id: 'turn', status: 'inProgress', items: [] }],
+      },
+      activeTurnId: 'turn',
+      approvals: [],
+    },
+    'directory.select': () => {
+      directoryRequests++
+
+      return directoryRequests === 1 ? selection.promise : project
+    },
+    'project.add': (request) => {
+      added.push(request)
+
+      return project
+    },
+  })
+
+  await page.goto(origin, { timeout: 90000 })
+
+  await page.getByRole('button', { name: '会话进展', exact: true }).click()
+
+  await page.locator('.omni-task').first().click()
+
+  const heading = page.locator('.omni-thread-heading')
+  const controls = page.locator('.omni-directory-controls:visible')
+  const add = controls.locator('.omni-add-project-link')
+
+  await heading.getByText('原项目会话').waitFor()
+
+  assert.equal(await add.getAttribute('aria-label'), '添加项目')
+
+  assert.equal(
+    await add.evaluate((button) => button.nextElementSibling?.getAttribute('aria-label')),
+    '附件',
+  )
+
+  await add.click()
+
+  try {
+    await add.locator('.loading-orbit').waitFor()
+
+    assert.equal(await add.getAttribute('aria-disabled'), 'true')
+  } finally {
+    selection.resolve(null)
+  }
+
+  await add.locator('.loading-orbit').waitFor({ state: 'detached' })
+
+  await heading.getByText('原项目会话').waitFor()
+
+  assert.equal(added.length, 0)
+
+  await add.click()
+
+  await controls.getByRole('button', { name: '查看工作目录' }).getByText(project.name).waitFor()
+
+  assert.deepEqual(added, [{ name: project.name, path: project.path }])
+
+  assert.equal(directoryRequests, 2)
+})
+
+test('会话询问切换特效时更新卡片和按钮，文字输入保持透明并能提交', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 786 },
+    reducedMotion: 'reduce',
+  })
+
+  page.setDefaultTimeout(20000)
+  const threadId = 'running'
+  const projectId = 'fixture'
+  const turnId = 'asking'
+  const question = {
+    id: 'question',
+    threadId,
+    turnId,
+    itemId: 'question-item',
+    questions: [{
+      id: 'q',
+      question: '希望怎样输出？',
+      options: [{ label: '简短回复' }, { label: '详细说明' }],
+    }],
+  }
+  const answers = []
+
+  await connectFixture(page, false, 'default', true, {
+    'thread.resume': {
+      thread: {
+        id: threadId,
+        projectId,
+        name: '询问测试',
+        running: true,
+        turns: [{ id: turnId, status: 'inProgress', items: [] }],
+      },
+      activeTurnId: turnId,
+      approvals: [],
+      questions: [question],
+    },
+    'input.response': (request) => {
+      answers.push(request)
+
+      return {}
+    },
+  })
+
+  await page.goto(origin, { timeout: 90000 })
+
+  await page.getByRole('button', { name: '会话进展', exact: true }).click()
+
+  await page.locator('.omni-task').first().click()
+
+  const card = page.getByLabel('会话内回答问题')
+  const input = card.locator('.question-input input')
+  const send = card.getByText('发送', { exact: true })
+  const openSettings = page.getByRole('button', { name: '打开设置', exact: true })
+  const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  const effects = settings.getByRole('group', { name: '特效效果' })
+
+  await input.fill('保留这条自定义回答')
+
+  const surfaces = () => card.evaluate((element) => {
+    const style = (selector) => getComputedStyle(element.querySelector(selector))
+    const controls = ['.question-option', '.skip-button', '.answer-button']
+
+    return {
+      border: getComputedStyle(element).borderTopWidth,
+      layer: style('.workspace-surface-layer').display,
+      filter: style('.workspace-surface-layer').backdropFilter,
+      buttons: controls.map((selector) => style(selector).backdropFilter),
+      sendBackground: style('.answer-button').backgroundImage,
+      inputBackgrounds: ['.question-input', '.question-input input'].map(
+        (selector) => style(selector).backgroundColor,
+      ),
+    }
+  })
+  const plain = await surfaces()
+
+  assert.equal(plain.layer, 'none')
+
+  assert.deepEqual(plain.buttons, ['none', 'none', 'none'])
+
+  let glassImage
+
+  for (const [name, filter] of [
+    ['柔光磨砂', 'blur(8px) saturate(1.5)'],
+    ['玻璃质感', 'blur(16px) saturate(1.8)'],
+    ['晶莹玻璃', 'blur(16px) saturate(1.8)'],
+  ]) {
+    await openSettings.click()
+
+    await effects.getByRole('button', { name, exact: true }).click()
+
+    await effects.getByRole('button', { name, exact: true, pressed: true }).waitFor()
+
+    await page.keyboard.press('Escape')
+
+    await settings.waitFor({ state: 'hidden' })
+
+    await page.waitForFunction(
+      (value) => {
+        const layer = document.querySelector('.input-card .workspace-surface-layer')
+
+        return layer && getComputedStyle(layer).backdropFilter === value
+      },
+      filter,
+    )
+
+    const result = await surfaces()
+
+    assert.equal(result.filter, filter, name)
+
+    assert.deepEqual(result.buttons, [filter, filter, filter], name)
+
+    assert.equal(result.border, '0px', name)
+
+    assert.deepEqual(result.inputBackgrounds, ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], name)
+
+    assert.equal(await input.inputValue(), '保留这条自定义回答')
+
+    if (name === '玻璃质感') {
+      glassImage = result.sendBackground
+    } else if (name === '晶莹玻璃') {
+      assert.notEqual(result.sendBackground, glassImage)
+    }
+  }
+
+  await page.setViewportSize({ width: 390, height: 760 })
+  const [cardBox, inputBox, sendBox] = await Promise.all([
+    card.boundingBox(),
+    input.boundingBox(),
+    send.boundingBox(),
+  ])
+
+  assert.ok(cardBox && inputBox && sendBox)
+
+  assert.ok(inputBox.width > 80 && inputBox.x + inputBox.width <= sendBox.x)
+
+  assert.ok(sendBox.x + sendBox.width <= cardBox.x + cardBox.width)
+
+  await send.click()
+
+  await card.waitFor({ state: 'detached' })
+
+  assert.deepEqual(answers.map(({ answers }) => answers), [
+    { q: { answers: ['保留这条自定义回答'] } },
+  ])
+})
+
+test('发送按钮持续加载到首段模型输出，等待时仍可停止', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1366, height: 786 } })
+
+  page.setDefaultTimeout(20000)
+  const project = {
+    id: 'assistant-workspace',
+    name: '小R工作目录',
+    path: 'D:/fixture',
+  }
+  const thread = {
+    id: 'slow-chat',
+    projectId: project.id,
+    name: '新会话',
+    turns: [],
+  }
+  const firstStart = Promise.withResolvers()
+  const sent = []
+  const interrupted = []
+  const { event } = await connectFixture(page, false, 'default', false, {
+    'project.list': [project],
+    'project.chat': project,
+    'thread.start': thread,
+    'turn.start': async ({ text }) => {
+      sent.push(text)
+
+      if (sent.length === 1) {
+        await firstStart.promise
+      }
+
+      return { id: 'turn-' + sent.length, status: 'inProgress', items: [] }
+    },
+    'turn.interrupt': (request) => {
+      interrupted.push(request)
+
+      event('turn.completed', {
+        threadId: thread.id,
+        turn: { id: request.turnId, status: 'interrupted', items: [] },
+      })
+    },
+  })
+
+  await page.goto(origin, { timeout: 90000 })
+  const input = page.locator('.single-screen-composer textarea:visible')
+  const button = page.locator('.single-screen-composer .submit-button:visible')
+  const spinner = button.locator('.submit-loading')
+
+  await input.fill('等候首段输出')
+
+  await button.click()
+
+  try {
+    await button.and(page.getByRole('button', { name: '正在发送任务' })).waitFor()
+
+    await spinner.waitFor()
+
+    assert.equal(await button.isDisabled(), true)
+  } finally {
+    firstStart.resolve()
+  }
+
+  await button.and(page.getByRole('button', { name: '停止任务' })).waitFor()
+
+  await spinner.waitFor()
+
+  await delay(5100)
+
+  assert.equal(await spinner.isVisible(), true)
+
+  assert.equal(
+    await spinner.evaluate((element) => getComputedStyle(element).animationName),
+    'spin',
+  )
+
+  assert.equal(await button.isEnabled(), true)
+
+  event('turn.item', {
+    threadId: thread.id,
+    turnId: 'turn-1',
+    item: { id: 'reply', type: 'agentMessage', text: '' },
+  })
+
+  const chat = page.locator('.chat-viewport:visible')
+
+  await chat.getByText('等候首段输出', { exact: true }).waitFor()
+
+  assert.equal(await spinner.isVisible(), true)
+
+  event('turn.delta', {
+    threadId: thread.id,
+    turnId: 'turn-1',
+    itemId: 'reply',
+    type: 'agentMessage',
+    delta: '模型开始输出',
+  })
+
+  await chat.getByText('模型开始输出', { exact: true }).waitFor()
+
+  await spinner.waitFor({ state: 'detached' })
+
+  assert.equal(await button.getAttribute('aria-label'), '停止任务')
+
+  event('turn.completed', {
+    threadId: thread.id,
+    turn: { id: 'turn-1', status: 'completed', items: [] },
+  })
+
+  await input.fill('在首段输出前停止')
+
+  await button.and(page.getByRole('button', { name: '发送任务' })).click()
+
+  await button.and(page.getByRole('button', { name: '停止任务' })).waitFor()
+
+  await spinner.waitFor()
+
+  await button.click()
+
+  await button.and(page.getByRole('button', { name: '发送任务' })).waitFor()
+
+  await spinner.waitFor({ state: 'detached' })
+
+  await input.fill('首段输出前请求失败')
+
+  await button.click()
+
+  await spinner.waitFor()
+
+  event('turn.completed', {
+    threadId: thread.id,
+    turn: {
+      id: 'turn-3',
+      status: 'failed',
+      error: '模型请求失败',
+      items: [],
+    },
+  })
+
+  await chat.getByText('模型请求失败', { exact: true }).waitFor()
+
+  await spinner.waitFor({ state: 'detached' })
+
+  assert.deepEqual(sent, [
+    '等候首段输出',
+    '在首段输出前停止',
+    '首段输出前请求失败',
+  ])
+
+  assert.deepEqual(interrupted, [
+    { threadId: thread.id, projectId: project.id, turnId: 'turn-2' },
+  ])
+})
+
 test('发送全部引导在文件变更一行，右边与队列对齐', async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CODER_TEST_CHROME,
@@ -1244,6 +1727,7 @@ test('发送全部引导在文件变更一行，右边与队列对齐', async (t
   const projectId = 'fixture'
   const turnId = 'active-turn'
   const sent = []
+  const finishSecond = Promise.withResolvers()
   const entries = ['第一条引导', '第二条引导'].map((text, index) => ({
     id: 'guidance-' + index,
     threadId,
@@ -1300,8 +1784,12 @@ test('发送全部引导在文件变更一行，右边与队列对齐', async (t
         acceptedIds: entries.map(({ id }) => id),
       },
     },
-    'promptQueue.steer': (request) => {
+    'promptQueue.steer': async (request) => {
       sent.push(request)
+
+      if (sent.length === 2) {
+        await finishSecond.promise
+      }
 
       return {
         threadId,
@@ -1413,6 +1901,18 @@ test('发送全部引导在文件变更一行，右边与队列对齐', async (t
   await fileChanges.click()
 
   await send.click()
+
+  try {
+    await queue
+      .getByText('第一条引导', { exact: true })
+      .waitFor({ state: 'detached' })
+
+    await queue.getByText('第二条引导', { exact: true }).waitFor()
+
+    assert.equal(await page.locator('.queue-steer-all').count(), 0)
+  } finally {
+    finishSecond.resolve()
+  }
 
   await queue.waitFor({ state: 'hidden' })
 

@@ -600,7 +600,7 @@ watch(
         </view>
         <AppIcon name="check" :size="14" />
       </view>
-      <text v-else-if="!projects.length" class="omni-menu-note">
+      <text v-if="!projects.length" class="omni-menu-note">
         暂无可选项目
       </text>
       <view v-else class="omni-directory-list">
@@ -609,6 +609,7 @@ watch(
           :key="project.id"
           class="omni-menu-row"
           :class="
+            !inThread &&
             project.id === projectId &&
             'workspace-surface-control workspace-selection-surface'
           "
@@ -617,10 +618,10 @@ watch(
           :tabindex="projectDisabled || projectChanging ? -1 : 0"
           :aria-disabled="projectDisabled || projectChanging"
           hover-class="none"
-          :aria-pressed="project.id === projectId"
+          :aria-pressed="!inThread && project.id === projectId"
           :disabled="projectDisabled || projectChanging"
           @click="
-            project.id === projectId
+            !inThread && project.id === projectId
               ? (panel = null)
               : emit('project', project.id)
           "
@@ -632,7 +633,11 @@ watch(
           />
           <AppIcon v-else name="folder" :size="15" />
           <text class="ellipsis">{{ project.name }}</text>
-          <AppIcon v-if="project.id === projectId" name="check" :size="13" />
+          <AppIcon
+            v-if="!inThread && project.id === projectId"
+            name="check"
+            :size="13"
+          />
         </button>
       </view>
       <button

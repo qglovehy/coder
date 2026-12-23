@@ -162,7 +162,7 @@ function skip() {
       <button
         v-if="collapsed"
         hover-class="none"
-        class="card-expand"
+        class="card-expand workspace-surface-control"
         @click="collapsed = false"
       >
         展开回答
@@ -171,7 +171,7 @@ function skip() {
       <button
         v-else
         hover-class="none"
-        class="card-close"
+        class="card-close workspace-surface-control"
         aria-label="收起问题"
         @click="collapsed = true"
       >
@@ -197,8 +197,10 @@ function skip() {
         >
           <button
             hover-class="none"
-            class="question-option"
-            :class="{ selected: isSelected(question.id, option.label) }"
+            class="question-option workspace-surface-control"
+            :class="{
+              'workspace-selection-surface': isSelected(question.id, option.label),
+            }"
             :aria-pressed="isSelected(question.id, option.label)"
             :disabled="disabled || sending"
             @click="choose(question.id, option.label)"
@@ -233,7 +235,7 @@ function skip() {
           >
             <button
               hover-class="none"
-              class="option-action"
+              class="option-action workspace-surface-control"
               :aria-label="'加入引导队列：' + option.label"
               data-tooltip="加入引导队列"
               :disabled="disabled || sending"
@@ -244,7 +246,7 @@ function skip() {
 
             <button
               hover-class="none"
-              class="option-action"
+              class="option-action workspace-surface-control"
               :aria-label="'立即发送：' + option.label"
               data-tooltip="立即发送；任务运行中直接引导"
               :disabled="disabled || sending"
@@ -274,7 +276,7 @@ function skip() {
         <view v-if="request.questions.length === 1" class="card-actions">
           <button
             hover-class="none"
-            class="skip-button"
+            class="skip-button workspace-surface-control"
             :disabled="disabled || sending"
             @click="skip"
           >
@@ -283,7 +285,7 @@ function skip() {
 
           <button
             hover-class="none"
-            class="answer-button"
+            class="answer-button primary-button"
             :disabled="!complete || disabled || sending"
             @click="submit"
           >
@@ -299,7 +301,7 @@ function skip() {
     >
       <button
         hover-class="none"
-        class="skip-button"
+        class="skip-button workspace-surface-control"
         :disabled="disabled || sending"
         @click="skip"
       >
@@ -308,7 +310,7 @@ function skip() {
 
       <button
         hover-class="none"
-        class="answer-button"
+        class="answer-button primary-button"
         :disabled="!complete || disabled || sending"
         @click="submit"
       >
@@ -380,10 +382,6 @@ function skip() {
   border-radius: var(--radius-10);
   color: var(--neutral-bb);
 }
-.question-option.selected {
-  background: var(--neutral-2b);
-  box-shadow: inset 0 0 0 1px var(--neutral-aa);
-}
 .option-selected {
   flex-shrink: 0;
   color: var(--neutral-ee);
@@ -403,27 +401,20 @@ function skip() {
   color: var(--neutral-ee);
   font-size: 13px;
 }
-.answer-button {
+.question-input,
+.question-input :deep(.uni-input-input) {
+  background: transparent;
+  border: 0;
+}
+.answer-button.primary-button {
   padding: 5px 10px;
-  border: 1px solid var(--neutral-e4);
   border-radius: var(--radius-18);
-  background: var(--neutral-e4);
-  color: var(--surface-panel);
   font-size: 13px;
-  transition:
-    background-color 150ms ease,
-    border-color 150ms ease;
 }
-.answer-button:not(:disabled):is(:hover, :active) {
-  border-color: var(--neutral-ff);
-  background: var(--neutral-ff);
-  color: var(--surface-panel);
+:global(.omni-effects) .answer-button.primary-button:not([disabled]):hover {
+  background-color: var(--liquid-glass-fill);
 }
-.answer-button:disabled {
-  --button-color: var(--neutral-aa);
-  border-color: var(--neutral-62);
-}
-button:disabled {
+.input-card button:is(:disabled, [disabled]) {
   opacity: 0.4;
 }
 .card-header,
@@ -461,6 +452,7 @@ button:disabled {
   padding: 0;
 }
 .card-expand {
+  padding: 4px 8px;
   color: var(--neutral-bb);
   font-size: 13px;
 }

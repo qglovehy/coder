@@ -409,7 +409,7 @@ uni-button.liquid-glass,
   background: transparent;
 }
 
-/* 弹窗和浮层的圆角边缘由材质层绘制。 */
+/* 弹窗、浮层与询问卡片的圆角边缘由材质层绘制。 */
 .workspace.omni-effects
   .workspace-surface:is(
     .dialog-backdrop .dialog-surface,
@@ -419,7 +419,8 @@ uni-button.liquid-glass,
     .model-settings-panel,
     .quota-popover,
     .context-popover,
-    .single-screen-details
+    .single-screen-details,
+    .input-card
   ) {
   border: 0;
 }

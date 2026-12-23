@@ -1,0 +1,31 @@
+{
+  "name": "pc-agent",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "tsx --experimental-sqlite --import ./tests/setup.ts --test --test-concurrency=4 tests/*.test.ts",
+    "start:deepseek": "tsx src/deepseek/main.ts",
+    "test:deepseek": "tsx --import ./tests/setup.ts --test tests/deepseek*.test.ts",
+    "claude:login": "tsx src/claude/login.ts",
+    "test:claude": "tsx --import ./tests/setup.ts --test tests/claude*.test.ts",
+    "start:grok": "tsx src/grok/main.ts",
+    "test:grok": "tsx --import ./tests/setup.ts --test tests/grok*.test.ts"
+  },
+  "dependencies": {
+    "@coder/mixed-answer": "file:../../packages/mixed-answer",
+    "@coder/protocol": "file:../../packages/protocol",
+    "@coder/rag": "file:../../packages/rag",
+    "archiver": "7.0.1",
+    "cheerio": "^1.2.0",
+    "markdown-it": "^14.1.0",
+    "nodemailer": "^10.0.13",
+    "tsx": "^4.20.0",
+    "undici": "^7.30.0",
+    "ws": "^8.18.0",
+    "yaml": "1.10.3"
+  },
+  "devDependencies": {
+    "@huggingface/transformers": "3.8.1",
+    "@types/markdown-it": "^14.1.2"
+  }
+}

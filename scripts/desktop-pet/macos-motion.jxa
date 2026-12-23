@@ -1,0 +1,65 @@
+/** Play a compositor-driven value animation.
+ * @param layer Layer to animate.
+ * @param path Core Animation property key.
+ * @param values Values at normalized keyframes.
+ * @param times Normalized positions within the duration.
+ * @param seconds Playback time in seconds.
+ * @param once Finish after one cycle.
+ */
+function animate(layer, path, values, times, seconds, once) {
+  var animation = $.CAKeyframeAnimation.animationWithKeyPath(path)
+  var ease = $.CAMediaTimingFunction.functionWithName('easeInEaseOut')
+  animation.values = $(values)
+  animation.keyTimes = $(times)
+  animation.timingFunctions = $(times.slice(1).map(function () { return ease }))
+  animation.duration = seconds
+  animation.repeatCount = once ? 0 : 1000000
+  layer.addAnimationForKey(animation, path)
+}
+
+/** Play equally spaced profile keyframes.
+ * @param layer Layer driven by Core Animation.
+ * @param path Core Animation property key.
+ * @param values Shared pose values.
+ * @param profile Pose duration and repeat mode.
+ */
+function animateMacPose(layer, path, values, profile) {
+  var times = values.map(function (_, i) { return i / (values.length - 1) })
+  animate(layer, path, values, times, profile.seconds, Boolean(profile.once))
+}
+
+/** Drive normalized movement separately from its visual overlays.
+ * @param layer Native body layer.
+ * @param profile Shared pose configuration.
+ * @param ratio Current logical size multiplier.
+ * @param moving Whether to interpolate body motion.
+ */
+function setMacBodyMotion(layer, profile, ratio, moving) {
+  layer.removeAllAnimations
+  var tilt = Array.isArray(profile.tilt) ? profile.tilt[0] : profile.tilt
+  layer.setValueForKeyPath($(moving || profile.bedding ? -(tilt || 0) * Math.PI / 180 : 0), 'transform.rotation.z')
+  if (!moving) { return }
+  animateMacPose(layer, 'transform.translation.y', profile.lift.map(function (offset) { return offset * ratio }), profile)
+  if (Array.isArray(profile.tilt)) {
+    animateMacPose(layer, 'transform.rotation.z', profile.tilt.map(function (degrees) { return -degrees * Math.PI / 180 }), profile)
+  }
+  if (profile.sway) {
+    animateMacPose(layer, 'transform.translation.x', profile.sway.map(function (offset) { return offset * ratio }), profile)
+  }
+}
+
+/** Apply the built-in arm tracks to the layered sprite.
+ * @param arms Native left and right sprite layers.
+ * @param profile Active shared motion profile.
+ * @param ratio Current logical size.
+ * @param moving Whether the built-in arms should animate.
+ */
+function setMacArms(arms, profile, ratio, moving) {
+  for (var side of ['left', 'right']) {
+    var layer = arms[side]
+    layer.removeAllAnimations
+    if (!moving) { continue }
+    var track = profile.arms[side]
+    animateMacPose(layer, 'transform.rotation.z', track.angle.map(function (degrees) { return -degrees * Math.PI / 180 }), profile)
+  }
+}

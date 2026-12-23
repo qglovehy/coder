@@ -1,0 +1,20 @@
+{
+  "pages": [
+    {
+      "path": "pages/workspace/index",
+      "style": {
+        "navigationStyle": "custom",
+        "disableScroll": true,
+        "app-plus": {
+          "softinputMode": "adjustResize"
+        }
+      }
+    }
+  ],
+  "globalStyle": {
+    "backgroundColor": "@backgroundColor",
+    "backgroundColorContent": "@backgroundColor",
+    "navigationBarBackgroundColor": "@navigationBarBackgroundColor",
+    "navigationBarTextStyle": "@navigationBarTextStyle"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@coder/plugin-ui",
+  "version": "0.1.0",
+  "private": true,
+  "peerDependencies": {
+    "vue": "3.4.21"
+  },
+  "exports": {
+    ".": "./src/PluginOutlet.vue"
+  }
+}

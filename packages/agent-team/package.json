@@ -1,0 +1,16 @@
+{
+  "name": "@coder/agent-team",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "node --import tsx --experimental-test-coverage --test-coverage-include=src/**/*.ts --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "5.6.3"
+  }
+}

@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#111111" />
+    <script id="startup-mode">
+      ;(() => {
+        let mode = 'dark'
+
+        try {
+          // 启动器端口会变化，首帧先复用工作台共享的主题模式。
+          mode =
+            new RegExp(
+              '(?:^|;\\s*)coder-theme=(dark|light|system)(?:;|$)',
+            ).exec(document.cookie)?.[1] || mode
+        } catch {
+          // Cookie 不可用时继续读取当前端口的本地偏好。
+        }
+
+        try {
+          let preferences = JSON.parse(
+            localStorage.getItem('coder:preferences:v1') || '{}',
+          )
+
+          // 兼容旧版 uni-app 对字符串偏好的存储封装。
+          if (preferences?.type === 'string') {
+            preferences = JSON.parse(preferences.data)
+          }
+
+          const saved = preferences?.themeMode
+
+          if (['dark', 'light', 'system'].includes(saved)) {
+            mode = saved
+          }
+        } catch {
+          // 偏好缺失、损坏或存储不可用时保留共享主题。
+        }
+
+        document.documentElement.dataset.theme =
+          mode === 'system'
+            ? window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light'
+            : mode
+
+        try {
+          document.cookie =
+            'coder-theme=' +
+            mode +
+            '; Path=/; Max-Age=31536000; SameSite=Strict'
+        } catch {
+          // 禁用 Cookie 时仍正确绘制本页。
+        }
+      })()
+    </script>
+    <style id="startup-theme">
+      :root,
+      page {
+        --radius-scale: 1;
+        --radius-none: 0px;
+        --radius-1: calc(1px * var(--radius-scale));
+        --radius-2: calc(2px * var(--radius-scale));
+        --radius-3: calc(3px * var(--radius-scale));
+        --radius-4: calc(4px * var(--radius-scale));
+        --radius-5: calc(5px * var(--radius-scale));
+        --radius-6: calc(6px * var(--radius-scale));
+        --radius-7: calc(7px * var(--radius-scale));
+        --radius-8: calc(8px * var(--radius-scale));
+        --radius-9: calc(9px * var(--radius-scale));
+        --radius-10: calc(10px * var(--radius-scale));
+        --radius-11: calc(11px * var(--radius-scale));
+        --radius-12: calc(12px * var(--radius-scale));
+        --radius-13: calc(13px * var(--radius-scale));
+        --radius-14: calc(14px * var(--radius-scale));
+        --radius-16: calc(16px * var(--radius-scale));
+        --radius-17: calc(17px * var(--radius-scale));
+        --radius-18: calc(18px * var(--radius-scale));
+        --radius-20: calc(20px * var(--radius-scale));
+        --radius-22: calc(22px * var(--radius-scale));
+        --radius-23: calc(23px * var(--radius-scale));
+        --radius-pill: 9999px;
+        --radius-circle: 50%;
+      }
+
+      :root {
+        --startup-background: #111111;
+        --startup-text: #e8e8e8;
+        --startup-muted: #888;
+      }
+      :root[data-theme='light'] {
+        --startup-background: #ffffff;
+        --startup-text: #171717;
+        --startup-muted: #777777;
+      }
+    </style>
+    <style>
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background: var(--surface-canvas, var(--startup-background));
+      }
+      #startup-cover {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: var(--surface-canvas, var(--startup-background));
+        color: var(--neutral-e8, var(--startup-text));
+        font-family: sans-serif;
+        text-align: center;
+        transition: opacity 180ms ease;
+      }
+      #startup-cover.leaving {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .startup-content {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+      .startup-logo {
+        display: block;
+        width: min(224px, 56vw, 56vh);
+        height: auto;
+        aspect-ratio: 1;
+        filter: brightness(0) invert(1);
+      }
+      :root[data-theme='light'] .startup-logo {
+        filter: brightness(0);
+      }
+      #startup-detail {
+        color: var(--neutral-88, var(--startup-muted));
+        font-size: 14px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #startup-cover {
+          transition: none;
+        }
+      }
+    </style>
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="48x48"
+      href="./static/favicon-48.png"
+    />
+    <title>CodeR</title>
+  </head>
+  <body>
+    <div
+      id="startup-cover"
+      role="status"
+      aria-label="CodeR 正在加载"
+      aria-live="polite"
+      aria-busy="true"
+    >
+      <div class="startup-content">
+        <img
+          class="startup-logo"
+          src="./static/coder-logo.svg"
+          width="224"
+          height="224"
+          alt=""
+          aria-hidden="true"
+        />
+        <span id="startup-detail">正在完成最后准备…</span>
+        <noscript>工作台需要启用 JavaScript。</noscript>
+      </div>
+    </div>
+    <div id="app"></div>
+    <script>
+      ;(() => {
+        const cover = document.getElementById('startup-cover')
+        const detail = document.getElementById('startup-detail')
+        const failed = () => {
+          clearTimeout(slowTimer)
+
+          cover.dataset.state = 'failed'
+
+          cover.setAttribute('aria-busy', 'false')
+
+          detail.textContent = '工作台加载失败。'
+        }
+        const ready = () => {
+          clearTimeout(slowTimer)
+
+          window.removeEventListener('error', failed, true)
+
+          window.removeEventListener('unhandledrejection', failed)
+
+          window.removeEventListener('coder:page-ready', ready)
+
+          cover.setAttribute('aria-busy', 'false')
+
+          if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            cover.remove()
+
+            return
+          }
+
+          let removalTimer = 0
+          const remove = () => {
+            clearTimeout(removalTimer)
+
+            cover.removeEventListener('transitionend', transitioned)
+
+            cover.remove()
+          }
+          const transitioned = (event) => {
+            if (event.target === cover && event.propertyName === 'opacity') {
+              remove()
+            }
+          }
+
+          cover.addEventListener('transitionend', transitioned)
+
+          cover.setAttribute('aria-hidden', 'true')
+
+          cover.inert = true
+
+          cover.classList.add('leaving')
+
+          // 后台标签页可能不触发过渡结束事件，仍保证遮罩及时清理。
+          removalTimer = setTimeout(remove, 240)
+        }
+        const slowTimer = setTimeout(() => {
+          cover.dataset.state = 'slow'
+
+          cover.setAttribute('aria-busy', 'false')
+
+          detail.textContent = '工作台加载时间较长，请继续等待。'
+        }, 6000)
+
+        window.addEventListener('error', failed, true)
+
+        window.addEventListener('unhandledrejection', failed)
+
+        window.addEventListener('coder:page-ready', ready, { once: true })
+      })()
+    </script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

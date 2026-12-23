@@ -1,0 +1,33 @@
+name: coder
+services:
+  coder:
+    image: ${CODER_IMAGE:?请先运行 sh install.sh}
+    restart: unless-stopped
+    stop_grace_period: 45s
+    ports:
+      - '${CODER_BIND:-0.0.0.0}:${CODER_PORT:-9006}:9006'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    environment:
+      CODER_HOST_PROXY: ${CODER_HOST_PROXY-http://host.docker.internal:7890}
+      CODER_HOST_PROJECTS: ${CODER_HOST_PROJECTS:-}
+      CODER_WEB_UNINSTALL: ${CODER_UNINSTALL_REQUEST:+1}
+    volumes:
+      - configuration:/home/node/.coder
+      - program:/home/node/application
+      - projects:/home/node/projects
+      - '${CODER_HOST_PROJECTS:-projects}:/home/node/${CODER_HOST_PROJECTS:+server-projects}${CODER_HOST_PROJECTS:-projects}'
+      - /proc:/host/proc:ro
+      - /etc/os-release:/host/os-release:ro
+      - '${CODER_UNINSTALL_REQUEST:-/dev/null}:/run/coder-uninstall/request'
+      - '${CODER_UNINSTALL_STATUS:-/dev/null}:/run/coder-uninstall/status:ro'
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: local
+volumes:
+  configuration:
+  program:
+    external: true
+    name: ${CODER_APPLICATION_VOLUME:-${COMPOSE_PROJECT_NAME:-coder}_application}
+  projects:

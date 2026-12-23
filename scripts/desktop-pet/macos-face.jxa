@@ -1,0 +1,59 @@
+/** Create scalable visor paths separate from the sprite artwork.
+ * @param parent Native body layer.
+ */
+function createMacFace(parent) {
+  var root = $.CALayer.layer
+  parent.addSublayer(root)
+  var eyes = $.CAShapeLayer.layer
+  var mouth = $.CAShapeLayer.layer
+  for (var part of [eyes, mouth]) {
+    part.lineCap = 'round'
+    part.lineJoin = 'round'
+    part.fillColor = $.NSColor.clearColor.CGColor
+    root.addSublayer(part)
+  }
+  return { root: root, eyes: eyes, mouth: mouth }
+}
+
+/** Convert the shared path coordinates to an AppKit layer's upward Y axis.
+ * @param commands Commands from the built-in expression catalogue.
+ * @param width Horizontal scale.
+ * @param height Vertical scale.
+ * @param baseline Local path coordinate system height.
+ */
+function macExpressionPath(commands, width, height, baseline) {
+  var path = $.CGPathCreateMutable()
+  for (var part of commands) {
+    var x = part[1] * width
+    var y = (baseline - part[2]) * height
+    switch (part[0]) {
+      case 'M': $.CGPathMoveToPoint(path, null, x, y); break
+      case 'L': $.CGPathAddLineToPoint(path, null, x, y); break
+      case 'Q': $.CGPathAddQuadCurveToPoint(path, null, x, y, part[3] * width, (baseline - part[4]) * height); break
+      case 'Z': $.CGPathCloseSubpath(path); break
+    }
+  }
+  return path
+}
+
+/** Apply one expression and optionally blink using Core Animation.
+ * @param face Independent facial layers.
+ * @param expression Shared pose-linked expression.
+ * @param ratio Current native window scale.
+ * @param blink Whether the blink animation is enabled.
+ */
+function setMacFace(face, expression, ratio, blink) {
+  var width = ratio
+  face.root.frame = $.NSMakeRect(0, 0, 128 * ratio, 128 * ratio)
+  face.eyes.frame = $.NSMakeRect(0, (128 - 47 - 19) * ratio, 128 * ratio, 19 * ratio)
+  face.mouth.frame = face.root.bounds
+  face.eyes.path = macExpressionPath(expression.eyes, width, ratio, 19)
+  face.mouth.path = macExpressionPath(expression.mouth, width, ratio, 128)
+  face.eyes.lineWidth = expression.eyeWidth * ratio
+  face.mouth.lineWidth = 2.65 * ratio
+  face.mouth.fillColor = expression.filled ? face.mouth.strokeColor : $.NSColor.clearColor.CGColor
+  face.eyes.removeAllAnimations
+  if (blink && expression.blink) {
+    animate(face.eyes, 'transform.scale.y', [1, 1, 0.14, 1], [0, 0.943, 0.967, 1], 4.24, false)
+  }
+}

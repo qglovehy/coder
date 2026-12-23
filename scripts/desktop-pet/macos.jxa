@@ -1,0 +1,505 @@
+ObjC.import('AppKit')
+ObjC.import('QuartzCore')
+ObjC.import('CoreGraphics')
+ObjC.import('SystemConfiguration')
+ObjC.bindFunction('flock', ['int', ['int', 'int']])
+ObjC.bindFunction('SCDynamicStoreCreate', ['id', ['id', 'id', 'id', 'id']])
+ObjC.bindFunction('SCDynamicStoreCopyMultiple', ['id', ['id', 'id', 'id']])
+
+/** Read a private UTF-8 snapshot.
+ * @param path an agent or window settings file.
+ */
+function readSnapshot(path) {
+  try {
+    var text = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, $())
+    return JSON.parse(ObjC.unwrap(text))
+  } catch (error) {
+    return null
+  }
+}
+
+/** Turn a validated #RRGGBB desktop preference into a native brush.
+ * @param hex six-digit sRGB color.
+ */
+function colorFor(hex) {
+  return $.NSColor.colorWithSRGBRedGreenBlueAlpha(
+    parseInt(hex.slice(1, 3), 16) / 255,
+    parseInt(hex.slice(3, 5), 16) / 255,
+    parseInt(hex.slice(5, 7), 16) / 255,
+    1
+  )
+}
+
+/** Keep the entire pet frame in a display's visible area.
+ * @param x requested left edge in desktop points.
+ * @param y requested bottom edge in desktop points.
+ * @param size pet frame dimensions.
+ * @param work display's visible frame.
+ */
+function clampMacPetOrigin(x, y, size, work) {
+  return $.NSMakePoint(
+    Math.max(work.origin.x, Math.min(x, work.origin.x + work.size.width - size.width)),
+    Math.max(work.origin.y, Math.min(y, work.origin.y + work.size.height - size.height))
+  )
+}
+
+/** Find the display under the pointer, including menu bar and Dock areas.
+ * @param cursor mouse location in desktop points.
+ * @param fallback current display when the pointer is between screens.
+ */
+function macPetDragScreen(cursor, fallback) {
+  var screens = $.NSScreen.screens
+  for (var i = 0; i < screens.count; i++) {
+    var screen = screens.objectAtIndex(i)
+    var frame = screen.frame
+    if (cursor.x >= frame.origin.x && cursor.x < frame.origin.x + frame.size.width &&
+        cursor.y >= frame.origin.y && cursor.y < frame.origin.y + frame.size.height) {
+      return screen
+    }
+  }
+  return fallback
+}
+
+/** Sample cached default-route state on the existing window timer.
+ * @param state Last sample time, missed samples and current warning state.
+ * @param now Current time in milliseconds.
+ */
+function updateMacPetNetwork(state, now) {
+  if (now < state.nextSampleAt) { return false }
+  state.nextSampleAt = now + 30000
+  var keys = ['State:/Network/Global/IPv4', 'State:/Network/Global/IPv6']
+  var missingRoute = false
+  try {
+    if (!state.store || state.store.isNil()) {
+      state.store = $.SCDynamicStoreCreate($(), $('CodeRDesktopPet'), $(), $())
+    }
+    var result = state.store && !state.store.isNil()
+      ? $.SCDynamicStoreCopyMultiple(state.store, $(keys), $())
+      : null
+    if (result && !result.isNil()) {
+      try {
+        var network = ObjC.deepUnwrap(result)
+        missingRoute = keys.every(function (key) {
+          return !network[key] || !network[key].PrimaryInterface
+        })
+      } finally { $.CFRelease(result) }
+    }
+  } catch (error) {
+    missingRoute = false
+  }
+  state.misses = missingRoute ? Math.min(state.misses + 1, 2) : 0
+  var offline = state.misses >= 2
+  var changed = state.offline !== offline
+  state.offline = offline
+  return changed
+}
+
+/** Create the nonactivating desktop pet and synchronize its appearance.
+ * @param args private configuration directory and bundled asset directory.
+ */
+function run(args) {
+  var directory = args[0]
+  var assets = args[1]
+  var settingsPath = directory + '/desktop-pet-settings.json'
+  var windowPath = directory + '/desktop-pet-window.json'
+  var statePath = directory + '/desktop-pet-state.json'
+  var initial = readSnapshot(settingsPath)
+  if (!initial || initial.enabled !== true) { return }
+  var motions = readSnapshot(assets + '/motions.json')
+  var expressions = readSnapshot(assets + '/faces.json')
+  var lightPaths = readSnapshot(assets + '/lights.json')
+  var fireAsset = readSnapshot(assets + '/fire.json')
+  var accessoryAsset = readSnapshot(assets + '/accessories.json')
+  if (!motions || !expressions) { throw new Error('Missing desktop pet motion or face profiles') }
+  var lock = $.NSFileHandle.fileHandleForUpdatingAtPath(directory + '/desktop-pet.lock')
+  if (lock.isNil()) { throw new Error('Could not open desktop pet lock') }
+  if ($.flock(lock.fileDescriptor, 6) !== 0) { lock.closeFile; return }
+
+  var app = $.NSApplication.sharedApplication
+  app.setActivationPolicy(1)
+  var screen = $.NSScreen.mainScreen
+  if (!screen || screen.isNil()) { throw new Error('No active macOS desktop') }
+  var panel = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(0, 0, 136, 152), 128, 2, false)
+  panel.title = 'CodeR · 小码'
+  panel.opaque = false
+  panel.backgroundColor = $.NSColor.clearColor
+  panel.hidesOnDeactivate = false
+  panel.hasShadow = false
+  panel.floatingPanel = true
+  panel.level = 3
+  panel.collectionBehavior = 1 | 256
+  var dragCursor = null
+  var dragging = false
+  var doubleClick = false
+  var previousClick = false
+  var menuAction = null
+  var menuErrorUntil = 0
+  var stretchUntil = 0
+  var menuController
+  ObjC.registerSubclass({
+    name: 'CodeRDesktopPetDragView',
+    superclass: 'NSView',
+    methods: {
+      'acceptsFirstMouse:': { types: ['bool', ['id']], implementation: function () { return true } },
+      'mouseDown:': { types: ['void', ['id']], implementation: function (event) {
+        dragCursor = $.NSEvent.mouseLocation
+        doubleClick = event.clickCount === 2 && previousClick
+        previousClick = false
+      } },
+      'mouseDragged:': { types: ['void', ['id']], implementation: function () {
+        if (!dragCursor) { return }
+        var cursor = $.NSEvent.mouseLocation
+        if (!dragging) {
+          if (Math.abs(cursor.x - dragCursor.x) < 4 && Math.abs(cursor.y - dragCursor.y) < 4) { return }
+          dragging = true
+          stretchUntil = 0
+        }
+        var previous = dragCursor
+        dragCursor = cursor
+        var frame = panel.frame
+        var work = macPetDragScreen(cursor, currentDisplay()).visibleFrame
+        panel.setFrameOrigin(clampMacPetOrigin(frame.origin.x + cursor.x - previous.x,
+          frame.origin.y + cursor.y - previous.y, frame.size, work))
+      } },
+      'mouseUp:': { types: ['void', ['id']], implementation: function () {
+        if (!dragCursor) { return }
+        var open = !dragging && doubleClick
+        previousClick = !dragging && !open
+        dragCursor = null
+        dragging = false
+        if (open) { requestPetAction('workspace') }
+      } },
+      'rightMouseDown:': { types: ['void', ['id']], implementation: function () {} },
+      'rightMouseUp:': { types: ['void', ['id']], implementation: function () {
+        if (dragCursor) { return }
+        var cursor = $.NSEvent.mouseLocation
+        var config = readSnapshot(settingsPath)
+        var state = readSnapshot(statePath)
+        var count = state && Math.abs(Date.now() - state.at) < 5500 ? Number(state.pendingCount) || 0 : 0
+        menuController.open(count, !config || config.layer !== 'normal', cursor, macPetDragScreen(cursor, currentDisplay()).visibleFrame)
+      } }
+    }
+  })
+  var content = $.CodeRDesktopPetDragView.alloc.initWithFrame($.NSMakeRect(0, 0, 136, 152))
+  content.wantsLayer = true
+  panel.contentView = content
+
+  var body = $.CodeRDesktopPetDragView.alloc.initWithFrame($.NSMakeRect(4, 4, 128, 128))
+  body.wantsLayer = true
+  panel.contentView.addSubview(body)
+  menuController = createMacPetMenu(readSnapshot(assets + '/menu.json'), requestPetAction)
+
+  /** Send an action to the agent and trigger the same opening pose from either gesture.
+   * @param action Action ID from the shared desktop pet menu.
+   */
+  function requestPetAction(action) {
+    var now = Date.now()
+    if (action === 'workspace') {
+      if (now < stretchUntil || (menuAction && menuAction.action === 'workspace' && now - menuAction.at < 6500)) { return }
+      stretchUntil = now + motions.stretch.seconds * 1000
+    }
+    menuAction = { id: ObjC.unwrap($.NSUUID.UUID.UUIDString), action: action, at: now }
+    heartbeat = 0
+  }
+  var pillow = createMacAccessory(body.layer, accessoryAsset.pillow)
+  var picture = $.CALayer.layer
+  var bundled = readMacFrame(assets + '/xiaoma.png')
+  var torso = readMacFrame(assets + '/xiaoma-body.png')
+  picture.contents = bundled
+  picture.contentsGravity = 'resizeAspect'
+  picture.magnificationFilter = 'linear'
+  picture.minificationFilter = 'trilinear'
+  body.layer.addSublayer(picture)
+  var seams = createMacSeams(body.layer)
+  var arms = {}
+  var armLayers = []
+  var lights = [seams]
+  for (var side of ['left', 'right']) {
+    var left = side === 'left'
+    var joint = $.CALayer.layer
+    joint.anchorPoint = $.CGPointMake(left ? 0.67 : 0.28, 0.83)
+    body.layer.addSublayer(joint)
+    var image = createMacArm(joint, readMacFrame(assets + '/xiaoma-' + side + '-arm.png'), 0.5)
+    image.hidden = true
+    var strips = createMacSeams(joint)
+    arms[side] = joint
+    armLayers.push({ joint: joint, image: image, strips: strips, x: left ? 24 : 87,
+      width: left ? 16 : 17, paths: lightPaths[side + 'Arm'] })
+    lights.push(strips)
+  }
+  var core = createMacAccessory(body.layer, accessoryAsset.core)
+  var chargingBolt = createMacAccessory(body.layer, accessoryAsset.charging)
+  var blanket = createMacAccessory(body.layer, accessoryAsset.blanket)
+
+  var face = createMacFace(body.layer)
+  var fire = createMacFire(body.layer, fireAsset)
+  var water = $.CAShapeLayer.layer
+  water.strokeColor = colorFor('#94DBFF').CGColor
+  water.fillColor = $.NSColor.clearColor.CGColor
+  water.lineCap = 'round'
+  water.hidden = true
+  content.layer.addSublayer(water)
+
+  var badge = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, 74, 23))
+  badge.wantsLayer = true
+  badge.layer.backgroundColor = $.NSColor.colorWithSRGBRedGreenBlueAlpha(0.098, 0.137, 0.235, 0.94).CGColor
+  panel.contentView.addSubview(badge)
+  var light = $.CALayer.layer
+  badge.layer.addSublayer(light)
+  var label = $.NSTextField.labelWithString('')
+  label.textColor = colorFor('#F4FAFF')
+  label.alignment = 1
+  badge.addSubview(label)
+  var scale = ''
+  var color = ''
+  var glowColor = ''
+  var energyColor = ''
+  var opacity = 0
+  var skin = ''
+  var frameKey = ''
+  var activity = ''
+  var pose = ''
+  var cue = 0
+  var notice = ''
+  var runningCount = 0
+  var networkStatus = { nextSampleAt: 0, misses: 0, offline: false }
+  var revision = ''
+  var petName = '小码'
+  var effects = { glow: true, blink: true, motion: true }
+  var backing = 0
+  var heartbeat = 0
+  var ratio = 1
+  var timer
+
+  /** Resolve the current display, including when the old display has been disconnected. */
+  function currentDisplay() {
+    var currentScreen = panel.screen
+    return currentScreen.isNil() ? $.NSScreen.mainScreen : currentScreen
+  }
+
+  /** Place the pet within the current desktop work area and keep its source resolution. */
+  function layout() {
+    var frame = panel.frame
+    var work = (scale ? currentDisplay() : screen).visibleFrame
+    var width = 136 * ratio
+    var height = 152 * ratio
+    var x = scale ? frame.origin.x + frame.size.width - width : work.origin.x + work.size.width - width - 18
+    var y = scale ? frame.origin.y : work.origin.y + 13
+    var origin = clampMacPetOrigin(x, y, { width: width, height: height }, work)
+    panel.setFrameDisplay($.NSMakeRect(origin.x, origin.y, width, height), true)
+    body.frame = $.NSMakeRect(4 * ratio, 4 * ratio, 128 * ratio, 128 * ratio)
+    picture.frame = body.bounds
+    armLayers.forEach(function (arm) {
+      arm.joint.frame = $.NSMakeRect(arm.x * ratio, 23 * ratio, arm.width * ratio, 23 * ratio)
+      arm.image.frame = arm.strips.root.frame = arm.joint.bounds
+      layoutMacSeams(arm.strips, arm.paths, ratio, arm.x, 105)
+    })
+    seams.root.frame = body.bounds
+    layoutMacSeams(seams, lightPaths.body, ratio, 0, 128)
+    layoutMacFire(fire, fireAsset, ratio)
+    layoutMacAccessory(pillow, accessoryAsset.pillow, ratio)
+    layoutMacAccessory(core, accessoryAsset.core, ratio)
+    layoutMacAccessory(chargingBolt, accessoryAsset.charging, ratio)
+    layoutMacAccessory(blanket, accessoryAsset.blanket, ratio)
+    badge.layer.cornerRadius = 11.5 * ratio
+    light.frame = $.NSMakeRect(9 * ratio, 8.5 * ratio, 6 * ratio, 6 * ratio)
+    light.cornerRadius = 3 * ratio
+    label.font = $.NSFont.systemFontOfSizeWeight(11 * ratio, $.NSFontWeightSemibold)
+  }
+
+  /** Update the badge independently of the pose, including the active session count.
+   * @param state motion name from the shared profiles.
+   */
+  function setBadge(state) {
+    var message = networkStatus.offline ? '网络不可用' : notice === 'memoryHigh' ? '内存快满了' : motions[state].label || ''
+    if (!networkStatus.offline && state === 'working' && runningCount > 0) { message += ' +' + runningCount }
+    if (menuErrorUntil) { message = '操作失败，请重试' }
+    var badgeWidth = (message.length * 11 + 29) * ratio
+    badge.hidden = !message
+    badge.frame = $.NSMakeRect((136 * ratio - badgeWidth) / 2, 127 * ratio, badgeWidth, 23 * ratio)
+    label.frame = $.NSMakeRect(18 * ratio, 4 * ratio, badgeWidth - 26 * ratio, 15 * ratio)
+    label.stringValue = message
+    body.toolTip = message ? petName + ' · ' + message : petName
+  }
+
+  /** Apply the native animation and accessibility preference for the current task state.
+   * @param state motion name from the shared profiles.
+   */
+  function setActivity(state) {
+    var profile = motions[state]
+    body.alphaValue = profile.opacity || 1
+    var reduce = $.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion
+    var moving = !reduce && effects.motion
+    var rigged = moving && !skin && Boolean(profile.arms)
+    if (!skin) { picture.contents = rigged ? torso : bundled }
+    setMacBodyMotion(body.layer, profile, ratio, moving)
+    core.root.hidden = Boolean(skin)
+    pillow.root.hidden = blanket.root.hidden = Boolean(skin) || !profile.bedding
+    setMacArms(arms, profile, ratio, rigged)
+    armLayers.forEach(function (arm) { arm.image.hidden = !rigged })
+    setMacGlow(lights, profile, effects.glow, reduce, !skin)
+    setMacFire(fire, fireAsset, profile, moving && !skin)
+    setMacWater(water, ratio, profile.waves && effects.motion, moving)
+    setMacFace(face, expressions[state], ratio, effects.blink && !skin && !reduce)
+  }
+
+  /** Dispose the window when the shared settings switch is cleared. */
+  function stop() {
+    if (timer) { timer.invalidate }
+    menuController.close()
+    panel.orderOut($())
+    $.NSFileManager.defaultManager.removeItemAtPathError(windowPath, $())
+    app.terminate($())
+  }
+
+  /** Synchronize one settings and task snapshot without timing the animation frames. */
+  function update() {
+    var config = readSnapshot(settingsPath)
+    if (!config) { return }
+    if (config.enabled !== true) { stop(); return }
+    var nextScale = ['75', '100', '125', '150'].indexOf(config.scale) >= 0 ? config.scale : '100'
+    var nextColor = /^#[0-9A-F]{6}$/i.test(config.color) ? config.color : '#7CF5CA'
+    var nextGlowColor = /^#[0-9A-F]{6}$/i.test(config.glowColor) ? config.glowColor : '#83C4FF'
+    var nextOpacity = typeof config.opacity === 'number' && config.opacity >= 35 &&
+      config.opacity <= 100 && config.opacity % 5 === 0 ? config.opacity : 100
+    var nextSkin = /^[0-9a-f]{32}$/.test(config.skin) ? config.skin : ''
+    var skinChanged = nextSkin !== skin
+    var resized = nextScale !== scale || skinChanged
+    var recolored = nextColor !== color
+    var faded = nextOpacity !== opacity
+    var nextRevision = typeof config.revision === 'string' ? config.revision : ''
+    var nextName = typeof config.name === 'string' && config.name ? config.name : '小码'
+    var renamed = nextName !== petName
+    var nextEffects = {
+      glow: config.glowEnabled !== false,
+      blink: config.blinkEnabled !== false,
+      motion: config.motionEnabled !== false
+    }
+    var effectsChanged = Object.keys(nextEffects).some(function (key) { return nextEffects[key] !== effects[key] })
+    $.CATransaction.begin
+    $.CATransaction.setDisableActions(true)
+    try {
+      var now = Date.now()
+      var networkChanged = updateMacPetNetwork(networkStatus, now)
+      var snapshot = readSnapshot(statePath)
+      var previousMenuError = menuErrorUntil
+      if (menuAction && snapshot && snapshot.menuResult && snapshot.menuResult.id === menuAction.id) {
+        if (snapshot.menuResult.ok === false) { menuErrorUntil = now + 2800 }
+        menuAction = null
+      }
+      if (menuErrorUntil <= now) { menuErrorUntil = 0 }
+      var state = snapshot && Math.abs(now - snapshot.at) < 5500 &&
+        snapshot.activity !== 'stretch' && Object.prototype.hasOwnProperty.call(motions, snapshot.activity) ? snapshot.activity : 'offline'
+      var nextCue = state === 'offline' ? 0 : Number(snapshot.cue) || 0
+      var nextNotice = state !== 'offline' && snapshot.notice === 'memoryHigh' ? 'memoryHigh' : ''
+      var nextRunningCount = state === 'offline' ? 0 : Math.max(0, Number(snapshot.runningCount) || 0)
+      var powerCurrent = snapshot && Math.abs(now - snapshot.at) < 5500
+      var nextEnergy = powerCurrent && /^#[0-9A-F]{6}$/i.test(snapshot.energyColor) ? snapshot.energyColor : '#70839C'
+      if (nextEnergy !== energyColor) {
+        core.energy.fillColor = colorFor(nextEnergy).CGColor
+        energyColor = nextEnergy
+      }
+      chargingBolt.root.hidden = Boolean(nextSkin) || !powerCurrent || snapshot.charging !== true
+      if (nextRevision !== revision) {
+        panel.level = config.layer === 'normal' ? 0 : 3
+      }
+      if (renamed) {
+        petName = nextName
+        panel.title = 'CodeR · ' + petName
+      }
+      effects = nextEffects
+      if (skinChanged || state !== activity || effectsChanged) {
+        try {
+          var reduce = $.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion
+          var sprite = readMacTrack(directory, nextSkin, state, frameKey, effects.motion && !reduce, bundled)
+          if (sprite) {
+            picture.removeAllAnimations
+            picture.contents = sprite.first
+            face.root.hidden = Boolean(nextSkin)
+            if (sprite.animation) { picture.addAnimationForKey(sprite.animation, 'frames') }
+            frameKey = sprite.key
+          }
+        } catch (error) {
+          if (!panel.isVisible) { throw error }
+          return
+        }
+        skin = nextSkin
+      }
+      if (resized) {
+        ratio = Number(nextScale) / 100
+        layout()
+        scale = nextScale
+      } else if (!dragCursor) {
+        var frame = panel.frame
+        var origin = clampMacPetOrigin(frame.origin.x, frame.origin.y, frame.size, currentDisplay().visibleFrame)
+        if (origin.x !== frame.origin.x || origin.y !== frame.origin.y) {
+          panel.setFrameOrigin(origin)
+        }
+      }
+      if (recolored) {
+        var brush = colorFor(nextColor).CGColor
+        face.eyes.strokeColor = brush
+        face.mouth.strokeColor = brush
+        color = nextColor
+      }
+      if (nextGlowColor !== glowColor) {
+        setMacGlowColor(lights, light, colorFor(nextGlowColor))
+        glowColor = nextGlowColor
+      }
+      if (faded) {
+        panel.alphaValue = nextOpacity / 100
+        opacity = nextOpacity
+      }
+      if (backing !== panel.backingScaleFactor) {
+        backing = panel.backingScaleFactor
+        var lightLayers = lights.flatMap(function (group) {
+          return group.strokes.map(function (stroke) { return stroke.layer })
+        })
+        for (var layer of [light, picture, face.eyes, face.mouth, water].concat(armLayers.map(function (arm) { return arm.image }), lightLayers, fire.parts, core.parts, chargingBolt.parts, pillow.parts, blanket.parts)) {
+          layer.contentsScale = backing
+        }
+      }
+      if (state !== activity || resized || renamed || nextNotice !== notice || nextRunningCount !== runningCount || menuErrorUntil !== previousMenuError || networkChanged) {
+        notice = nextNotice
+        runningCount = nextRunningCount
+        setBadge(state)
+      }
+      var nextPose = effects.motion && now < stretchUntil &&
+        !$.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 'stretch' : state
+      if (nextPose !== pose || resized || recolored || renamed || (nextPose !== 'stretch' && nextCue !== cue) || effectsChanged) {
+        setActivity(nextPose)
+        if (nextPose === 'stretch' && pose !== 'stretch') {
+          stretchUntil = now + motions.stretch.seconds * 1000
+          if (menuAction && menuAction.action === 'workspace') { menuAction.stretchUntil = stretchUntil }
+        }
+        pose = nextPose
+        cue = nextCue
+      }
+      activity = state
+      if (panel.isVisible && (nextRevision !== revision || now - heartbeat >= 2000)) {
+        var record = JSON.stringify({ revision: nextRevision, at: now, menuAction: menuAction })
+        if ($(record).writeToFileAtomicallyEncodingError(windowPath, true, $.NSUTF8StringEncoding, $())) {
+          heartbeat = now
+          revision = nextRevision
+        }
+      }
+    } finally { $.CATransaction.commit }
+  }
+
+  ObjC.registerSubclass({
+    name: 'CodeRDesktopPetClock',
+    superclass: 'NSObject',
+    methods: { 'tick:': { types: ['void', ['id']], implementation: update } }
+  })
+  var clock = $.CodeRDesktopPetClock.alloc.init
+  try {
+    update()
+    panel.orderFrontRegardless
+    timer = $.NSTimer.timerWithTimeIntervalTargetSelectorUserInfoRepeats(0.25, clock, 'tick:', $(), true)
+    $.NSRunLoop.currentRunLoop.addTimerForMode(timer, $.NSDefaultRunLoopMode)
+    app.run
+  } finally {
+    if (networkStatus.store && !networkStatus.store.isNil()) { $.CFRelease(networkStatus.store) }
+    lock.closeFile
+  }
+}

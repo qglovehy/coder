@@ -1,0 +1,844 @@
+ObjC.import('AppKit')
+ObjC.import('ApplicationServices')
+ObjC.import('CoreGraphics')
+ObjC.import('Carbon')
+ObjC.bindFunction('flock', ['int', ['int', 'int']])
+// CFDictionary is toll-free bridged; returning id avoids exposing an opaque pointer to JXA.
+ObjC.bindFunction('CGSessionCopyCurrentDictionary', ['id', []])
+
+var permissions = { screenRecording: false, accessibility: false }
+var desktop = { accessible: false }
+var source
+var activityOverlay
+// Shared by the indicator and action processes; Quartz preserves this marker on posted events.
+var syntheticInputTag = 0x434f4452
+
+/** Bind screen-recording C APIs when JXA's framework metadata omits them. */
+function bindScreenCaptureFunctions() {
+  try {
+    if (typeof $.CGPreflightScreenCaptureAccess !== 'function') {
+      ObjC.bindFunction('CGPreflightScreenCaptureAccess', ['bool', []])
+    }
+
+    if (typeof $.CGRequestScreenCaptureAccess !== 'function') {
+      ObjC.bindFunction('CGRequestScreenCaptureAccess', ['bool', []])
+    }
+  } catch (error) {
+    fail('macos_screen_capture_api_unavailable', '当前 macOS 无法加载屏幕录制权限接口，请更新 macOS 后重试。')
+  }
+}
+
+/** Paint the passive native overlay view; AppKit calls this on its UI thread.
+ * @param bounds View bounds in logical points.
+ * @param banner Whether this is the top banner rather than a screen edge layer.
+ */
+function paintActivity(bounds, banner) {
+  var width = bounds.size.width
+  var height = bounds.size.height
+  if (!banner) {
+    for (var inset = 0; inset < 28; inset++) {
+      $.NSColor.colorWithCalibratedRedGreenBlueAlpha(0.29, 0.55, 1, 108 / 255 * Math.exp(-inset * inset / (2 * 7.5 * 7.5))).set
+      $.NSBezierPath.bezierPathWithRect($.NSMakeRect(0, inset, width, 1)).fill
+      $.NSBezierPath.bezierPathWithRect($.NSMakeRect(0, height - inset - 1, width, 1)).fill
+      $.NSBezierPath.bezierPathWithRect($.NSMakeRect(inset, 0, 1, height)).fill
+      $.NSBezierPath.bezierPathWithRect($.NSMakeRect(width - inset - 1, 0, 1, height)).fill
+    }
+    return
+  }
+
+  var keyLeft = width - 83
+  var textLeft = width >= 260 ? 32 : 13
+  var textWidth = keyLeft - textLeft - 27
+  for (var spread = 3; spread >= 0; spread--) {
+    $.NSColor.colorWithCalibratedRedGreenBlueAlpha(0, 0, 0, (8 + (3 - spread) * 6) / 255).set
+    $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(4 - spread, 4 - spread, width - 9 + spread * 2, height - 9 + spread * 2), 17 + spread, 17 + spread).fill
+  }
+  var path = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(4, 7, width - 9, height - 9), 17, 17)
+  $.NSColor.colorWithCalibratedRedGreenBlueAlpha(0.08, 0.09, 0.12, 0.98).set
+  path.fill
+  if (width >= 260) {
+    $.NSColor.colorWithCalibratedRedGreenBlueAlpha(0.49, 0.68, 1, 1).set
+    $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(16, 39, 7, 7), 3.5, 3.5).fill
+  }
+  $.NSColor.colorWithCalibratedRedGreenBlueAlpha(0.24, 0.27, 0.35, 1).set
+  $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(keyLeft, 21, 34, 22), 6, 6).fill
+  var title = $.NSMutableDictionary.alloc.init
+  title.setObjectForKey($.NSFont.systemFontOfSizeWeight(14, $.NSFontWeightSemibold), $.NSFontAttributeName)
+  title.setObjectForKey($.NSColor.whiteColor, $.NSForegroundColorAttributeName)
+  $('AI 正在操作电脑').drawInRectWithAttributes($.NSMakeRect(textLeft, 32, textWidth, 20), title)
+  var note = $.NSMutableDictionary.alloc.init
+  note.setObjectForKey($.NSFont.systemFontOfSize(11), $.NSFontAttributeName)
+  note.setObjectForKey($.NSColor.colorWithCalibratedRedGreenBlueAlpha(0.70, 0.74, 0.81, 1), $.NSForegroundColorAttributeName)
+  $('AI 可能出错，请留意屏幕').drawInRectWithAttributes($.NSMakeRect(textLeft, 12, textWidth, 18), note)
+  var key = $.NSMutableDictionary.alloc.init
+  key.setObjectForKey($.NSFont.systemFontOfSizeWeight(11, $.NSFontWeightSemibold), $.NSFontAttributeName)
+  key.setObjectForKey($.NSColor.colorWithCalibratedRedGreenBlueAlpha(0.85, 0.90, 1, 1), $.NSForegroundColorAttributeName)
+  $('按').drawInRectWithAttributes($.NSMakeRect(keyLeft - 16, 23, 14, 18), note)
+  $('Esc').drawInRectWithAttributes($.NSMakeRect(keyLeft + 8, 24, 24, 16), key)
+  $('停止').drawInRectWithAttributes($.NSMakeRect(keyLeft + 40, 23, 30, 18), note)
+}
+
+/** Show native panels without changing application focus, and observe only local Escape.
+ * @param stopFile Shared cancellation marker supplied by the authenticated MCP process.
+ * @param resume Whether a new explicit user request resumes a previously stopped task.
+ */
+function createActivityOverlay(stopFile, resume) {
+  if (!stopFile) { fail('invalid_environment', 'Missing desktop cancellation path') }
+  var files = $.NSFileManager.defaultManager
+  $.NSApplication.sharedApplication.setActivationPolicy(1)
+
+  if (resume && files.fileExistsAtPath(stopFile)) {
+    if (!files.removeItemAtPathError(stopFile, $())) {
+      fail('computer_ui_failed', '无法恢复电脑操作状态，请检查本机配置目录。')
+    }
+  }
+
+  if (files.fileExistsAtPath(stopFile)) {
+    fail('computer_use_cancelled', '检测到上次电脑操作的停止状态。收到新的明确继续指令后可恢复。')
+  }
+
+  ObjC.registerSubclass({
+    name: 'CodeRComputerUseIndicatorView',
+    superclass: 'NSView',
+    properties: { banner: 'bool' },
+    methods: {
+      'drawRect:': { types: ['void', ['NSRect']], implementation: function () { paintActivity(this.bounds, this.banner) } },
+    },
+  })
+  var panels = []
+  var glowingPanels = []
+  var monitor
+  var cancelled = false
+
+  /** Build a nonactivating, click-through panel on one display.
+   * @param frame Native AppKit frame, including negative-coordinate secondary displays.
+   * @param banner Whether to draw the top status banner.
+   */
+  function add(frame, banner) {
+    var panel = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(frame, 128, 2, false)
+    panel.opaque = false
+    panel.backgroundColor = $.NSColor.clearColor
+    panel.hasShadow = false
+    panel.ignoresMouseEvents = true
+    panel.hidesOnDeactivate = false
+    panel.level = $.NSScreenSaverWindowLevel
+    panel.collectionBehavior = 1 | 256
+    panel.sharingType = 0
+    var view = $.CodeRComputerUseIndicatorView.alloc.initWithFrame($.NSMakeRect(0, 0, frame.size.width, frame.size.height))
+    view.banner = banner
+    panel.contentView = view
+    panel.alphaValue = 0.98
+    panel.orderFrontRegardless
+    panels.push(panel)
+    if (!banner) { glowingPanels.push(panel) }
+  }
+
+  /** Remove the key monitor and every native window after success, failure or Esc. */
+  function close() {
+    if (monitor) { $.NSEvent.removeMonitor(monitor); monitor = undefined }
+    for (var panel of panels) { panel.orderOut($()); panel.close }
+    panels = []
+    glowingPanels = []
+  }
+
+  try {
+    var screens = $.NSScreen.screens
+    for (var index = 0; index < screens.count; index++) {
+      var frame = screens.objectAtIndex(index).frame
+      add(frame, false)
+      if (index === 0) {
+        var width = Math.min(356, Math.max(220, frame.size.width - 32))
+        add($.NSMakeRect(frame.origin.x + (frame.size.width - width) / 2, frame.origin.y + frame.size.height - 84, width, 64), true)
+      }
+    }
+    monitor = $.NSEvent.addGlobalMonitorForEventsMatchingMaskHandler(1024, function (event) {
+      if (Number(event.keyCode) !== 53) {
+        return
+      }
+
+      if (event.CGEvent && Number($.CGEventGetIntegerValueField(event.CGEvent, $.kCGEventSourceUserData)) === syntheticInputTag) {
+        return
+      }
+
+      cancelled = true
+    })
+    if (!monitor || monitor.isNil()) { fail('computer_ui_failed', '无法监听 Esc，电脑操作未开始。') }
+  } catch (error) { close(); throw error }
+
+  return {
+    /** Keep the AppKit event loop responsive during input and waits.
+     * @param seconds Maximum wait before the next driver step.
+     */
+    pump: function (seconds) {
+      $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(Math.max(0.0001, seconds)))
+      for (var panel of glowingPanels) { panel.alphaValue = 0.94 }
+      if (cancelled) {
+        if (!$('cancelled\n').writeToFileAtomicallyEncodingError(stopFile, true, $.NSUTF8StringEncoding, $())) {
+          fail('computer_ui_failed', '无法保存停止操作状态。')
+        }
+        fail('computer_use_cancelled', '已按 Esc 退出电脑操作。收到新的明确继续指令后可恢复。')
+      }
+    },
+    /** Exclude only the indicator during the system screenshot, retaining the Esc monitor. */
+    hide: function () { for (var panel of panels) { panel.orderOut($()) } },
+    /** Restore the passive indicator without activating the controlled application. */
+    show: function () { for (var panel of panels) { panel.orderFrontRegardless } },
+    close: close,
+  }
+}
+
+/** Share the task indicator and synchronize screenshot hiding with its native process.
+ * @param control Private paths supplied by the MCP process.
+ */
+function externalActivityOverlay(control) {
+  var files = $.NSFileManager.defaultManager
+  var lease = control.indicatorLease
+  /** Reject input after local Esc or after the owning task has ended. */
+  function check() {
+    if (files.fileExistsAtPath(control.stopFile)) { fail('computer_use_cancelled', 'An existing desktop stop state was detected.') }
+    if (!files.fileExistsAtPath(lease) || !files.fileExistsAtPath(lease + '.ready')) { fail('computer_ui_failed', 'Task indicator has ended; take a fresh screenshot.') }
+  }
+  /** Wait for the native UI to acknowledge the screenshot visibility change.
+   * @param hidden Whether the screenshot is about to be captured.
+   */
+  function visibility(hidden) {
+    if (hidden) { $('hide').writeToFileAtomicallyEncodingError(lease + '.hide', true, $.NSUTF8StringEncoding, $()) }
+    else if (files.fileExistsAtPath(lease + '.hide')) { files.removeItemAtPathError(lease + '.hide', $()) }
+    var deadline = Date.now() + 2000
+    while (Boolean(files.fileExistsAtPath(lease + '.hidden')) !== hidden) {
+      check()
+      if (Date.now() > deadline) { fail('computer_ui_failed', 'Task indicator did not acknowledge capture.') }
+      $.NSThread.sleepForTimeInterval(0.01)
+    }
+  }
+  check()
+  return {
+    pump: function (seconds) { check(); $.NSThread.sleepForTimeInterval(seconds); check() },
+    hide: function () { visibility(true) },
+    show: function () { visibility(false) },
+    close: function () {},
+  }
+}
+
+/** Pump the native overlay while waiting, rather than blocking Escape delivery.
+ * @param seconds Length of the brief action delay.
+ */
+function waitActivity(seconds) {
+  if (activityOverlay) { activityOverlay.pump(seconds) }
+  else { $.NSThread.sleepForTimeInterval(seconds) }
+}
+
+/** Return an explicit native failure without replacing it with a generic lock-screen error.
+ * @param code Stable failure identifier.
+ * @param message Actionable reason for the user.
+ */
+function fail(code, message) {
+  var error = new Error(message)
+  error.errorCode = code
+  throw error
+}
+
+/** Check the current console session and request only permissions needed by this action.
+ * @param action Desktop action name.
+ * @param request Whether this initial check may show Apple's authorization dialog.
+ */
+function checkAccess(action, request) {
+  waitActivity(0)
+  var sessionObject = $.CGSessionCopyCurrentDictionary()
+  var session = null
+
+  if (sessionObject && !sessionObject.isNil()) {
+    try {
+      session = ObjC.deepUnwrap(sessionObject)
+    } finally {
+      $.CFRelease(sessionObject)
+    }
+  }
+
+  desktop.accessible = false
+
+  if (
+    !session ||
+    (session.kCGSSessionOnConsoleKey !== true &&
+      session.kCGSSessionOnConsoleKey !== 1) ||
+    session.kCGSessionLoginDoneKey === false ||
+    session.kCGSessionLoginDoneKey === 0
+  ) {
+    fail(
+      'macos_desktop_unavailable',
+      '请登录当前 Mac 用户的桌面，再从登录会话启动 CodeR。后台守护进程不能直接操作其他用户的桌面。',
+    )
+  }
+
+  if (
+    session.CGSSessionScreenIsLocked === true ||
+    session.CGSSessionScreenIsLocked === 1
+  ) {
+    fail('macos_desktop_locked', 'Mac 当前已锁屏，请先在本机解锁。')
+  }
+
+  desktop.accessible = true
+  bindScreenCaptureFunctions()
+  permissions.screenRecording = Boolean($.CGPreflightScreenCaptureAccess())
+  permissions.accessibility = Boolean($.AXIsProcessTrusted())
+
+  if (!permissions.screenRecording) {
+    if (request) {
+      $.CGRequestScreenCaptureAccess()
+      permissions.screenRecording = Boolean($.CGPreflightScreenCaptureAccess())
+    }
+
+    fail(
+      'macos_screen_recording_required',
+      '需要 macOS 屏幕录制权限，请在本机系统弹窗中确认；若未弹出或此前已拒绝，请在系统设置 → 隐私与安全 → 屏幕录制中允许启动 CodeR 的应用或 osascript，按系统提示重新打开后重试。',
+    )
+  }
+
+  if (!permissions.accessibility) {
+    if (request) {
+      $.AXIsProcessTrustedWithOptions($({ AXTrustedCheckOptionPrompt: true }))
+      permissions.accessibility = Boolean($.AXIsProcessTrusted())
+    }
+
+    fail(
+      'macos_accessibility_required',
+      '需要 macOS 辅助功能权限，请在本机系统弹窗中确认；若未弹出，请在系统设置 → 隐私与安全 → 辅助功能中允许启动 CodeR 的应用或 osascript 控制电脑后重试。',
+    )
+  }
+
+  if (
+    (action === 'type' || action === 'key') &&
+    $.IsSecureEventInputEnabled()
+  ) {
+    fail(
+      'macos_secure_input',
+      '当前应用启用了安全键盘输入，请退出密码输入或其他受保护输入区域后重试。',
+    )
+  }
+}
+
+/** Convert all display frames to Quartz's top-left logical coordinate space. */
+function displayLayout() {
+  var screens = $.NSScreen.screens
+
+  if (!screens.count) {
+    fail('macos_desktop_unavailable', 'Mac 没有可用显示器。')
+  }
+
+  var primaryHeight = screens.objectAtIndex(0).frame.size.height
+  var displays = []
+
+  for (var index = 0; index < screens.count; index++) {
+    var frame = screens.objectAtIndex(index).frame
+    displays.push({
+      x: frame.origin.x,
+      y: primaryHeight - frame.origin.y - frame.size.height,
+      width: frame.size.width,
+      height: frame.size.height,
+    })
+  }
+
+  var left = Math.min.apply(
+    null,
+    displays.map(function (screen) {
+      return screen.x
+    }),
+  )
+  var top = Math.min.apply(
+    null,
+    displays.map(function (screen) {
+      return screen.y
+    }),
+  )
+  var right = Math.max.apply(
+    null,
+    displays.map(function (screen) {
+      return screen.x + screen.width
+    }),
+  )
+  var bottom = Math.max.apply(
+    null,
+    displays.map(function (screen) {
+      return screen.y + screen.height
+    }),
+  )
+  var scale = Math.min(1, 1600 / (right - left))
+
+  return {
+    displays: displays,
+    left: left,
+    top: top,
+    width: right - left,
+    height: bottom - top,
+    outputWidth: Math.floor((right - left) * scale),
+    outputHeight: Math.max(1, Math.floor((bottom - top) * scale)),
+  }
+}
+
+/** Map screenshot pixels to the current desktop; gaps between monitors are not clickable.
+ * @param layout Current display arrangement.
+ * @param x Horizontal screenshot coordinate.
+ * @param y Vertical screenshot coordinate.
+ */
+function pointer(layout, x, y) {
+  if (
+    !Number.isInteger(x) ||
+    !Number.isInteger(y) ||
+    x < 0 ||
+    y < 0 ||
+    x >= layout.outputWidth ||
+    y >= layout.outputHeight
+  ) {
+    fail('invalid_coordinates', '坐标超出截图范围，请重新截图。')
+  }
+
+  var point = {
+    x: layout.left + (x * layout.width) / layout.outputWidth,
+    y: layout.top + (y * layout.height) / layout.outputHeight,
+  }
+
+  if (
+    !layout.displays.some(function (screen) {
+      return (
+        point.x >= screen.x &&
+        point.y >= screen.y &&
+        point.x < screen.x + screen.width &&
+        point.y < screen.y + screen.height
+      )
+    })
+  ) {
+    fail('invalid_coordinates', '坐标位于显示器之间的空白区域，请重新截图。')
+  }
+
+  return point
+}
+
+/** Post a native event and release its retained reference, even on failure.
+ * @param event Quartz keyboard, mouse or scroll event.
+ */
+function post(event) {
+  if (!event) {
+    fail('macos_input_failed', 'macOS 未能创建输入事件。')
+  }
+
+  try {
+    $.CGEventSetIntegerValueField(event, $.kCGEventSourceUserData, syntheticInputTag)
+    $.CGEventPost($.kCGHIDEventTap, event)
+  } finally {
+    $.CFRelease(event)
+  }
+}
+
+/** Create a pointer event with explicit click count and no inherited modifier keys.
+ * @param type Quartz pointer event type.
+ * @param point Target logical desktop coordinate.
+ * @param button Native button number.
+ * @param clicks Click count for AppKit's double-click recognition.
+ */
+function mouse(type, point, button, clicks) {
+  var event = $.CGEventCreateMouseEvent(source, type, point, button)
+  $.CGEventSetFlags(event, 0)
+  $.CGEventSetIntegerValueField(event, $.kCGMouseEventClickState, clicks || 1)
+  post(event)
+}
+
+/** Send a physical key or a complete Unicode character without using the clipboard.
+ * @param code macOS virtual key code.
+ * @param down Whether this is a key press rather than a release.
+ * @param flags Active modifier mask.
+ * @param text Optional Unicode character, including a full UTF-16 surrogate pair.
+ */
+function keyboard(code, down, flags, text) {
+  var event = $.CGEventCreateKeyboardEvent(source, code, down)
+  $.CGEventSetFlags(event, flags)
+
+  if (text) {
+    var bytes = $(text).dataUsingEncoding($.NSUTF16LittleEndianStringEncoding)
+    $.CGEventKeyboardSetUnicodeString(event, text.length, bytes.bytes)
+  }
+
+  post(event)
+}
+
+/** Execute one already-validated action, balancing releases on every error path.
+ * @param action Input action from the MCP server.
+ * @param layout Snapshot used to interpret screenshot coordinates.
+ */
+function perform(action, layout) {
+  var start
+
+  if (['click', 'move', 'drag', 'scroll'].indexOf(action.action) >= 0) {
+    start = pointer(layout, action.x, action.y)
+  }
+
+  switch (action.action) {
+    case 'screenshot':
+    case 'resume':
+      break
+    case 'move':
+      mouse($.kCGEventMouseMoved, start, 0, 1)
+      break
+    case 'click':
+      var button =
+        action.button === 'right' ? 1 : action.button === 'middle' ? 2 : 0
+      var down =
+        button === 1
+          ? $.kCGEventRightMouseDown
+          : button === 2
+            ? $.kCGEventOtherMouseDown
+            : $.kCGEventLeftMouseDown
+      var up =
+        button === 1
+          ? $.kCGEventRightMouseUp
+          : button === 2
+            ? $.kCGEventOtherMouseUp
+            : $.kCGEventLeftMouseUp
+
+      for (var count = 1; count <= (action.clicks || 1); count++) {
+        checkAccess(action.action, false)
+        try {
+          mouse(down, start, button, count)
+        } finally {
+          mouse(up, start, button, count)
+        }
+        waitActivity(0.07)
+      }
+      break
+    case 'drag':
+      var end = pointer(layout, action.toX, action.toY)
+      var last = start
+
+      try {
+        mouse($.kCGEventLeftMouseDown, start, 0, 1)
+        for (var step = 1; step <= 20; step++) {
+          checkAccess(action.action, false)
+          last = {
+            x: start.x + ((end.x - start.x) * step) / 20,
+            y: start.y + ((end.y - start.y) * step) / 20,
+          }
+          mouse($.kCGEventLeftMouseDragged, last, 0, 1)
+          waitActivity(0.015)
+        }
+      } finally {
+        mouse($.kCGEventLeftMouseUp, last, 0, 1)
+      }
+      break
+    case 'scroll':
+      mouse($.kCGEventMouseMoved, start, 0, 1)
+      var scroll = $.CGEventCreateScrollWheelEvent(
+        source,
+        $.kCGScrollEventUnitLine,
+        1,
+        action.delta,
+      )
+      $.CGEventSetFlags(scroll, 0)
+      post(scroll)
+      break
+    case 'type':
+      var text = action.text.replace(/\r\n?/g, '\n')
+      for (var character of text) {
+        checkAccess(action.action, false)
+        var code = character === '\n' ? 36 : character === '\t' ? 48 : 0
+        var unicode =
+          character === '\n' || character === '\t' ? undefined : character
+        try {
+          keyboard(code, true, 0, unicode)
+        } finally {
+          keyboard(code, false, 0, unicode)
+        }
+      }
+      break
+    case 'key':
+      var mapping = {
+        A: 0,
+        S: 1,
+        D: 2,
+        F: 3,
+        H: 4,
+        G: 5,
+        Z: 6,
+        X: 7,
+        C: 8,
+        V: 9,
+        B: 11,
+        Q: 12,
+        W: 13,
+        E: 14,
+        R: 15,
+        Y: 16,
+        T: 17,
+        1: 18,
+        2: 19,
+        3: 20,
+        4: 21,
+        6: 22,
+        5: 23,
+        9: 25,
+        7: 26,
+        8: 28,
+        0: 29,
+        O: 31,
+        U: 32,
+        I: 34,
+        P: 35,
+        L: 37,
+        J: 38,
+        K: 40,
+        N: 45,
+        M: 46,
+        ENTER: 36,
+        TAB: 48,
+        SPACE: 49,
+        BACKSPACE: 51,
+        ESC: 53,
+        CMD: 55,
+        COMMAND: 55,
+        SHIFT: 56,
+        ALT: 58,
+        OPTION: 58,
+        CTRL: 59,
+        F1: 122,
+        F2: 120,
+        F3: 99,
+        F4: 118,
+        F5: 96,
+        F6: 97,
+        F7: 98,
+        F8: 100,
+        F9: 101,
+        F10: 109,
+        F11: 103,
+        F12: 111,
+        HOME: 115,
+        PAGEUP: 116,
+        DELETE: 117,
+        END: 119,
+        PAGEDOWN: 121,
+        LEFT: 123,
+        RIGHT: 124,
+        DOWN: 125,
+        UP: 126,
+      }
+      var modifiers = {
+        CMD: 1048576,
+        COMMAND: 1048576,
+        SHIFT: 131072,
+        ALT: 524288,
+        OPTION: 524288,
+        CTRL: 262144,
+      }
+      var codes = []
+      var mask = 0
+
+      for (var key of action.keys) {
+        if (mapping[key] === undefined || codes.indexOf(mapping[key]) >= 0) {
+          fail(
+            'unsupported_key',
+            'macOS 不支持该按键，或组合键包含重复修饰键。',
+          )
+        }
+        codes.push(mapping[key])
+        mask |= modifiers[key] || 0
+      }
+
+      var pressed = []
+      try {
+        for (var keyCode of codes) {
+          checkAccess(action.action, false)
+          pressed.push(keyCode)
+          keyboard(keyCode, true, mask)
+        }
+      } finally {
+        for (var release of pressed.reverse()) {
+          keyboard(release, false, 0)
+        }
+      }
+      break
+    default:
+      fail('invalid_action', 'Unsupported desktop action')
+  }
+}
+
+/** Capture the virtual desktop through Apple's system utility and encode an exact-size JPEG.
+ * @param layout Logical desktop geometry and output pixel dimensions.
+ * @param directory Private per-action temporary directory supplied by the parent process.
+ */
+function capture(layout, directory) {
+  var file = directory + '/screen.png'
+  var task = $.NSTask.alloc.init
+  task.launchPath = '/usr/sbin/screencapture'
+  task.arguments = [
+    '-x',
+    '-t',
+    'png',
+    '-R',
+    [layout.left, layout.top, layout.width, layout.height].join(','),
+    file,
+  ]
+  task.standardOutput = $.NSPipe.pipe
+  task.standardError = $.NSPipe.pipe
+  task.launch
+  task.waitUntilExit
+
+  if (task.terminationStatus !== 0) {
+    fail(
+      'macos_capture_failed',
+      'macOS 截图失败，请确认屏幕录制权限及当前登录桌面。',
+    )
+  }
+
+  var image = $.NSImage.alloc.initWithContentsOfFile(file)
+  if (image.isNil()) {
+    fail('macos_capture_failed', 'macOS 未返回有效截图。')
+  }
+
+  var bitmap =
+    $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
+      null,
+      layout.outputWidth,
+      layout.outputHeight,
+      8,
+      3,
+      false,
+      false,
+      $.NSDeviceRGBColorSpace,
+      0,
+      0,
+    )
+  $.NSGraphicsContext.saveGraphicsState
+  try {
+    $.NSGraphicsContext.currentContext =
+      $.NSGraphicsContext.graphicsContextWithBitmapImageRep(bitmap)
+    image.drawInRectFromRectOperationFraction(
+      $.NSMakeRect(0, 0, layout.outputWidth, layout.outputHeight),
+      $.NSZeroRect,
+      $.NSCompositingOperationCopy,
+      1,
+    )
+  } finally {
+    $.NSGraphicsContext.restoreGraphicsState
+  }
+
+  var data = bitmap.representationUsingTypeProperties(
+    $.NSJPEGFileType,
+    $({ NSImageCompressionFactor: 0.8 }),
+  )
+  if (data.isNil()) {
+    fail('macos_capture_failed', 'macOS 截图编码失败。')
+  }
+
+  return ObjC.unwrap(data.base64EncodedStringWithOptions(0))
+}
+
+/** Read one JSON action from stdin; the inherited flock is released automatically if this process dies. */
+function run() {
+  var locked = false
+  try {
+    var input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
+    var action = JSON.parse(
+      ObjC.unwrap(
+        $.NSString.alloc.initWithDataEncoding(input, $.NSUTF8StringEncoding),
+      ),
+    )
+    var directory = ObjC.unwrap(
+      $.NSProcessInfo.processInfo.environment.objectForKey(
+        'CODER_COMPUTER_CAPTURE_DIR',
+      ),
+    )
+
+    if (!directory) {
+      fail(
+        'invalid_environment',
+        'Desktop driver requires a private capture directory',
+      )
+    }
+
+    if (action._control && action._control.indicatorOnly) {
+      checkAccess('screenshot', true)
+      activityOverlay = createActivityOverlay(action._control.stopFile, action.action === 'resume')
+      var lease = action._control.indicatorLease
+      var files = $.NSFileManager.defaultManager
+      $('ready').writeToFileAtomicallyEncodingError(lease + '.ready', true, $.NSUTF8StringEncoding, $())
+      var hidden = false
+      while (files.fileExistsAtPath(lease)) {
+        var attributes = files.attributesOfItemAtPathError(lease, $())
+        if (!attributes || -Number(attributes.objectForKey($.NSFileModificationDate).timeIntervalSinceNow) > 15) { break }
+        var hide = Boolean(files.fileExistsAtPath(lease + '.hide'))
+        if (hide !== hidden) {
+          if (hide) {
+            activityOverlay.hide()
+            $('hidden').writeToFileAtomicallyEncodingError(lease + '.hidden', true, $.NSUTF8StringEncoding, $())
+          } else {
+            activityOverlay.show()
+            files.removeItemAtPathError(lease + '.hidden', $())
+          }
+          hidden = hide
+        }
+        waitActivity(0.03)
+      }
+      return JSON.stringify({ ok: true, indicatorClosed: true })
+    }
+
+    var deadline = Date.now() + 15000
+    do {
+      locked = $.flock(3, 6) === 0
+      if (locked) {
+        break
+      }
+      $.NSThread.sleepForTimeInterval(0.05)
+    } while (Date.now() < deadline)
+
+    if (!locked) {
+      fail('desktop_busy', '电脑正由其他会话操作，请重新截图后重试。')
+    }
+
+    checkAccess(action.action, true)
+    activityOverlay = action._control && action._control.indicatorLease
+      ? externalActivityOverlay(action._control)
+      : createActivityOverlay(action._control && action._control.stopFile, action.action === 'resume')
+    waitActivity(0.05)
+    var layout = displayLayout()
+    source = $.CGEventSourceCreate($.kCGEventSourceStatePrivate)
+    perform(action, layout)
+    waitActivity(0.18)
+    checkAccess('screenshot', false)
+    if (JSON.stringify(displayLayout()) !== JSON.stringify(layout)) {
+      fail(
+        'desktop_layout_changed',
+        '显示器排列已变化，本次动作可能已执行，请重新截图确认。',
+      )
+    }
+
+    var image
+    activityOverlay.hide()
+    try { image = capture(layout, directory) }
+    finally { activityOverlay.show() }
+    checkAccess('screenshot', false)
+    return JSON.stringify({
+      ok: true,
+      action: action.action,
+      platform: 'darwin',
+      width: layout.outputWidth,
+      height: layout.outputHeight,
+      image: image,
+      desktop: desktop,
+      permissions: permissions,
+    })
+  } catch (error) {
+    return JSON.stringify({
+      ok: false,
+      error: error.message,
+      errorCode: error.errorCode || 'macos_driver_failed',
+      desktop: desktop,
+      permissions: permissions,
+    })
+  } finally {
+    if (activityOverlay) { activityOverlay.close(); activityOverlay = undefined }
+    if (source) {
+      $.CFRelease(source)
+    }
+    if (locked) {
+      $.flock(3, 8)
+    }
+  }
+}

@@ -1,0 +1,197 @@
+/** Size and place the custom menu in the pointer's current work area.
+ * @param items Shared definitions in display order.
+ * @param count Number of conversations awaiting input or approval.
+ * @param pointer Global mouse location in points.
+ * @param work Display work area excluding the Dock and menu bar.
+ */
+function macPetMenuLayout(items, count, pointer, work) {
+  var width = 238
+  var height = 14
+  var rows = []
+  items.forEach(function (item) {
+    if (item.id === 'pending' && count < 1) { return }
+    if (item.separator) { height += 9 }
+    rows.push({ item: item, top: height - 7 })
+    height += 38
+  })
+  var origin = clampMacPetOrigin(pointer.x + 3, pointer.y - height - 3, { width: width, height: height }, work)
+  return { x: origin.x, y: origin.y, width: width, height: height, rows: rows }
+}
+
+/** Build the CodeR floating menu using AppKit for its window, focus and input.
+ * @param items Shared menu items in display order.
+ * @param onAction Callback receiving the selected action ID.
+ */
+function createMacPetMenu(items, onAction) {
+  var panel
+  var monitor
+  var rows = []
+  var selected = -1
+  var surface
+  var layout
+  var icons = { pending: 'text.bubble', workspace: 'display', knowledge: 'book', toggleTop: 'pin', settings: 'slider.horizontal.3', hide: 'eye.slash' }
+
+  /** Remove the mouse monitor and hide the floating surface. */
+  function close() {
+    if (monitor) { $.NSEvent.removeMonitor(monitor); monitor = null }
+    if (panel.isVisible) { panel.orderOut($()) }
+  }
+
+  /** Refresh one row highlight and release the previous one.
+   * @param index Row index or -1 when the pointer is outside a row.
+   */
+  function select(index) {
+    if (selected >= 0) { rows[selected].layer.backgroundColor = $.NSColor.clearColor.CGColor }
+    selected = index
+    if (selected >= 0) { rows[selected].layer.backgroundColor = colorFor('#2B3445').CGColor }
+  }
+
+  /** Dispatch the chosen action after the popup closes.
+   * @param index Row index in the current menu.
+   */
+  function activate(index) {
+    if (index < 0) { return }
+    var action = layout.rows[index].item.id
+    close()
+    onAction(action)
+  }
+
+  ObjC.registerSubclass({
+    name: 'CodeRDesktopPetMenuPanel', superclass: 'NSPanel',
+    methods: {
+      canBecomeKeyWindow: { types: ['bool', []], implementation: function () { return true } },
+      resignKeyWindow: { types: ['void', []], implementation: function () {
+        this.super.resignKeyWindow
+        close()
+      } },
+      'sendEvent:': { types: ['void', ['id']], implementation: function (event) {
+        var type = Number(event.type)
+        if (type === 10) {
+          var key = Number(event.keyCode)
+          if (key === 53) { close(); return }
+          if (key === 36 || key === 76 || key === 49) {
+            activate(selected >= 0 ? selected : 0)
+            return
+          }
+          if (key === 125 || key === 126 || key === 48) {
+            var step = key === 126 || (key === 48 && (Number(event.modifierFlags) & 131072)) ? -1 : 1
+            select(selected < 0 ? (step === 1 ? 0 : rows.length - 1) : (selected + step + rows.length) % rows.length)
+            return
+          }
+        }
+        if (type === 5) {
+          var point = event.locationInWindow
+          var top = layout.height - point.y
+          select(layout.rows.findIndex(function (row) {
+            return point.x >= 7 && point.x < layout.width - 7 && top >= row.top && top < row.top + 38
+          }))
+        }
+        this.super.sendEvent(event)
+      } }
+    }
+  })
+  ObjC.registerSubclass({
+    name: 'CodeRDesktopPetMenuTarget', superclass: 'NSObject',
+    methods: { 'performPetMenuAction:': { types: ['void', ['id']], implementation: function (sender) {
+      activate(Number(sender.tag))
+    } } }
+  })
+  var target = $.CodeRDesktopPetMenuTarget.alloc.init
+  panel = $.CodeRDesktopPetMenuPanel.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(0, 0, 238, 1), 128, 2, false)
+  panel.opaque = false
+  panel.backgroundColor = $.NSColor.clearColor
+  panel.hasShadow = true
+  panel.hidesOnDeactivate = false
+  panel.level = 101
+  panel.collectionBehavior = 1 | 256
+  panel.acceptsMouseMovedEvents = true
+  panel.title = 'CodeR 桌面宠物'
+
+  /** Add a layer-backed view to the popup.
+   * @param parent Parent view.
+   * @param frame View rectangle in the parent coordinate system.
+   * @param background Optional opaque background color.
+   * @param radius Optional corner radius in points.
+   */
+  function addSurface(parent, frame, background, radius) {
+    var view = $.NSView.alloc.initWithFrame(frame)
+    view.wantsLayer = true
+    view.layer.backgroundColor = colorFor(background).CGColor
+    view.layer.cornerRadius = radius
+    parent.addSubview(view)
+    return view
+  }
+
+  /** Open a fresh layout with the latest count and switch state.
+   * @param count Number of conversations awaiting input or approval.
+   * @param top Whether the pet is set to stay on top.
+   * @param pointer Global cursor location at the right click.
+   * @param work Work area of the display containing the click.
+   */
+  function open(count, top, pointer, work) {
+    close()
+    layout = macPetMenuLayout(items, count, pointer, work)
+    selected = -1
+    rows = []
+    var width = layout.width
+    var height = layout.height
+    surface = $.NSView.alloc.initWithFrame($.NSMakeRect(0, 0, width, height))
+    surface.wantsLayer = true
+    surface.layer.backgroundColor = colorFor('#171C25').CGColor
+    surface.layer.borderColor = colorFor('#404A5A').CGColor
+    surface.layer.borderWidth = 1
+    surface.layer.cornerRadius = 14
+    panel.contentView = surface
+    layout.rows.forEach(function (row, index) {
+      var item = row.item
+      var y = height - row.top - 38
+      if (item.separator) {
+        addSurface(surface, $.NSMakeRect(15, y + 42, width - 30, 1), '#364050', 0)
+      }
+
+      var background = addSurface(surface, $.NSMakeRect(7, y, width - 14, 38), '#171C25', 8)
+      background.layer.backgroundColor = $.NSColor.clearColor.CGColor
+      rows.push(background)
+      var button = $.NSButton.alloc.initWithFrame($.NSMakeRect(0, 0, width - 14, 38))
+      button.bordered = false
+      button.title = ''
+      button.tag = index
+      button.target = target
+      button.action = 'performPetMenuAction:'
+      button.accessibilityLabel = item.label + (item.id === 'pending' ? ' · ' + count : '')
+      if (item.id === 'toggleTop') { button.accessibilityValue = top ? '已开启' : '已关闭' }
+
+      var icon = $.NSImage.imageWithSystemSymbolNameAccessibilityDescription(icons[item.id], $())
+      if (icon && !icon.isNil()) {
+        var image = $.NSImageView.alloc.initWithFrame($.NSMakeRect(10, 11, 16, 16))
+        image.image = icon
+        image.contentTintColor = colorFor(item.id === 'pending' ? '#8AE8C9' : '#A8B6CB')
+        background.addSubview(image)
+      }
+      var label = $.NSTextField.labelWithString(item.label)
+      label.frame = $.NSMakeRect(36, 10, width - 99, 18)
+      label.font = $.NSFont.systemFontOfSize(13)
+      label.textColor = colorFor('#F0F5FC')
+      background.addSubview(label)
+
+      if (item.id === 'pending' || (item.id === 'toggleTop' && top)) {
+        var countBadge = item.id === 'pending'
+        var badge = addSurface(background, $.NSMakeRect(width - 53, 10, 28, 18), countBadge ? '#24463F' : '#171C25', 9)
+        if (!countBadge) { badge.layer.backgroundColor = $.NSColor.clearColor.CGColor }
+        var detail = $.NSTextField.labelWithString(countBadge ? (count > 99 ? '99+' : String(count)) : '✓')
+        detail.frame = $.NSMakeRect(0, 1, 28, 16)
+        detail.alignment = 1
+        detail.font = $.NSFont.systemFontOfSizeWeight(12, $.NSFontWeightSemibold)
+        detail.textColor = colorFor('#A0F2D6')
+        badge.addSubview(detail)
+      }
+      background.addSubview(button)
+    })
+
+    panel.setFrameDisplay($.NSMakeRect(layout.x, layout.y, width, height), true)
+    panel.makeKeyAndOrderFront($())
+    monitor = $.NSEvent.addGlobalMonitorForEventsMatchingMaskHandler(2 | 8 | (1 << 25), function () { close() })
+  }
+
+  return { open: open, close: close }
+}

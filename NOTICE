@@ -1,0 +1,11 @@
+CodeR
+Copyright 2026 CodeR contributors
+
+Original CodeR code is licensed under the Apache License, Version 2.0.
+Third-party software, fonts, models, artwork, names and logos retain their
+respective ownership and license terms. This license does not relicense them
+or grant rights to third-party trademarks.
+
+See THIRD_PARTY_NOTICES.md for the component inventory and review boundaries.
+Release packages also contain third-party/npm-NOTICES.txt. Bundled Codex
+licenses and notices are stored under third-party/codex/<platform-arch>/.

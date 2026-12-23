@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none" stroke="#559ee8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-labelledby="title">
+  <title id="title">CodeR</title>
+  <style>
+    .outline { opacity: .16; }
+    .trace {
+      stroke: #a0e2ff;
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+      animation: draw 3.6s cubic-bezier(.12, .72, .88, .28) infinite both;
+    }
+    .terminal { animation-delay: .14s; }
+    .link { animation-delay: .28s; }
+    .phone { animation-delay: .42s; }
+    @keyframes draw {
+      0% { stroke-dashoffset: 1; opacity: 0; }
+      6% { opacity: 1; }
+      70%, 86% { stroke-dashoffset: 0; opacity: 1; }
+      100% { stroke-dashoffset: 0; opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .trace { animation: none; stroke-dashoffset: 0; opacity: 1; }
+    }
+  </style>
+  <defs>
+    <filter id="edge-glow" x="-25%" y="-25%" width="150%" height="150%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2" result="near-halo" />
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5" result="far-halo" />
+      <feComponentTransfer in="near-halo" result="near-alpha">
+        <feFuncA type="linear" slope="1.8" />
+      </feComponentTransfer>
+      <feComponentTransfer in="far-halo" result="far-alpha">
+        <feFuncA type="linear" slope="2.4" />
+      </feComponentTransfer>
+      <feFlood flood-color="#28aaff" result="glow-color" />
+      <feComposite in="glow-color" in2="far-alpha" operator="in" result="far-glow" />
+      <feComposite in="glow-color" in2="near-alpha" operator="in" result="near-glow" />
+      <feMerge>
+        <feMergeNode in="far-glow" />
+        <feMergeNode in="near-glow" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <path id="cloud" pathLength="1" d="M179 174H66c-25 0-44-18-44-42 0-19 12-35 30-41 2-23 24-39 46-33 13-27 45-39 72-26 22 10 36 32 36 56 22 1 39 20 39 42 0 8-2 15-6 22" />
+    <path id="terminal" pathLength="1" d="m98 98 27 26-27 25m39 0h30" />
+    <path id="link" pathLength="1" d="M103 174c17 31 50 43 83 25" />
+    <path id="phone" pathLength="1" d="M199 153h24a12 12 0 0 1 12 12v56a12 12 0 0 1-12 12h-24a12 12 0 0 1-12-12v-56a12 12 0 0 1 12-12Zm6 9h12m-9 61h6" />
+  </defs>
+  <g class="outline" aria-hidden="true">
+    <use href="#cloud" />
+    <use href="#terminal" />
+    <use href="#link" />
+    <use href="#phone" />
+  </g>
+  <g filter="url(#edge-glow)" aria-hidden="true">
+    <use class="trace" href="#cloud" />
+    <use class="trace terminal" href="#terminal" />
+    <use class="trace link" href="#link" />
+    <use class="trace phone" href="#phone" />
+  </g>
+</svg>

@@ -1,0 +1,111 @@
+import {
+  NativePcmRecorder,
+  ShareInbox,
+  PhoneNotifications,
+  DeviceCredentialActivity,
+} from 'com.coder.nativebridge'
+
+/** 启动原生录音，Java byte[] 不经过 JS 桥。 */
+export function startNativeRecording(): string {
+  return NativePcmRecorder.start()
+}
+
+/** 从原生缓冲区读取已编码的真实 PCM。 */
+export function readNativeRecording(): string {
+  return NativePcmRecorder.read()
+}
+
+/** 读取尾帧并释放麦克风。 */
+export function stopNativeRecording(): string {
+  return NativePcmRecorder.stop()
+}
+
+/** 读取独立分享 Activity 保存的队列。 */
+export function pendingNativeShares(): string {
+  const context = UTSAndroid.getAppContext()
+
+  if (context == null) {
+    return '[]'
+  }
+
+  return ShareInbox.pending(context)
+}
+
+/** 确认前端已经接收指定分享。
+ * @param id 分享批次标识。
+ */
+export function acknowledgeNativeShare(id: string): void {
+  const context = UTSAndroid.getAppContext()
+
+  if (context != null) {
+    ShareInbox.acknowledge(context, id)
+  }
+}
+
+/** 发布本地系统通知。
+ * @param id 业务通知标识，重复发送更新原通知。
+ * @param title 通知标题。
+ * @param content 通知正文。
+ */
+export function postNativeNotification(
+  id: string,
+  title: string,
+  content: string,
+): string {
+  const context = UTSAndroid.getAppContext()
+
+  if (context == null) {
+    return '{"ok":false,"error":"应用上下文不可用"}'
+  }
+
+  return PhoneNotifications.post(context, id, title, content)
+}
+
+/** 撤销指定本地系统通知。
+ * @param id 创建时的业务通知标识。
+ */
+export function cancelNativeNotification(id: string): string {
+  const context = UTSAndroid.getAppContext()
+
+  if (context == null) {
+    return '{"ok":false,"error":"应用上下文不可用"}'
+  }
+
+  return PhoneNotifications.cancel(context, id)
+}
+
+/** 检查系统锁屏密码作为备用解锁的可用性。 */
+export function checkNativeDeviceCredential(): string {
+  const context = UTSAndroid.getAppContext()
+
+  if (context == null) {
+    return '{"available":false,"error":"应用上下文不可用"}'
+  }
+
+  return DeviceCredentialActivity.check(context)
+}
+
+/** 启动私有验证页面并返回请求标识。 */
+export function startNativeDeviceCredential(): string {
+  const activity = UTSAndroid.getUniActivity()
+
+  if (activity == null) {
+    return '{"error":"应用页面不可用"}'
+  }
+
+  return DeviceCredentialActivity.start(activity)
+}
+
+/** 读取本次系统锁屏密码验证的结果。
+ * @param id 原生启动方法返回的请求标识。
+ */
+export function readNativeDeviceCredential(id: string): string {
+  return DeviceCredentialActivity.read(id)
+}
+
+/** 取消并清理本次系统验证结果。
+ * @param id 原生启动方法返回的请求标识。
+ */
+export function cancelNativeDeviceCredential(id: string): void {
+  DeviceCredentialActivity.cancel(id)
+}

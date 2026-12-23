@@ -1,0 +1,70 @@
+/** iOS 平台不启动 Android 原生录音。 */
+export function startNativeRecording(): string {
+  return '当前平台不支持 Android 原生录音'
+}
+
+/** 非 Android 平台没有原生音频。 */
+export function readNativeRecording(): string {
+  return '{}'
+}
+
+/** 非 Android 平台没有麦克风资源需要释放。 */
+export function stopNativeRecording(): string {
+  return '{}'
+}
+
+/** 非 Android 平台没有 Android 分享队列。 */
+export function pendingNativeShares(): string {
+  return '[]'
+}
+
+/** 非 Android 平台不消费分享队列。
+ * @param id 分享批次标识。
+ */
+export function acknowledgeNativeShare(id: string): void {
+  return
+}
+
+/** iOS 系统通知尚未接入。
+ * @param id 业务通知标识。
+ * @param title 通知标题。
+ * @param content 通知正文。
+ */
+export function postNativeNotification(
+  id: string,
+  title: string,
+  content: string,
+): string {
+  return '{"ok":false,"error":"当前平台尚未接入手机系统通知"}'
+}
+
+/** iOS 不操作 Android 系统通知。
+ * @param id 业务通知标识。
+ */
+export function cancelNativeNotification(id: string): string {
+  return '{"ok":false,"error":"当前平台尚未接入手机系统通知"}'
+}
+
+/** iOS 当前没有 Android 系统密码验证桥。 */
+export function checkNativeDeviceCredential(): string {
+  return '{"available":false,"error":"当前平台尚未接入应用锁"}'
+}
+
+/** iOS 不启动 Android 凭据页面。 */
+export function startNativeDeviceCredential(): string {
+  return '{"error":"当前平台尚未接入应用锁"}'
+}
+
+/** iOS 不读取 Android 凭据结果。
+ * @param id 本次验证的请求标识。
+ */
+export function readNativeDeviceCredential(id: string): string {
+  return '{"status":"error","error":"当前平台尚未接入应用锁"}'
+}
+
+/** iOS 无需清理 Android 凭据页面。
+ * @param id 本次验证的请求标识。
+ */
+export function cancelNativeDeviceCredential(id: string): void {
+  return
+}

@@ -1,0 +1,36 @@
+/** Create one accessory from shared vector shapes.
+ * @param parent Native body layer.
+ * @param shapes Colored paths for the core or bedding.
+ */
+function createMacAccessory(parent, shapes) {
+  var root = $.CALayer.layer
+  parent.addSublayer(root)
+  var energy = null
+  var parts = shapes.map(function (shape) {
+    var layer = $.CAShapeLayer.layer
+    if (shape.color === 'energy') {
+      energy = layer
+    } else {
+      var hex = shape.color
+      var color = colorFor(hex.length === 9 ? '#' + hex.slice(3) : hex)
+      if (hex.length === 9) { color = color.colorWithAlphaComponent(parseInt(hex.slice(1, 3), 16) / 255) }
+      layer.fillColor = color.CGColor
+    }
+    root.addSublayer(layer)
+    return layer
+  })
+  return { root: root, parts: parts, energy: energy }
+}
+
+/** Fit the accessory paths to the sprite bounds.
+ * @param accessory Layers created for the accessory.
+ * @param shapes Paths in the original body coordinates.
+ * @param ratio Current window scale.
+ */
+function layoutMacAccessory(accessory, shapes, ratio) {
+  accessory.root.frame = $.NSMakeRect(0, 0, 128 * ratio, 128 * ratio)
+  for (var i = 0; i < shapes.length; i++) {
+    accessory.parts[i].frame = accessory.root.bounds
+    accessory.parts[i].path = macExpressionPath(shapes[i].path, ratio, ratio, 128)
+  }
+}

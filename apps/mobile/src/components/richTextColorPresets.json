@@ -1,0 +1,18 @@
+{
+  "textColor": [
+    { "label": "红色", "value": "#ce5353" },
+    { "label": "橙色", "value": "#bc701e" },
+    { "label": "绿色", "value": "#41835b" },
+    { "label": "青色", "value": "#248589" },
+    { "label": "蓝色", "value": "#567fd7" },
+    { "label": "紫色", "value": "#9b70c5" }
+  ],
+  "backgroundColor": [
+    { "label": "浅红", "value": "#da8282" },
+    { "label": "浅橙", "value": "#d89b5a" },
+    { "label": "黄色", "value": "#d6b640" },
+    { "label": "浅绿", "value": "#84ab7d" },
+    { "label": "浅蓝", "value": "#7fa8d2" },
+    { "label": "浅紫", "value": "#b893d4" }
+  ]
+}

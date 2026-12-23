@@ -1,0 +1,53 @@
+{
+  "name": "mobile",
+  "private": true,
+  "scripts": {
+    "dev": "uni -p h5",
+    "build": "uni build -p h5",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "test": "tsx --tsconfig tsconfig.json --test tests/*.test.ts",
+    "dev:h5": "uni -p h5",
+    "dev:mp-weixin": "uni -p mp-weixin",
+    "dev:app": "uni -p app",
+    "build:h5": "uni build -p h5",
+    "build:mp-weixin": "uni build -p mp-weixin",
+    "build:app": "uni build -p app"
+  },
+  "dependencies": {
+    "@coder/mixed-answer": "file:../../packages/mixed-answer",
+    "@coder/protocol": "file:../../packages/protocol",
+    "@dcloudio/uni-app": "3.0.0-alpha-5030820261124002",
+    "@dcloudio/uni-app-plus": "3.0.0-alpha-5030820261124002",
+    "@dcloudio/uni-components": "3.0.0-alpha-5030820261124002",
+    "@dcloudio/uni-h5": "3.0.0-alpha-5030820261124002",
+    "@dcloudio/uni-mp-weixin": "3.0.0-alpha-5030820261124002",
+    "@tiptap/core": "3.35.2",
+    "@tiptap/extension-image": "3.35.2",
+    "@tiptap/extension-list": "3.35.2",
+    "@tiptap/extension-paragraph": "3.35.2",
+    "@tiptap/extension-table": "3.35.2",
+    "@tiptap/markdown": "3.35.2",
+    "@tiptap/pm": "3.35.2",
+    "@tiptap/starter-kit": "3.35.2",
+    "dompurify": "^3.2.7",
+    "echarts": "^6.1.0",
+    "markdown-it": "^14.1.0",
+    "mathjax-full": "3.2.2",
+    "mermaid": "12.3.0",
+    "mp-html": "^2.5.0",
+    "pinia": "2.1.7",
+    "three": "0.187.0",
+    "vue": "3.4.21"
+  },
+  "devDependencies": {
+    "@dcloudio/types": "3.4.31",
+    "@dcloudio/uni-uts-v1": "3.0.0-alpha-5030820261124002",
+    "@dcloudio/vite-plugin-uni": "3.0.0-alpha-5030820261124002",
+    "@types/markdown-it": "^14.1.2",
+    "@vue/tsconfig": "^0.5.1",
+    "sass": "^1.77.0",
+    "typescript": "5.6.3",
+    "vite": "5.2.8",
+    "vue-tsc": "2.0.29"
+  }
+}

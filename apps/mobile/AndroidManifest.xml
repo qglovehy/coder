@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    package="com.coder.app">
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <application android:resizeableActivity="true" tools:replace="android:resizeableActivity">
+        <!-- 启动入口和页面均允许调整窗口，避免任务根 Activity 限制多窗。 -->
+        <activity android:name="io.dcloud.PandoraEntry" android:resizeableActivity="true" tools:replace="android:resizeableActivity" tools:node="merge" />
+
+        <activity android:name="io.dcloud.PandoraEntryActivity" android:launchMode="singleTask" android:resizeableActivity="true" tools:replace="android:resizeableActivity" tools:node="merge" />
+
+        <activity android:name="com.coder.nativebridge.DeviceCredentialActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <provider android:name="com.coder.nativebridge.StartupDiagnosticsActivity$Monitor"
+            android:authorities="${applicationId}.startup-diagnostics"
+            android:exported="false" />
+
+        <activity android:name="com.coder.nativebridge.StartupDiagnosticsActivity"
+            android:exported="false" android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <activity android:name="com.coder.nativebridge.ShareReceiverActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

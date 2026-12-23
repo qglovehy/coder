@@ -1,0 +1,42 @@
+{
+  "name": "@coder/mixed-answer",
+  "version": "0.1.0",
+  "description": "Mixed Markdown and typed answer blocks for conversations and assistants",
+  "type": "module",
+  "files": [
+    "dist",
+    "vue",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./vue": "./vue/MixedAnswerContent.vue",
+    "./vue/host": "./vue/host.ts",
+    "./source": "./src/index.ts",
+    "./vue/image-grid": "./vue/MixedAnswerImageGrid.vue",
+    "./vue/table": "./vue/MixedAnswerTable.vue",
+    "./vue/progress-steps": "./vue/MixedAnswerProgressSteps.vue"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "prepack": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && node --test tests/*.test.mjs"
+  },
+  "peerDependencies": {
+    "vue": "^3.4.21"
+  },
+  "peerDependenciesMeta": {
+    "vue": {
+      "optional": true
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "devDependencies": {
+    "typescript": "5.6.3"
+  }
+}

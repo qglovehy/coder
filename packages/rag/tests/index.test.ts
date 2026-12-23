@@ -1,0 +1,505 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, unlinkSync, rmdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
+import test from 'node:test'
+import {
+  RagIndex,
+  ragChunkPlan,
+  searchRagText,
+  splitRagText,
+  type RagDocument,
+} from '@coder/rag'
+import { RagRepository } from '../src/RagRepository'
+import { rerankPassages } from '../src/RagReranking'
+import { groupRagPassages } from '../src/RagChunking'
+
+test('keeps headings and image descriptions in order without indexing image paths', () => {
+  assert.deepEqual(
+    splitRagText(
+      '# 审核\n\n要求双人审核。\n\n![流程图](./a.png)\n\n下一步提交。',
+    ),
+    ['审核\n要求双人审核。', '审核\n[图片 流程图]', '审核\n下一步提交。'],
+  )
+})
+
+test('a source without embeddings can retrieve excerpts matching its tags', async () => {
+  const source: RagDocument = {
+    id: 'release',
+    kind: 'report',
+    title: 'Release notes',
+    category: 'deployment',
+    date: '2026-12-12',
+    text: 'Service restarted successfully.',
+    tags: ['gate-12'],
+  }
+
+  /** Stream fixture data through the same contract used by source adapters. */
+  async function* documents() {
+    yield source
+  }
+
+  assert.deepEqual(await searchRagText('gate-12', documents(), Infinity), [
+    { title: source.title, date: source.date, excerpt: source.text },
+  ])
+
+  assert.deepEqual(await searchRagText('unrelated', documents(), Infinity), [])
+})
+
+test('long tables retain headers and rows with and without model grouping', () => {
+  const header = '| 项目 | 状态 |\n| --- | --- |'
+  const rows = Array.from(
+    { length: 9 },
+    (_, index) => '| 项目' + index + ' | ' + '已复核'.repeat(30) + ' |',
+  )
+  const blocks = splitRagText(
+    '# 验收\n\n请核对以下进度。\n\n' + [header, ...rows].join('\n'),
+  )
+  const grouped = groupRagPassages(blocks, [])
+  const tables = grouped.filter((chunk) => chunk.includes(header))
+
+  assert.ok(tables.length > 1)
+
+  assert.deepEqual(
+    tables.flatMap((chunk) => chunk.split('\n').slice(3)),
+    rows,
+  )
+
+  assert.ok(grouped.every((chunk) => Array.from(chunk).length <= 480))
+})
+
+test('updating and deleting a material removes its old keyword and vector hits', () => {
+  const db = new RagRepository(':memory:')
+  const source = {
+    id: 'id',
+    title: '记录',
+    date: '2026-01-01',
+    kind: 'document' as const,
+    category: '笔记',
+    text: '',
+  }
+  const original = Float32Array.of(1, 0)
+  const replacement = Float32Array.of(0, 1)
+
+  try {
+    db.useModel('small')
+
+    db.replace('one', 'first', source, [{ text: '双人审核', vector: original }])
+
+    assert.equal(db.search('双人审核', original)[0]?.text, '双人审核')
+
+    db.replace('one', 'second', source, [
+      { text: '设备验收', vector: replacement },
+    ])
+
+    assert.deepEqual(db.search('双人审核', original), [])
+
+    assert.equal(db.search('设备验收', replacement)[0]?.text, '设备验收')
+
+    db.remove(['one'])
+
+    assert.deepEqual(db.search('设备验收', replacement), [])
+  } finally {
+    db.close()
+  }
+})
+
+test('duplicate imports and repeated passages cannot fill all retrieval slots', () => {
+  const db = new RagRepository(':memory:')
+  const vector = Float32Array.of(1, 0)
+  const source = {
+    id: 'rag',
+    title: 'RAG是什么',
+    date: '2026-01-01',
+    kind: 'source' as const,
+    category: '资料',
+    text: '',
+  }
+
+  try {
+    db.useModel('test')
+
+    for (let index = 0; index < 8; index++) {
+      db.replace('copy-' + index, 'v1', { ...source, id: 'copy-' + index }, [
+        {
+          text:
+            index % 2
+              ? ' 检索增强生成。\r\n引用原文。 '
+              : '检索增强生成。\n引用原文。',
+          vector,
+        },
+      ])
+    }
+
+    db.replace('other-passages', 'v1', source, [
+      { text: 'RAG先查询再生成。', vector },
+      { text: 'RAG使用外部知识。', vector },
+    ])
+    const hits = db.search('RAG', vector)
+
+    assert.equal(hits.length, 3)
+
+    assert.equal(
+      new Set(
+        hits.map(({ text }) =>
+          text.trim().replace(new RegExp('\\r\\n', 'g'), '\n'),
+        ),
+      ).size,
+      3,
+    )
+
+    assert.ok(hits.some(({ text }) => text === 'RAG先查询再生成。'))
+
+    assert.ok(hits.some(({ text }) => text === 'RAG使用外部知识。'))
+  } finally {
+    db.close()
+  }
+})
+
+test('RAG expands follow-up recall, keeps explicit new queries independent and falls back on inference failure', async (context) => {
+  const folder = mkdtempSync(join(tmpdir(), 'coder-rag-rerank-'))
+  const requests: string[] = []
+  const question = '那失败后怎么恢复？'
+  const history = ['介绍向量索引']
+  const source: RagDocument = {
+    id: 'index',
+    title: '向量索引',
+    date: '2026-01-01',
+    kind: 'source',
+    category: '资料',
+    text: '校验分片，重建本地索引。',
+  }
+  let supplementalFailure: 'error' | 'timeout' | undefined
+  const index = new RagIndex(
+    {
+      directory: () => folder,
+      documents: async function* () {
+        for (let item = 0; item < 14; item++) {
+          yield {
+            ...source,
+            id: 'other-' + item,
+            title: '付款流程 ' + item,
+            text: '付款失败后恢复交易，方案 ' + item,
+          }
+        }
+
+        yield source
+      },
+    },
+    {
+      revision: 'test',
+      /** Model separate subjects and simulate supplemental inference failures.
+       * @param values E5 inputs for indexing and queries in the test.
+       */
+      async embed(values) {
+        requests.push(...values)
+
+        if (values[0].startsWith('query: ') && values[0].includes('\n')) {
+          if (supplementalFailure === 'error') {
+            throw new Error('supplemental inference failed')
+          }
+
+          if (supplementalFailure === 'timeout') {
+            return new Promise<Float32Array[]>((resolve) => {
+              const timer = globalThis.setTimeout(() => resolve([]), 4000)
+
+              context.after(() => clearTimeout(timer))
+            })
+          }
+        }
+
+        return values.map((value) =>
+          value.includes('向量索引')
+            ? Float32Array.of(1, 0)
+            : Float32Array.of(0, 1),
+        )
+      },
+    },
+  )
+
+  context.after(async () => {
+    await index.close()
+
+    unlinkSync(join(folder, 'index.sqlite'))
+
+    rmdirSync(folder)
+  })
+
+  await index.refresh()
+
+  requests.length = 0
+
+  const primary = await index.retrieve(question)
+
+  assert.equal(primary?.length, 6)
+
+  assert.equal(
+    primary?.some(({ id }) => id === 'index'),
+    false,
+  )
+
+  const citations = await index.retrieve(question, {
+    history,
+    citationOffset: 3,
+  })
+
+  assert.equal(citations?.[0]?.id, 'index')
+
+  assert.deepEqual(
+    citations?.map(({ number }) => number),
+    [4, 5, 6, 7, 8, 9],
+  )
+
+  assert.ok(requests.includes('query: ' + question + '\n' + history[0]))
+
+  requests.length = 0
+  const unrelated = await index.retrieve('付款失败怎么恢复？', { history })
+
+  assert.equal(
+    unrelated?.some(({ id }) => id === 'index'),
+    false,
+  )
+
+  assert.deepEqual(requests, ['query: 付款失败怎么恢复？'])
+
+  for (const failure of ['error', 'timeout'] as const) {
+    supplementalFailure = failure
+
+    assert.deepEqual(await index.retrieve(question, { history }), primary)
+  }
+})
+
+test('RAG promotes exact identifiers from deeper candidates and favors complementary excerpts', () => {
+  const source: RagDocument = {
+    id: 'runbook',
+    title: 'Recovery',
+    date: '2026-01-01',
+    kind: 'source',
+    category: 'notes',
+    text: '',
+  }
+  const originals = Array.from({ length: 9 }, (_, index) => ({
+    ...source,
+    id: 'other-' + index,
+    text: 'Recovery for E5030 service ' + index,
+  }))
+  const restart = 'E503 recovery: restart the worker and verify the response.'
+  const verify = 'E503 recovery: inspect the logs after reboot.'
+
+  const passages = rerankPassages(
+    'E503 recovery',
+    [
+      ...originals,
+      { ...source, text: restart },
+      { ...source, id: 'copy', title: 'Recovery copy', text: restart },
+      { ...source, text: verify },
+    ],
+    undefined,
+    2,
+  )
+
+  assert.deepEqual(
+    passages.map(({ text }) => text),
+    [restart, verify],
+  )
+})
+
+test('a new source kind uses common ingestion, tag search, chunk plans and removal', async (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'coder-rag-source-'))
+  const embeds: string[] = []
+  const identity = { id: 'build-report', kind: 'deployment-report' as const }
+  const text =
+    'First check passed.\n\nSecond check passed.\n\nFinal review pending.'
+  const documents = new Map<string, RagDocument<'deployment-report'>>([
+    [
+      identity.id,
+      {
+        ...identity,
+        title: 'December release',
+        date: '2026-12-01',
+        category: 'release',
+        text,
+        tags: [' ＧＡＴＥ-12 ', 'gate-12'],
+        chunkPlan: ragChunkPlan(text, [2]),
+      },
+    ],
+  ])
+  const index = new RagIndex(
+    {
+      directory: () => directory,
+      documents: async function* () {
+        yield* documents.values()
+      },
+    },
+    {
+      revision: 'test',
+      embed: async (values) => {
+        embeds.push(...values)
+
+        return values.map((value) =>
+          value.startsWith('query: ')
+            ? Float32Array.of(0, 1)
+            : Float32Array.of(1, 0),
+        )
+      },
+    },
+  )
+
+  context.after(async () => {
+    await index.close()
+
+    unlinkSync(join(directory, 'index.sqlite'))
+
+    rmdirSync(directory)
+  })
+
+  await index.refresh()
+
+  assert.deepEqual(embeds, [
+    'passage: December release gate-12\nFirst check passed.\n\nSecond check passed.',
+    'passage: December release gate-12\nFinal review pending.',
+  ])
+
+  const matches = await index.retrieve('gate-12')
+
+  assert.equal(matches?.[0]?.kind, identity.kind)
+
+  embeds.length = 0
+  const document = documents.get(identity.id)!
+
+  document.tags = ['gate-12']
+
+  await index.refresh()
+
+  assert.deepEqual(embeds, [])
+
+  document.text = 'Updated review only.'
+
+  index.invalidate(identity)
+
+  await index.refresh()
+
+  assert.deepEqual(embeds, [
+    'passage: December release gate-12\nUpdated review only.',
+  ])
+
+  documents.delete(identity.id)
+
+  index.invalidate(identity)
+
+  await index.refresh()
+
+  assert.deepEqual(await index.retrieve('gate-12'), [])
+})
+
+test('switching models suspends old vector space and rebuilds passages from originals', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'coder-knowledge-index-'))
+  const embedding = {
+    revision: 'small',
+    embed: async (values: string[]) =>
+      values.map(() =>
+        embedding.revision === 'small'
+          ? Float32Array.of(1, 0)
+          : Float32Array.of(0, 1, 0),
+      ),
+  }
+  const index = new RagIndex(
+    {
+      directory: () => folder,
+      documents: async function* () {
+        yield {
+          id: 'note',
+          title: '验收记录',
+          kind: 'document',
+          date: '2026-01-01',
+          category: '笔记',
+          text: '双人审核',
+        }
+      },
+    },
+    embedding,
+  )
+
+  try {
+    await index.refresh()
+
+    assert.equal((await index.retrieve('双人审核'))?.[0]?.excerpt, '双人审核')
+
+    embedding.revision = 'large'
+
+    index.modelChanged()
+
+    assert.equal(await index.retrieve('双人审核'), undefined)
+
+    await index.refresh()
+
+    assert.equal((await index.retrieve('双人审核'))?.[0]?.excerpt, '双人审核')
+  } finally {
+    index.close()
+
+    unlinkSync(join(folder, 'index.sqlite'))
+
+    rmdirSync(folder)
+  }
+})
+
+test('repeated autosaves index the latest version without embedding intermediate text', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'coder-knowledge-autosave-'))
+  const embedded: string[] = []
+  let body = '最初内容'
+  const index = new RagIndex(
+    {
+      directory: () => folder,
+      documents: async function* () {
+        yield {
+          id: 'note',
+          title: '笔记',
+          kind: 'document',
+          date: '2026-01-01',
+          category: '笔记',
+          text: body,
+        }
+      },
+    },
+    {
+      revision: 'small',
+      embed: async (inputs) => {
+        embedded.push(...inputs)
+
+        return inputs.map(() => Float32Array.of(1))
+      },
+    },
+    { debounceMs: 5 },
+  )
+
+  try {
+    await index.refresh()
+
+    embedded.length = 0
+
+    body = '中间版本'
+
+    index.invalidate({ id: 'note', kind: 'document' }, true)
+
+    await index.refresh()
+
+    body = '最新版本'
+
+    index.invalidate({ id: 'note', kind: 'document' }, true)
+
+    assert.deepEqual(embedded, [])
+
+    await setTimeout(15)
+
+    await index.refresh()
+
+    assert.deepEqual(embedded, ['passage: 笔记\n最新版本'])
+  } finally {
+    index.close()
+
+    unlinkSync(join(folder, 'index.sqlite'))
+
+    rmdirSync(folder)
+  }
+})

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>连接 CodeR</title>
+    <link rel="stylesheet" href="/docker-setup.css" />
+    <script src="/docker-setup.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>连接 CodeR</h1>
+      <form id="configuration">
+        <label for="token">连接口令</label>
+        <div class="token-field">
+          <input
+            id="token"
+            type="password"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            aria-describedby="token-hint"
+            required
+            maxlength="2048"
+          />
+          <button
+            id="toggle-token"
+            type="button"
+            aria-controls="token"
+            aria-label="显示口令"
+            title="显示口令"
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+              <circle cx="12" cy="12" r="3" />
+              <path class="eye-slash" d="M3 3l18 18" />
+            </svg>
+          </button>
+        </div>
+        <small id="token-hint">安装时会显示口令，也可运行下方命令查看。</small>
+        <div class="token-command">
+          <code id="token-command"
+            >docker compose exec -T coder coder token</code
+          >
+          <button
+            id="copy-token-command"
+            type="button"
+            aria-label="复制 Docker 口令查看命令"
+            title="复制命令"
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <rect x="9" y="9" width="13" height="13" rx="2" />
+              <path
+                d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
+              />
+            </svg>
+          </button>
+        </div>
+        <small id="copy-status" role="status"></small>
+        <button type="submit">进入 CodeR</button>
+        <div class="secondary-actions">
+          <button id="import-backup" type="button" class="secondary">
+            导入配置备份
+          </button>
+        </div>
+      </form>
+      <input id="backup-file" type="file" accept=".zip" hidden />
+      <p id="result" role="status" aria-live="polite"></p>
+    </main>
+  </body>
+</html>

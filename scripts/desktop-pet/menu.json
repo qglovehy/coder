@@ -1,0 +1,8 @@
+[
+  { "id": "pending", "label": "查看待处理会话" },
+  { "id": "workspace", "label": "打开 CodeR" },
+  { "id": "knowledge", "label": "进入知识库" },
+  { "id": "toggleTop", "label": "始终置顶", "separator": true },
+  { "id": "settings", "label": "桌宠设置…" },
+  { "id": "hide", "label": "隐藏桌宠", "separator": true }
+]

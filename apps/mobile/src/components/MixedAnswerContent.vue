@@ -1,0 +1,46 @@
+<script setup lang="ts">
+import { provide } from 'vue'
+import { mixedHost } from '@coder/mixed-answer/vue/host'
+import AnswerRenderer from '@coder/mixed-answer/vue'
+import type { MixedAnswer } from '@coder/mixed-answer/source'
+import { mixedAnswerForDisplay } from '@/services/mixedAnswerSources'
+import AppCarousel from './AppCarousel.vue'
+import AttachmentPreview from './AttachmentPreview.vue'
+import MarkdownContent from './MarkdownContent.vue'
+import MixedAnswerGraphic from './MixedAnswerGraphic.vue'
+import AppList from './AppList.vue'
+import AppNotice from './AppNotice.vue'
+import AppProgress from './AppProgress.vue'
+import CollapsePanel from './CollapsePanel.vue'
+import AppIcon from './AppIcon.vue'
+import AppScrollView from './AppScrollView.vue'
+
+provide(mixedHost, {
+  mixedAnswerForDisplay,
+  AppCarousel,
+  AttachmentPreview,
+  MarkdownContent,
+  MixedAnswerGraphic,
+  AppList,
+  AppNotice,
+  AppProgress,
+  CollapsePanel,
+  AppIcon,
+  AppScrollView,
+})
+const props = defineProps<{
+  answer: MixedAnswer
+  loadImage?: (id: string) => Promise<string>
+}>()
+const emit = defineEmits<{
+  link: [url: string]
+  'read-webpage': [url: string]
+}>()
+</script>
+<template>
+  <AnswerRenderer
+    v-bind="props"
+    @link="emit('link', $event)"
+    @read-webpage="emit('read-webpage', $event)"
+  />
+</template>

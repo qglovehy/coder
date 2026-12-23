@@ -1,0 +1,158 @@
+/** Set the accent used by the light layers.
+ * @param lights Combined body and arm light groups.
+ * @param status Badge indicator.
+ * @param accent Selected native NSColor.
+ */
+function setMacGlowColor(lights, status, accent) {
+  status.backgroundColor = accent.CGColor
+  var core = accent.blendedColorWithFractionOfColor(0.68, $.NSColor.whiteColor)
+  lights.forEach(function (group) {
+    group.strokes.forEach(function (stroke, i) {
+      stroke.layer.strokeColor = (i === group.strokes.length - 1 ? core : accent).CGColor
+    })
+  })
+}
+
+/** Create a bright center and outward falloff along the same armor lines.
+ * @param parent Native body layer.
+ */
+function createMacSeams(parent) {
+  var root = $.CALayer.layer
+  root.opacity = 0
+  parent.addSublayer(root)
+  var strokes = [[4.4, 0.09], [3.35, 0.15], [2.6, 0.25], [1.9, 0.83], [0.95, 1]].map(function (style) {
+    var layer = $.CAShapeLayer.layer
+    layer.lineCap = 'round'
+    layer.lineJoin = 'round'
+    layer.fillColor = $.NSColor.clearColor.CGColor
+    layer.opacity = style[1]
+    root.addSublayer(layer)
+    return { layer: layer, width: style[0] }
+  })
+  return { root: root, strokes: strokes }
+}
+
+/** Change brightness smoothly from the currently displayed value.
+ * @param layer Native light layer.
+ * @param target Next opacity.
+ * @param reduce Whether the system requests reduced motion.
+ */
+function setMacLightLevel(layer, target, reduce) {
+  var shown = layer.presentationLayer
+  var from = shown.isNil() ? layer.opacity : shown.opacity
+  layer.opacity = target
+  layer.removeAnimationForKey('opacity')
+  if (!reduce && Math.abs(from - target) > 0.001) {
+    animate(layer, 'opacity', [from, target], [0, 1], 0.45, true)
+  }
+}
+
+/** Keep the built-in armor seams lit and fade only when the state changes.
+ * @param lights Combined body and arm light groups.
+ * @param profile Shared pose configuration.
+ * @param enabled Whether glow is enabled.
+ * @param reduce Whether the system requests reduced motion.
+ * @param bundled Whether this skin has built-in light paths.
+ */
+function setMacGlow(lights, profile, enabled, reduce, bundled) {
+  var level = enabled ? profile.glow || 0 : 0
+  var opacity = enabled && bundled ? 0.87 + level * 0.13 : 0
+  lights.forEach(function (group) {
+    setMacLightLevel(group.root, opacity, reduce || !bundled)
+  })
+}
+
+/** Install shared armor lines in the scaled body coordinates.
+ * @param seams Armor seam layer.
+ * @param lines Shared line coordinates.
+ * @param ratio Current native window scale.
+ * @param left Sprite crop origin in the shared coordinates.
+ * @param bottom Sprite crop bottom in the shared coordinates.
+ */
+function layoutMacSeams(seams, lines, ratio, left, bottom) {
+  var path = $.CGPathCreateMutable()
+  for (var line of lines) {
+    $.CGPathMoveToPoint(path, null, (line[0][0] - left) * ratio, (bottom - line[0][1]) * ratio)
+    for (var i = 1; i < line.length; i++) {
+      $.CGPathAddLineToPoint(path, null, (line[i][0] - left) * ratio, (bottom - line[i][1]) * ratio)
+    }
+  }
+  seams.strokes.forEach(function (stroke) {
+    stroke.layer.frame = seams.root.bounds
+    stroke.layer.path = path
+    stroke.layer.lineWidth = stroke.width * ratio
+  })
+}
+
+/** Create reusable vector layers for the mouth flame.
+ * @param parent Native body layer.
+ * @param asset Shared flame shapes and keyframes.
+ */
+function createMacFire(parent, asset) {
+  var root = $.CALayer.layer
+  root.anchorPoint = $.CGPointMake(0.045, 0.52)
+  root.opacity = 0
+  parent.addSublayer(root)
+  var parts = asset.shapes.map(function (shape) {
+    var layer = $.CAShapeLayer.layer
+    layer.fillColor = colorFor(shape.color).CGColor
+    root.addSublayer(layer)
+    return layer
+  })
+  return { root: root, parts: parts }
+}
+
+/** Align the flame origin to the mouth at the current scale.
+ * @param fire Reusable native flame group.
+ * @param asset Shared vector flame.
+ * @param ratio Current native window scale.
+ */
+function layoutMacFire(fire, asset, ratio) {
+  fire.root.bounds = $.NSMakeRect(0, 0, 67 * ratio, 23 * ratio)
+  fire.root.position = $.CGPointMake(64 * ratio, 60 * ratio)
+  for (var i = 0; i < fire.parts.length; i++) {
+    fire.parts[i].frame = fire.root.bounds
+    fire.parts[i].path = macExpressionPath(asset.shapes[i].path, ratio, ratio, 23)
+  }
+}
+
+/** Play a one-shot flame, starting after the windup.
+ * @param fire Reusable native flame group.
+ * @param asset Shared opacity and scale tracks.
+ * @param profile Active pose.
+ * @param moving Whether motion is allowed for the current skin.
+ */
+function setMacFire(fire, asset, profile, moving) {
+  fire.root.removeAllAnimations
+  if (profile.fire && moving) {
+    animateMacPose(fire.root, 'opacity', asset.opacity, profile)
+    animateMacPose(fire.root, 'transform.scale', asset.scale, profile)
+  }
+}
+
+/** Place a simple water surface in front of the swimming pet.
+ * @param layer Shape layer for the water.
+ * @param ratio Current logical size multiplier.
+ * @param wave Whether the active pose shows water.
+ * @param moving Whether to interpolate the water position.
+ */
+function setMacWater(layer, ratio, wave, moving) {
+  layer.removeAllAnimations
+  layer.hidden = !wave
+  if (!wave) { return }
+  var path = $.CGPathCreateMutable()
+  for (var row = 0; row < 2; row++) {
+    var y = (row ? 26 : 36) * ratio
+    var start = row ? 24 : 13
+    $.CGPathMoveToPoint(path, null, start * ratio, y)
+    for (var i = 0; i < (row ? 4 : 5); i++) {
+      var x = start + 20 * i
+      $.CGPathAddQuadCurveToPoint(path, null, (x + 10) * ratio, y + (i % 2 ? -3 : 3) * ratio, (x + 20) * ratio, y)
+    }
+  }
+  layer.path = path
+  layer.lineWidth = 2.2 * ratio
+  if (moving) {
+    animate(layer, 'transform.translation.x', [-3 * ratio, 3 * ratio, -3 * ratio], [0, 0.5, 1], 1.5, false)
+  }
+}

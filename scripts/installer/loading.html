@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CodeR · 正在启动</title>
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/installer.css" />
+    <script src="/loading.js" defer></script>
+  </head>
+  <body>
+    <main class="setup-card launch-card">
+      <div class="launch-copy">
+        <header>
+          <div class="brand-mark" aria-hidden="true">C</div>
+          <span>CodeR</span>
+        </header>
+
+        <h1>正在启动工作台</h1>
+        <p class="intro">就绪后自动进入，请稍候。</p>
+
+        <p id="detail" class="launch-status" role="status" aria-live="polite">
+          正在连接本机服务…
+        </p>
+
+        <a id="details" class="text-button" href="/">查看启动详情</a>
+        <noscript
+          ><p>请启用 JavaScript，以便就绪后自动进入工作台。</p></noscript
+        >
+      </div>
+
+      <img
+        class="launch-logo"
+        src="/coder-logo.svg"
+        width="200"
+        height="200"
+        alt=""
+        aria-hidden="true"
+      />
+    </main>
+  </body>
+</html>

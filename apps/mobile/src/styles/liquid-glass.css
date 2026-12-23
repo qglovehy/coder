@@ -1,0 +1,930 @@
+/* 可直接用于现有控件，控件仍可声明自己的圆角和尺寸。 */
+:where(.liquid-glass),
+:is(button, uni-button):where(.liquid-glass) {
+  border-radius: var(--radius-16, 16px);
+}
+
+.liquid-glass,
+uni-button.liquid-glass,
+.omni-effects
+  :is(
+    .workspace-surface-layer,
+    .workspace-surface-control,
+    .primary-button,
+    .secondary-button,
+    .assistant
+      :is(
+        .pill,
+        .feature .actions > :is(button, uni-button),
+        .directory-option
+      ),
+    .knowledge-page :is(.knowledge-primary, .knowledge-secondary),
+    .settings-dialog
+      :is(
+        .pill,
+        .prompt-action,
+        .soul-trigger,
+        .prompt-category-item[aria-pressed='true'],
+        .primary-button,
+        .secondary-button,
+        .settings-category[aria-pressed='true'],
+        .pet-toggle,
+        .pet-action,
+        .pet-stage,
+        .pet-swatch
+      ),
+    uni-textarea:not(.composer-input, .plugin-editor *),
+    textarea:not(.composer-input, uni-textarea textarea, .plugin-editor *)
+  ) {
+  --liquid-glass-base: transparent;
+  --liquid-glass-fill: var(--liquid-glass-tint, var(--liquid-glass-base));
+  --liquid-glass-sheen: color-mix(
+    in srgb,
+    var(--effect-white) 20%,
+    transparent
+  );
+  --liquid-glass-highlight: color-mix(
+    in srgb,
+    var(--effect-white) 43%,
+    transparent
+  );
+  --liquid-glass-reflection: transparent;
+  --liquid-glass-shade: transparent;
+  --liquid-glass-shadow: transparent;
+  --button-disabled-background: var(--liquid-glass-fill);
+
+  --liquid-glass-texture:
+    radial-gradient(
+      ellipse at 28% 0%,
+      var(--liquid-glass-sheen),
+      transparent 73%
+    ),
+    linear-gradient(165deg, transparent 44%, var(--liquid-glass-fill));
+  background-color: var(--liquid-glass-fill);
+  background-image: var(--liquid-glass-texture);
+  background-clip: padding-box;
+  -webkit-backdrop-filter: blur(8px) saturate(150%);
+  backdrop-filter: blur(8px) saturate(150%);
+}
+
+.theme-light .liquid-glass,
+.omni-effects:is(.theme-light, .theme-light *) .workspace-surface-layer {
+  --liquid-glass-base: transparent;
+  --liquid-glass-sheen: color-mix(in srgb, var(--neutral-38) 8%, transparent);
+  --liquid-glass-highlight: color-mix(
+    in srgb,
+    var(--effect-white) 58%,
+    transparent
+  );
+  --liquid-glass-reflection: transparent;
+  --liquid-glass-shade: transparent;
+  --liquid-glass-shadow: transparent;
+  border: 0;
+}
+
+/* 柔光磨砂在白底上用下缘阴影衬出高光，保留选中和发送按钮的主题色。 */
+.theme-light
+  .omni-workspace:not(.omni-glass)
+  .liquid-glass:where(:not(.submit-button[aria-disabled='true'])),
+.omni-effects:not(.omni-effects-glass):where(.theme-light, .theme-light *)
+  .omni-effects:is(.theme-light, .theme-light *):not(.omni-effects-glass)
+  :is(
+    .workspace-surface-layer,
+    .workspace-surface-control,
+    .primary-button,
+    .secondary-button,
+    .assistant
+      :is(
+        .pill,
+        .feature .actions > :is(button, uni-button),
+        .directory-option
+      ),
+    .knowledge-page :is(.knowledge-primary, .knowledge-secondary),
+    .settings-dialog
+      :is(
+        .pill,
+        .prompt-action,
+        .soul-trigger,
+        .prompt-category-item[aria-pressed='true'],
+        .primary-button,
+        .secondary-button,
+        .settings-category[aria-pressed='true'],
+        .pet-toggle,
+        .pet-action,
+        .pet-stage,
+        .pet-swatch
+      ),
+    uni-textarea:not(.composer-input, .plugin-editor *),
+    textarea:not(.composer-input, uni-textarea textarea, .plugin-editor *)
+  ) {
+  --liquid-glass-base: color-mix(in srgb, var(--neutral-ee) 7%, transparent);
+  --liquid-glass-sheen: color-mix(
+    in srgb,
+    var(--effect-white) 94%,
+    transparent
+  );
+  --liquid-glass-shade: color-mix(in srgb, var(--neutral-ee) 12%, transparent);
+  box-shadow: var(
+    --workspace-material-shadow,
+    inset 0 1px 1px var(--effect-white),
+    0 3px 8px -2px var(--liquid-glass-shade)
+  );
+}
+
+.omni-effects:is(.theme-light, .theme-light *):not(.omni-effects-glass)
+  :is(.settings-dialog .app-form-dialog, .connection-dialog, .webpage-reader)
+  > .workspace-surface-layer {
+  --liquid-glass-tint: color-mix(
+    in srgb,
+    var(--surface-dialog) 96%,
+    var(--neutral-ee)
+  );
+}
+
+.theme-light .omni-workspace:not(.omni-glass) .omni-dock-rail.liquid-glass {
+  --liquid-glass-base: color-mix(in srgb, var(--omni-ink) 5%, transparent);
+  --liquid-glass-sheen: color-mix(
+    in srgb,
+    var(--effect-white) 50%,
+    transparent
+  );
+}
+
+.omni-workspace:not(.omni-glass) .omni-dock-selected.liquid-glass {
+  --liquid-glass-tint: color-mix(in srgb, var(--omni-accent) 13%, transparent);
+}
+
+.theme-light .omni-workspace:not(.omni-glass) .omni-dock-selected.liquid-glass {
+  --liquid-glass-tint: color-mix(in srgb, var(--omni-accent) 25%, transparent);
+}
+
+/* 玻璃质感在纯色背景下用两侧的反光和内阴影勾出弧面。 */
+.omni-workspace.omni-glass,
+.omni-effects-glass {
+  --glass-face: color-mix(in srgb, var(--surface-raised) 46%, transparent);
+  --glass-glint: color-mix(in srgb, var(--effect-white) 56%, transparent);
+  --glass-rim: color-mix(in srgb, var(--effect-white) 12%, transparent);
+  --glass-light: color-mix(in srgb, var(--effect-white) 16%, transparent);
+  --glass-reflex: color-mix(in srgb, var(--control-accent) 18%, transparent);
+  --glass-shadow: var(--overlay-0006);
+}
+
+.theme-light .omni-workspace.omni-glass,
+.omni-effects-glass:is(.theme-light, .theme-light *) {
+  --glass-face: color-mix(in srgb, var(--surface-raised) 65%, transparent);
+  --glass-glint: var(--effect-white);
+  --glass-rim: color-mix(in srgb, var(--neutral-ee) 13%, transparent);
+  --glass-light: color-mix(in srgb, var(--effect-white) 76%, transparent);
+  --glass-reflex: color-mix(in srgb, var(--control-accent) 17%, transparent);
+  --glass-shadow: color-mix(in srgb, var(--neutral-ee) 16%, transparent);
+}
+
+.omni-workspace.omni-glass
+  .liquid-glass:not(.submit-button:where([aria-disabled='true'])) {
+  position: relative;
+}
+
+.omni-effects-crystal {
+  --glass-lens-reflex: color-mix(
+    in srgb,
+    var(--effect-white) 32%,
+    var(--toast-info-text)
+  );
+  --glass-control-reflections:
+    radial-gradient(
+      ellipse 54% 48% at 13% 0%,
+      color-mix(in srgb, var(--effect-white) 19%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      ellipse 50% 43% at 85% 100%,
+      color-mix(in srgb, var(--glass-lens-reflex) 16%, transparent),
+      transparent
+    );
+}
+
+.omni-effects-crystal:is(.theme-light, .theme-light *) {
+  --glass-lens-reflex: var(--toast-info-border);
+}
+
+/* 反光只由已有的材质规则绘制，透明的菜单项不会增加底色。 */
+.omni-effects-crystal
+  :is(
+    button,
+    uni-button,
+    [role='button'],
+    .workspace-selection-surface,
+    .app-segmented-control,
+    .app-input,
+    .composer-glass,
+    .mixed-table-scroll,
+    .select-panel,
+    uni-textarea:not(.composer-input, .plugin-editor *),
+    textarea:not(.composer-input, uni-textarea textarea, .plugin-editor *)
+  ) {
+  --glass-material-texture:
+    var(--glass-control-reflections), var(--glass-base-texture);
+}
+
+.omni-effects-crystal
+  :is(
+    .app-input:not(:focus-within),
+    .select-trigger:not(:focus-visible)
+  ).workspace-surface-control {
+  border-color: transparent;
+}
+
+.omni-effects-crystal .omni-attachment-link.liquid-glass {
+  --glass-material-texture: initial;
+}
+
+.omni-workspace.omni-glass
+  .liquid-glass:not(.submit-button:where([aria-disabled='true'])),
+.omni-effects-glass
+  :is(
+    .workspace-surface-layer,
+    .workspace-surface-control,
+    .primary-button,
+    .secondary-button,
+    .assistant
+      :is(
+        .pill,
+        .feature .actions > :is(button, uni-button),
+        .directory-option
+      ),
+    .knowledge-page :is(.knowledge-primary, .knowledge-secondary),
+    .settings-dialog
+      :is(
+        .pill,
+        .prompt-action,
+        .soul-trigger,
+        .prompt-category-item[aria-pressed='true'],
+        .primary-button,
+        .secondary-button,
+        .settings-category[aria-pressed='true'],
+        .pet-toggle,
+        .pet-action,
+        .pet-stage,
+        .pet-swatch
+      ),
+    uni-textarea:not(.composer-input, .plugin-editor *),
+    textarea:not(.composer-input, uni-textarea textarea, .plugin-editor *)
+  ) {
+  --glass-base-texture:
+    radial-gradient(ellipse at 28% -12%, var(--glass-light), transparent 52%),
+    radial-gradient(ellipse at 76% 110%, var(--glass-reflex), transparent 65%),
+    linear-gradient(
+      135deg,
+      var(--glass-light),
+      transparent 46%,
+      var(--glass-light) 140%
+    );
+  --liquid-glass-texture: var(
+    --glass-material-texture,
+    var(--glass-base-texture)
+  );
+  --liquid-glass-fill: var(--liquid-glass-tint, var(--glass-face));
+  background-color: var(--liquid-glass-fill);
+  background-image: var(--liquid-glass-texture);
+  box-shadow: var(
+    --workspace-material-shadow,
+    inset 0 1px 3px var(--glass-light),
+    0 3px 8px -1px var(--glass-shadow)
+  );
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  backdrop-filter: blur(16px) saturate(180%);
+}
+
+/* 玻璃质感沿两侧的边缘提亮；晶莹玻璃再把高光扩展到内侧弧面。 */
+@supports (mask-image: radial-gradient(transparent, transparent)) or
+  (-webkit-mask-image: radial-gradient(transparent, transparent)) {
+  .omni-glass
+    .liquid-glass:not(
+      .omni-dock-rail,
+      .submit-button:where([aria-disabled='true'])
+    )::after,
+  .omni-effects-glass .workspace-surface-layer::after,
+  .omni-effects-crystal :is(.workspace-jump-latest, .segment-indicator)::after {
+    --glass-edge-mask:
+      radial-gradient(
+        ellipse 42% 64% at 22% 0%,
+        var(--effect-white),
+        transparent
+      ),
+      var(
+        --glass-lower-reflection,
+        radial-gradient(
+          ellipse 38% 55% at 80% 100%,
+          var(--effect-white),
+          transparent
+        )
+      );
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: auto;
+    height: auto;
+    transform: none;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 1px var(--glass-glint);
+    -webkit-mask-image: var(--glass-edge-mask);
+    mask-image: var(--glass-edge-mask);
+  }
+
+  .omni-glass :is(button, uni-button, [role='button']).liquid-glass::after {
+    --glass-lower-reflection: none;
+  }
+
+  .omni-effects-crystal
+    .omni-glass
+    .liquid-glass:not(
+      .omni-dock-rail,
+      .submit-button:where([aria-disabled='true'])
+    )::after,
+  .omni-effects-crystal
+    :is(
+      .workspace-surface-layer,
+      .workspace-jump-latest,
+      .segment-indicator
+    )::after {
+    border: 0;
+    box-shadow: inset 0 0 5px var(--glass-glint);
+    --glass-edge-mask:
+      radial-gradient(
+        ellipse 44% 62% at 14% 0%,
+        var(--effect-white),
+        transparent
+      ),
+      radial-gradient(
+        ellipse 37% 58% at 88% 100%,
+        var(--effect-white),
+        transparent
+      );
+  }
+
+  /* 圆钮的亮部沿圆周变化，再向内外逐渐消失，形成有厚度的反光。 */
+  .omni-effects-crystal .omni-glass .omni-attachment-link.liquid-glass::after {
+    box-shadow: none;
+    background: conic-gradient(
+      transparent 6% 22%,
+      color-mix(in srgb, var(--glass-lens-reflex) 66%, transparent) 39%,
+      transparent 58% 65%,
+      color-mix(in srgb, var(--effect-white) 76%, transparent) 86%,
+      transparent
+    );
+    --glass-edge-mask: radial-gradient(
+      circle closest-side,
+      transparent 60%,
+      color-mix(in srgb, var(--effect-white) 36%, transparent) 77%,
+      var(--effect-white) 94%,
+      transparent 100%
+    );
+  }
+}
+
+/* 背景层和正文是同级元素，图表和图片的弹窗仍可覆盖整个页面。 */
+.workspace-surface-layer {
+  display: none;
+}
+
+.omni-effects
+  :is(
+    .omni-floating-panel,
+    .omni-menu,
+    .model-settings-panel
+  ).workspace-surface,
+.omni-effects .quota-popover.workspace-surface,
+.omni-effects .context-popover.workspace-surface,
+.omni-effects .omni-workspace .single-screen-details.workspace-surface,
+.omni-effects
+  .app-form-dialog-backdrop
+  .app-form-dialog.dialog-surface.workspace-surface {
+  background: transparent;
+}
+
+.omni-effects
+  :is(.workspace-card, .app-dialog, .connection-dialog).workspace-surface {
+  position: relative;
+  background: transparent;
+}
+
+/* 弹窗和浮层的圆角边缘由材质层绘制。 */
+.workspace.omni-effects
+  .workspace-surface:is(
+    .dialog-backdrop .dialog-surface,
+    .datetime-panel,
+    .omni-floating-panel,
+    .omni-menu,
+    .model-settings-panel,
+    .quota-popover,
+    .context-popover,
+    .single-screen-details
+  ) {
+  border: 0;
+}
+
+.omni-effects .webpage-reader {
+  --webpage-reader-background: transparent;
+}
+
+.omni-effects .knowledge-page .knowledge-primary,
+.omni-effects .settings-dialog .theme-color[aria-pressed='true'],
+.omni-effects
+  .model-settings-panel
+  .default-option.workspace-surface-control:where(
+    :not(.workspace-selection-surface)
+  ),
+.omni-effects .primary-button,
+.omni-effects .plugin-add.workspace-surface-control {
+  --liquid-glass-tint: color-mix(
+    in srgb,
+    var(--control-accent) 16%,
+    var(--surface-dialog)
+  );
+  color: var(--neutral-dd);
+}
+
+.omni-effects
+  .knowledge-page
+  .knowledge-primary:not([disabled]):not(:disabled):hover {
+  background-color: var(--liquid-glass-tint);
+}
+
+.omni-effects:not(.omni-effects-glass)
+  .knowledge-overview-column
+  .knowledge-heading
+  .knowledge-secondary {
+  --liquid-glass-tint: var(--hover-06);
+}
+
+.omni-effects .plugin-add.workspace-surface-control .app-icon {
+  filter: var(--icon-filter);
+}
+
+.omni-effects .plugin-add.primary-button.workspace-surface-control {
+  --button-color: var(--neutral-ff);
+  color: var(--button-color);
+}
+
+.omni-effects .workspace-jump-latest.workspace-surface-control {
+  --workspace-material-shadow: none;
+  --liquid-glass-tint: color-mix(
+    in srgb,
+    var(--surface-dialog) 86%,
+    transparent
+  );
+  border-color: transparent;
+}
+
+.omni-effects
+  .workspace-jump-latest.workspace-surface-control:not(:disabled):hover {
+  background-color: color-mix(
+    in srgb,
+    var(--liquid-glass-fill) 85%,
+    var(--control-accent)
+  );
+}
+
+/* 悬停、按压和展开可改变底色，公共材质纹理继续显示。 */
+.omni-effects
+  :is(
+    .workspace-surface-control,
+    .primary-button,
+    .secondary-button,
+    .assistant
+      :is(
+        .pill,
+        .feature .actions > :is(button, uni-button),
+        .directory-option
+      ),
+    .knowledge-page :is(.knowledge-primary, .knowledge-secondary),
+    .settings-dialog
+      :is(.pill, .primary-button, .secondary-button, .pet-action, .theme-color)
+  ):not(:disabled):not([aria-disabled='true']):is(
+    :hover,
+    :active,
+    :focus-visible,
+    .is-open
+  ) {
+  background-image: var(--liquid-glass-texture);
+}
+
+.omni-effects .workspace-surface {
+  isolation: isolate;
+}
+
+.omni-effects .workspace-surface > .workspace-surface-layer {
+  z-index: -1;
+}
+
+.omni-effects .workspace-surface-layer {
+  display: block;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.omni-effects
+  .knowledge-editor-dialog
+  .app-form-dialog
+  > .workspace-surface-layer {
+  --liquid-glass-tint: color-mix(
+    in srgb,
+    var(--surface-panel) 72%,
+    transparent
+  );
+}
+
+.omni-effects
+  .knowledge-editor-dialog
+  .app-rich-text-editor
+  > .workspace-surface-layer {
+  display: none;
+}
+
+.omni-effects .app-rich-text-editor,
+.omni-effects .knowledge-page .knowledge-capture-editor {
+  position: relative;
+  border-radius: var(--radius-10);
+  background: transparent;
+}
+
+.omni-effects .app-rich-text-editor.rich-text-editable {
+  padding: 8px 12px 12px;
+}
+
+.omni-effects .knowledge-note-dialog .rich-text-editable {
+  padding-block-start: 16px;
+}
+
+.omni-effects .app-datetime-picker .datetime-part {
+  border-radius: var(--radius-pill);
+}
+
+.omni-effects
+  .assistant
+  :is(.pill, .feature .actions > :is(button, uni-button)):not(:disabled):hover,
+.omni-effects .turn-knowledge-button:not(:disabled):hover {
+  background-color: var(--workspace-option-hover);
+}
+
+.omni-effects
+  .mixed-answer
+  :is(
+    .answer-summary-item,
+    .app-notice,
+    .answer-process-step,
+    .answer-status,
+    .progress-entry
+  ) {
+  border-color: transparent;
+  --liquid-glass-tint: color-mix(
+    in srgb,
+    var(
+        --answer-tone,
+        var(--notice-accent, var(--progress-accent, var(--control-accent)))
+      )
+      13%,
+    transparent
+  );
+}
+.omni-effects
+  .mixed-answer
+  :is(
+    .answer-summary-success,
+    .answer-process-success,
+    .answer-status-success
+  ) {
+  --answer-tone: var(--status-online);
+}
+.omni-effects
+  .mixed-answer
+  :is(
+    .answer-summary-warning,
+    .answer-process-warning,
+    .answer-status-warning
+  ) {
+  --answer-tone: var(--status-offline);
+}
+.omni-effects
+  .mixed-answer
+  :is(.answer-summary-danger, .answer-process-danger, .answer-status-danger) {
+  --answer-tone: var(--text-error);
+}
+
+.omni-effects .mixed-answer :is(.mixed-event, .app-progress) {
+  padding: 8px 12px;
+  border-radius: var(--radius-8);
+}
+
+.omni-effects
+  .mixed-answer
+  :is(
+    .app-list,
+    .answer-checklist,
+    .answer-summary-item,
+    .answer-metric,
+    .answer-allocation,
+    .answer-status,
+    .mixed-tool-steps,
+    .answer-tabs,
+    .answer-process
+  ) {
+  border-color: transparent;
+}
+
+.omni-effects
+  .mixed-answer
+  :is(.mixed-graphic, .answer-tab-list, .collapse-panel) {
+  border-radius: var(--radius-10);
+}
+
+.omni-effects .mixed-table-scroll.workspace-surface-control {
+  --liquid-glass-tint: color-mix(
+    in srgb,
+    var(--surface-raised) 76%,
+    transparent
+  );
+}
+
+.omni-effects .mixed-answer .answer-code .markdown-code-block pre {
+  background-color: color-mix(
+    in srgb,
+    var(--surface-input) 95%,
+    var(--control-accent)
+  );
+}
+
+.omni-effects .mixed-answer .markdown-html :is(td, th) {
+  border-width: 0 0 1px;
+  border-color: var(--hover-08);
+}
+
+.omni-effects .mixed-answer .markdown-html th {
+  background-color: var(--workspace-option-hover, var(--surface-dialog));
+}
+
+.omni-effects .mixed-answer .workspace-surface-control.text-button {
+  padding: 4px 9px;
+  border-radius: var(--radius-8);
+}
+
+.omni-effects
+  :is(button, uni-button):is(
+    .workspace-surface-control,
+    .liquid-glass,
+    .primary-button,
+    .secondary-button
+  ) {
+  border-inline-end-color: transparent;
+  border-block-end-color: transparent;
+}
+
+@media (hover: hover) {
+  .omni-effects .mixed-answer .workspace-surface-control.text-button:hover {
+    background-color: var(--workspace-option-hover);
+  }
+}
+
+/* 底托负责模糊背景，圆形按钮叠加高光。 */
+.omni-workspace.omni-glass .liquid-glass.omni-dock-rail {
+  background:
+    linear-gradient(
+      110deg,
+      var(--glass-reflex),
+      transparent 40%,
+      var(--glass-reflex)
+    ),
+    var(--glass-face);
+  box-shadow:
+    inset 0 1px 1px var(--glass-rim),
+    inset 0 -1px 2px var(--glass-rim),
+    0 4px 14px -3px var(--glass-shadow);
+}
+
+.omni-workspace.omni-glass .liquid-glass.omni-dock-button {
+  --glass-face: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* 将圆钮的反光画在按钮表面，App 内嵌浏览器也能显示完整的明暗过渡。 */
+.omni-effects-crystal .omni-glass .omni-dock-button.liquid-glass {
+  --glass-material-texture:
+    radial-gradient(
+      ellipse 88% 74% at 13% 6%,
+      var(--glass-glint),
+      transparent 65%
+    ),
+    radial-gradient(
+      ellipse 74% 61% at 86% 99%,
+      color-mix(in srgb, var(--glass-glint) 54%, var(--glass-reflex)),
+      transparent 72%
+    ),
+    radial-gradient(ellipse at 59% 45%, var(--glass-shadow), transparent 78%),
+    var(--glass-base-texture);
+  box-shadow:
+    inset 1px 1px 3px -1px var(--glass-glint),
+    inset -1px -1px 3px -1px var(--glass-glint),
+    0 3px 8px -1px var(--glass-shadow);
+}
+
+.omni-effects-crystal .omni-glass .omni-dock-button.liquid-glass::after {
+  content: none;
+}
+
+.omni-workspace.omni-glass .omni-dock-selected {
+  --liquid-glass-tint: color-mix(in srgb, var(--omni-accent) 32%, transparent);
+}
+
+.omni-effects-glass:not(.omni-effects-crystal) .omni-dock-selected {
+  --liquid-glass-tint: color-mix(in srgb, var(--omni-accent) 27%, transparent);
+}
+
+@media (hover: hover) {
+  .liquid-glass:is(button, uni-button, [role='button']):not(:disabled):hover {
+    --liquid-glass-highlight: color-mix(
+      in srgb,
+      var(--effect-white) 58%,
+      transparent
+    );
+    --liquid-glass-reflection: color-mix(
+      in srgb,
+      var(--effect-white) 29%,
+      transparent
+    );
+  }
+
+  .theme-light
+    .liquid-glass:is(button, uni-button, [role='button']):not(:disabled):hover {
+    --liquid-glass-highlight: color-mix(
+      in srgb,
+      var(--effect-white) 72%,
+      transparent
+    );
+  }
+}
+.omni-active {
+  --workspace-option-hover: color-mix(
+    in srgb,
+    var(--control-accent) 10%,
+    transparent
+  );
+  --workspace-option-selected: color-mix(
+    in srgb,
+    var(--control-accent) 23%,
+    transparent
+  );
+  --workspace-option-ring: inset 0 0 0 1px
+    color-mix(in srgb, var(--control-accent) 35%, transparent);
+  --workspace-option-weight: 600;
+  --workspace-option-icon: var(--icon-accent-filter);
+  --workspace-select-padding-inline: 10px;
+  --workspace-button-ease: 180ms ease-out;
+  --workspace-button-transition:
+    background-color var(--workspace-button-ease),
+    color var(--workspace-button-ease),
+    border-color var(--workspace-button-ease),
+    box-shadow var(--workspace-button-ease);
+}
+
+.omni-active :is(button, uni-button) {
+  transition: var(--workspace-button-transition);
+}
+
+@media (max-width: 520px) {
+  .omni-active .segment-option {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+  }
+}
+
+.omni-active
+  :is(
+    .omni-menu-row:is([aria-pressed='true'], [aria-current='true']):where(
+        :not(.omni-history-thread, .workspace-selection-surface)
+      ),
+    .knowledge-note-category[aria-pressed='true'],
+    :is(
+      .settings-category,
+      .proxy-node,
+      .soul-trigger,
+      .log-file-option,
+      .prompt-category-item,
+      .memory-toggle
+    )[aria-pressed='true'],
+    .rich-text-tool.active,
+    .changes-pill[aria-expanded='true']
+  ) {
+  background-color: var(--workspace-option-selected);
+  box-shadow: var(--workspace-option-ring);
+}
+
+@media (hover: hover) {
+  .omni-active
+    :is(
+      .omni-menu-row,
+      .knowledge-note-category,
+      .assistant .directory-option,
+      .settings-category,
+      .proxy-node,
+      .soul-trigger,
+      .log-file-option,
+      .prompt-category-item,
+      .change-file
+    ):not(
+      :disabled,
+      [disabled],
+      [aria-pressed='true'],
+      [aria-current='true']
+    ):hover {
+    background-color: var(--workspace-option-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .omni-active {
+    --workspace-button-ease: 0ms;
+  }
+}
+
+/* 所有弹窗共用主按钮前景，图标随按钮保持可读。 */
+.omni-effects .primary-button {
+  --button-color: var(--neutral-ff);
+  color: var(--button-color);
+}
+.omni-effects .primary-button .app-icon {
+  filter: brightness(0) invert(1);
+}
+
+.workspace-surface-control.workspace-selection-surface {
+  --workspace-selection-background: var(
+    --workspace-option-selected,
+    var(--theme-option-selected)
+  );
+  --button-disabled-background: var(--workspace-selection-background);
+  background-color: var(--workspace-selection-background);
+  border: 0;
+}
+
+.omni-effects .workspace-surface-control.workspace-selection-surface {
+  --button-disabled-background: var(--liquid-glass-texture)
+    var(--liquid-glass-fill);
+  --liquid-glass-tint: color-mix(
+    in srgb,
+    var(--control-accent) 27%,
+    var(--surface-raised)
+  );
+  box-shadow:
+    inset 0 1px 1px color-mix(in srgb, var(--effect-white) 26%, transparent),
+    inset 0 -1px 2px var(--overlay-0005),
+    0 2px 4px var(--overlay-0005);
+}
+
+.omni-effects.omni-effects-glass
+  .workspace-surface-control.workspace-selection-surface {
+  --liquid-glass-tint: color-mix(
+    in srgb,
+    var(--control-accent) 32%,
+    var(--glass-face)
+  );
+  box-shadow:
+    inset 0 1px 2px var(--glass-glint),
+    0 2px 5px var(--overlay-0005);
+}
+
+:is(
+  .settings-dialog .primary-button.settings-save,
+  .app-dialog .primary-button.app-dialog-confirm
+) {
+  --settings-save-ink: var(--effect-white);
+  --button-color: var(--settings-save-ink);
+  --liquid-glass-tint: color-mix(
+    in srgb,
+    var(--control-accent) 40%,
+    var(--effect-black)
+  );
+  --liquid-glass-sheen: color-mix(
+    in srgb,
+    var(--effect-white) 12%,
+    transparent
+  );
+  --glass-light: var(--liquid-glass-sheen);
+  --glass-reflex: color-mix(in srgb, var(--control-accent) 12%, transparent);
+  --button-disabled-background: var(--liquid-glass-tint);
+  background-color: var(--liquid-glass-tint);
+  color: var(--button-color);
+}
+/* 材质创建层叠上下文；弹层退场结束后再恢复卡片层级。 */
+.workspace-card:has(.select-panel) {
+  position: relative;
+  z-index: 41;
+}
+.omni-effects .settings-category[aria-pressed='true'],
+.omni-effects .prompt-category-item[aria-pressed='true'],
+.omni-effects .knowledge-note-category[aria-pressed='true'] {
+  --liquid-glass-tint: var(--workspace-option-selected);
+}

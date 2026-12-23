@@ -1,0 +1,13 @@
+{
+  "id": "coder-native",
+  "displayName": "CodeR Android 录音和分享接收",
+  "version": "1.0.0",
+  "description": "原生读取 PCM 与系统分享文件，跨桥仅传输字符串。",
+  "dcloudext": {
+    "type": "uts"
+  },
+  "uni_modules": {
+    "dependencies": [],
+    "encrypt": []
+  }
+}

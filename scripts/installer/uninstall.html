@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CodeR · 卸载</title>
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/installer.css" />
+    <script src="/uninstall.js" defer></script>
+  </head>
+  <body>
+    <main class="setup-card">
+      <header>
+        <div class="brand-mark" aria-hidden="true">C</div>
+        <span>CodeR</span>
+      </header>
+
+      <h1 id="title">卸载 CodeR</h1>
+
+      <p class="intro">
+        关闭全部 CLI、电脑代理和网页服务，删除本项目安装的 CLI 程序。
+      </p>
+      <p id="workspace" class="uninstall-path"></p>
+
+      <label class="install-option"
+        ><input
+          id="keep-config"
+          type="checkbox"
+          checked
+        />保留账号、配置和会话记录</label
+      >
+      <p id="directory" class="uninstall-path"></p>
+      <p id="config-summary" class="intro">账号、配置和记录将保留。</p>
+
+      <div
+        id="feedback"
+        class="feedback uninstall-feedback"
+        role="status"
+        aria-live="polite"
+        hidden
+      >
+        <p id="detail"></p>
+      </div>
+
+      <div class="actions">
+        <button id="cancel" type="button">取消</button>
+        <button id="uninstall" class="primary danger" type="button" disabled>
+          卸载
+        </button>
+      </div>
+      <noscript><p>请启用 JavaScript 后重新打开卸载程序。</p></noscript>
+    </main>
+  </body>
+</html>

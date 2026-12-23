@@ -1,0 +1,62 @@
+/** Decode an immutable frame for Core Animation.
+ * @param path Trusted bundled or validated local PNG file.
+ */
+function readMacFrame(path) {
+  var rep = $.NSBitmapImageRep.imageRepWithContentsOfFile(path)
+  if (rep.isNil()) { throw new Error('Invalid desktop pet frame') }
+  return rep.CGImage
+}
+
+/** Create a high-resolution sprite layer with a shoulder pivot.
+ * @param parent Native body layer.
+ * @param image Decoded arm sprite.
+ * @param x Horizontal anchor as a fraction of the layer.
+ */
+function createMacArm(parent, image, x) {
+  var layer = $.CALayer.layer
+  layer.contents = image
+  layer.minificationFilter = 'trilinear'
+  layer.anchorPoint = $.CGPointMake(x, 0.83)
+  layer.hidden = true
+  parent.addSublayer(layer)
+  return layer
+}
+
+/** Prepare a track only when its source or playback mode changes.
+ * @param directory Private desktop pet configuration.
+ * @param skin Validated identifier for the selected custom skin.
+ * @param state Active pose.
+ * @param previous Key of the installed track.
+ * @param animateFrames Whether to decode and animate the full track.
+ * @param bundled Original built-in sprite.
+ */
+function readMacTrack(directory, skin, state, previous, animateFrames, bundled) {
+  if (!skin) {
+    return previous ? { key: '', first: bundled } : undefined
+  }
+  var root = directory + '/desktop-pet-skins/' + skin
+  var custom = readSnapshot(root + '/skin.json')
+  if (!custom || !custom.frames || custom.fps < 4 || custom.fps > 24) {
+    throw new Error('Invalid desktop pet frame configuration')
+  }
+  var track = custom.frames[state] ? state : 'idle'
+  var key = skin + ':' + track + ':' + animateFrames
+  if (key === previous) { return }
+  var names = custom.frames[track]
+  var frames = (animateFrames ? names : names.slice(0, 1)).map(function (name) {
+    if (!/^[a-z]+-\d+\.png$/.test(name)) { throw new Error('Invalid desktop pet frame path') }
+    return readMacFrame(root + '/' + name)
+  })
+  var animation
+  if (frames.length > 1) {
+    animation = $.CAKeyframeAnimation.animationWithKeyPath('contents')
+    animation.values = $(frames)
+    animation.calculationMode = 'discrete'
+    animation.keyTimes = $(frames.map(function (_, index) {
+      return index / frames.length
+    }).concat([1]))
+    animation.duration = frames.length / custom.fps
+    animation.repeatCount = 1000000
+  }
+  return { key: key, first: frames[0], animation: animation }
+}

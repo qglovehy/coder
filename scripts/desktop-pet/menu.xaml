@@ -1,0 +1,43 @@
+<Popup xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+       AllowsTransparency="True" Placement="MousePoint" StaysOpen="False">
+    <Border x:Name="Surface" Background="#171C25" BorderBrush="#404A5A" BorderThickness="1"
+            CornerRadius="14" Padding="6" Width="238" Margin="4,3,8,9" SnapsToDevicePixels="True">
+        <Border.Effect>
+            <DropShadowEffect Color="#10141D" BlurRadius="12" ShadowDepth="3" Opacity="0.36"/>
+        </Border.Effect>
+        <Border.Resources>
+            <Style x:Key="PetMenuRow" TargetType="Button">
+                <Setter Property="Foreground" Value="#F0F5FC"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="Height" Value="38"/>
+                <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei UI"/>
+                <Setter Property="FontSize" Value="13"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Row" CornerRadius="8" Background="{TemplateBinding Background}">
+                                <ContentPresenter VerticalAlignment="Center" Margin="10,0"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Row" Property="Background" Value="#2B3445"/>
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="Row" Property="Background" Value="#2B3445"/>
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Row" Property="Background" Value="#364358"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </Border.Resources>
+        <StackPanel x:Name="Rows" KeyboardNavigation.TabNavigation="Cycle"
+                    KeyboardNavigation.DirectionalNavigation="Cycle"/>
+    </Border>
+</Popup>

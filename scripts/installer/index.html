@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CodeR · 安装与启动</title>
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/installer.css" />
+    <script src="/installer.js" defer></script>
+  </head>
+  <body>
+    <main class="setup-card">
+      <header>
+        <div class="brand-mark" aria-hidden="true">C</div>
+        <span>CodeR</span><span class="badge">本机安装</span>
+      </header>
+      <h1 id="title">几步准备，即刻开始</h1>
+      <p class="intro">安装 Codex；其他 CLI 可在设置中下载。</p>
+      <div class="cli-options" role="group" aria-label="安装 CLI">
+        <label class="install-option"
+          ><input type="checkbox" checked disabled />Codex</label
+        >
+      </div>
+      <ol id="steps">
+        <li>
+          <span class="step-dot">1</span><span>Node.js 运行环境</span
+          ><span class="step-state">待检查</span>
+        </li>
+
+        <li>
+          <span class="step-dot">3</span><span>项目依赖</span
+          ><span class="step-state">待准备</span>
+        </li>
+        <li>
+          <span class="step-dot">4</span><span class="step-label">CLI 工具</span
+          ><span class="step-state">待准备</span>
+        </li>
+        <li>
+          <span class="step-dot">5</span><span>电脑与网页服务</span
+          ><span class="step-state">待启动</span>
+        </li>
+        <li>
+          <span class="step-dot">6</span><span>桌面快捷方式</span
+          ><span class="step-state">待创建</span>
+        </li>
+      </ol>
+      <section class="feedback" aria-live="polite">
+        <p id="detail">首次准备需要联网。账号登录在安装完成后进行。</p>
+        <button id="logs" class="text-button" hidden>查看日志</button>
+      </section>
+      <section id="log-panel" class="log-panel" aria-label="安装日志" hidden>
+        <div class="log-heading">
+          <strong>安装日志</strong>
+          <button id="close-logs" class="text-button">收起</button>
+        </div>
+
+        <pre id="log-content" tabindex="0" aria-live="polite"></pre>
+      </section>
+
+      <div class="actions">
+        <button id="secondary" hidden>打开配置目录</button
+        ><button id="primary" class="primary">开始安装</button>
+      </div>
+      <footer>
+        <span
+          id="directory-hint"
+          class="directory-hint"
+          tabindex="0"
+          aria-describedby="directory-tooltip"
+        >
+          <span id="directory">配置和账号仅保存在这台电脑</span>
+          <span id="directory-tooltip" role="tooltip"></span>
+        </span>
+        <span>Windows · macOS</span>
+      </footer>
+    </main>
+  </body>
+</html>

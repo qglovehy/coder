@@ -1,0 +1,11 @@
+{
+  "project": ".",
+  "platform": "android",
+  "iscustom": false,
+  "safemode": false,
+  "android": {
+    "packagename": "com.coder.app",
+    "androidpacktype": "3",
+    "channels": ""
+  }
+}

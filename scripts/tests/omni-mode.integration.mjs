@@ -3646,22 +3646,25 @@ test('全能模式保存选项、保留草稿、发送到选中项目并打开�
   const fresh = await browser.newPage({ viewport: { width: 320, height: 568 } })
 
   await fresh.goto(url.href)
-  const access = fresh.getByRole('button', { name: '先登录或配置 API Key' })
-
-  await access.click()
-
-  await fresh
-    .getByRole('region', { name: '模型与接入' })
-    .getByRole('menuitemradio', { name: new RegExp('Codex.*登录') })
-    .click()
+  const access = fresh.getByRole('button', { name: '查看登录状态' })
 
   await fresh.locator('.cli-login').waitFor()
+
+  assert.equal(calls.filter(({ action }) => action === 'auth.login').length, 0)
 
   assert.ok(
     await fresh
       .getByRole('button', { name: '发送任务', exact: true })
       .isDisabled(),
   )
+
+  await fresh.getByRole('button', { name: '关闭登录面板' }).click()
+
+  await fresh.locator('.cli-login').waitFor({ state: 'hidden' })
+
+  await access.click()
+
+  await fresh.locator('.cli-login').waitFor()
 
   await fresh
     .locator('.cli-login')

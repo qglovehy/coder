@@ -1880,6 +1880,11 @@ const omniThreadStatus = computed(() => {
 const omniNeedsAccess = computed(
   () => connected.value && workspace.authentication.visible.value,
 )
+const omniRequiresLogin = computed(() => {
+  const state = workspace.authentication.state.value?.state
+
+  return state === 'required' || state === 'pending' || state === 'preparing'
+})
 const omniFeatureDraftUnavailable = computed(
   () =>
     appLock.locked ||
@@ -2032,11 +2037,22 @@ watch(
   },
 )
 
-watch(omniNeedsAccess, (needed) => {
-  if (!needed) {
-    omniLogin.value = false
-  }
-})
+watch(
+  [
+    omniActive,
+    omniNeedsAccess,
+    omniRequiresLogin,
+    () => preferences.agentContext,
+  ],
+  ([active, needsAccess, requiresLogin]) => {
+    if (!active || !needsAccess) {
+      omniLogin.value = false
+    } else if (requiresLogin) {
+      omniLogin.value = true
+    }
+  },
+  { immediate: true },
+)
 
 watch(omniPanel, (panel, previous) => {
   if (previous === 'more' && panel !== 'more') {
@@ -2281,9 +2297,24 @@ async function newOmniThread(destination: 'current' | 'assistant' | 'chat') {
 async function loginOmniProvider(provider: CliProvider) {
   await openCliLogin(provider)
 
-  if (omniActive.value && provider === preferences.cliProvider) {
-    omniLogin.value = workspace.authentication.visible.value
+  if (
+    omniActive.value &&
+    provider === preferences.cliProvider &&
+    workspace.authentication.visible.value
+  ) {
+    workspaceArea.value = 'chat'
+
+    omniLogin.value = true
   }
+}
+
+/** 关闭登录页，或重新打开当前接入的登录页。 */
+function toggleOmniLogin() {
+  if (!omniLogin.value) {
+    workspaceArea.value = 'chat'
+  }
+
+  omniLogin.value = !omniLogin.value
 }
 
 /** 打开已有语音输入，尚未配置时使用正式设置弹窗。 */
@@ -3894,8 +3925,10 @@ async function resetUsage() {
               projectSelectionAvailable && !workspace.submitting.value
             "
             :project-picking="projectPicker.nativePicking.value"
+            :needs-access="omniNeedsAccess"
             @select-project="projectPicker.open(true)"
             @attach="assistant.attachments.pick('file')"
+            @access="toggleOmniLogin"
             @directory="
               omniPanel = omniPanel === 'directory' ? null : 'directory'
             "
@@ -4271,7 +4304,7 @@ async function resetUsage() {
         @select-project="projectPicker.open(true)"
         @attach="attachments.pick('file')"
         @directory="omniPanel = omniPanel === 'directory' ? null : 'directory'"
-        @access="omniLogin ? (omniLogin = false) : (omniPanel = 'models')"
+        @access="toggleOmniLogin"
       />
       <OmniDock
         v-if="omniActive"

@@ -416,6 +416,9 @@ function fixture(
       { '@/components/AppIcon.vue': { render: () => null } },
     ),
     './components/connection/CliSwitcher.vue': switcher,
+    './components/chat/CliLoginPanel.vue': {
+      render: () => h('view', { id: 'test-cli-login' }),
+    },
     './components/connection/ConnectionDialog.vue': {
       props: [
         'visible',
@@ -560,6 +563,7 @@ function fixture(
       'OmniDock',
       'OmniProgress',
       'OmniCompletion',
+      'OmniDirectory',
     ]) {
       mocks['./omni/' + name + '.vue'] = compileComponent(
         new URL(
@@ -579,6 +583,7 @@ function fixture(
         },
         {
           document: { fullscreenEnabled: false, removeEventListener: () => {} },
+          window: { addEventListener: () => {}, removeEventListener: () => {} },
         },
         platform,
       )
@@ -685,6 +690,59 @@ function fixture(
 }
 
 for (const platform of ['h5', 'app'] as const) {
+  test(platform + ' 全能模式直接显示登录页并保留未发送草稿', async (context) => {
+    const f = fixture(platform, context, true, true)
+    const { authentication, draft } = f.workspace
+    const loginPanel = () =>
+      find(f.root, (item) => item.props.id === 'test-cli-login')
+    const accessButton = () =>
+      find(f.root, (item) =>
+        String(item.props.class).split(' ').includes('omni-access-link'),
+      )
+
+    try {
+      await click(
+        find(f.root, (item) => item.props['aria-label'] === '开启小R全能模式')!,
+      )
+
+      assert.equal(loginPanel(), undefined)
+
+      authentication.state.value = { state: 'required' }
+
+      authentication.visible.value = true
+
+      await nextTick()
+
+      assert.ok(loginPanel())
+
+      await click(accessButton()!)
+
+      assert.equal(loginPanel(), undefined)
+
+      authentication.state.value = { state: 'pending' }
+
+      await nextTick()
+
+      assert.equal(loginPanel(), undefined)
+
+      await click(accessButton()!)
+
+      assert.ok(loginPanel())
+
+      authentication.state.value = { state: 'authenticated' }
+
+      authentication.visible.value = false
+
+      await nextTick()
+
+      assert.equal(loginPanel(), undefined)
+
+      assert.equal(draft.value, '未发送草稿')
+    } finally {
+      f.app.unmount()
+    }
+  })
+
   test(
     platform + ' 项目进展保留已完成会话，成功打开后移除且只计运行中',
     async (context) => {

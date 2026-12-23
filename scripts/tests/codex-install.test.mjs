@@ -203,6 +203,36 @@ for (const edition of ['ordinary', 'standalone']) {
   )
 }
 
+test(
+  'Windows EXE 从快捷方式启动时直接使用包内 CLI，即使版本低于 npm 上的版本',
+  { skip: process.platform !== 'win32' },
+  async (context) => {
+    const app = fixture(context)
+    const version = '0.159.3'
+
+    app.program(app.bundled, version)
+
+    writeFileSync(
+      join(app.options.workspace, 'runtime/windows-bootstrap.json'),
+      JSON.stringify({ codexVersion: version }),
+    )
+
+    app.state.failure = 'network'
+
+    assert.deepEqual(await prepareCodexCli(app.options), {
+      binary: app.bundled,
+      version,
+    })
+
+    assert.deepEqual(app.calls, [{ binary: app.bundled, args: ['--version'] }])
+
+    assert.equal(
+      parseEnv(readFileSync(app.file, 'utf8')).CODEX_BIN,
+      app.bundled.replaceAll('\\', '/'),
+    )
+  },
+)
+
 for (const failure of ['missing', 'version', 'manifest']) {
   test(
     'EXE 包内程序异常阻止安装成功且保留旧配置：' + failure,

@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -232,15 +233,99 @@ internal sealed class CodeRDesktop : Form
             if (IsDisposed) return;
             web.Navigate(target.AbsoluteUri);
         }
-        catch (Exception)
+        catch (Exception error)
         {
             if (IsDisposed) return;
 
-            var choice = MessageBox.Show(this,
-                "无法初始化 CodeR 桌面窗口。请检查 Microsoft Edge WebView2 Runtime 是否已安装。\n\n是否在默认浏览器中打开 CodeR？",
-                "CodeR", MessageBoxButtons.YesNo, MessageBoxIcon.Error, MessageBoxDefaultButton.Button2);
-            if (choice == DialogResult.Yes) OpenBrowser(target);
-            Close();
+            RecordStartupError("WebView2", error);
+            ShowBrowserRecovery(error);
+        }
+    }
+
+    private void RecordStartupError(string step, Exception error)
+    {
+        try
+        {
+            var logs = Path.Combine(Path.GetDirectoryName(profile), "logs");
+            Directory.CreateDirectory(logs);
+            // The workspace address contains a local connection token. Record only the error code.
+            var windowsError = error as Win32Exception;
+            File.AppendAllText(Path.Combine(logs, "desktop-startup.log"),
+                DateTime.UtcNow.ToString("o") + " " + step + " " + error.GetType().Name
+                + " 0x" + error.HResult.ToString("X8")
+                + (windowsError == null ? "" : " Win32=" + windowsError.NativeErrorCode)
+                + Environment.NewLine);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private void ShowBrowserRecovery(Exception error)
+    {
+        Controls.Remove(view);
+        view.Dispose();
+
+        var content = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(24),
+            AutoScroll = true,
+            ColumnCount = 1,
+            AutoSize = true,
+        };
+        var explanation = error is WebView2RuntimeNotFoundException
+            ? "未找到 Microsoft Edge WebView2 Runtime。可以先在浏览器中使用 CodeR。"
+            : "CodeR 桌面窗口启动失败（0x" + error.HResult.ToString("X8") + "）。可以先在浏览器中使用 CodeR。";
+        var address = new TextBox { ReadOnly = true, Dock = DockStyle.Top, Visible = false };
+        var status = new Label { AutoSize = true, Margin = new Padding(3, 12, 3, 0) };
+        var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
+        var open = new Button { Text = "打开默认浏览器", AutoSize = true };
+        var edge = new Button { Text = "用 Microsoft Edge 打开", AutoSize = true };
+        var copy = new Button { Text = "复制地址", AutoSize = true };
+
+        open.Click += delegate { OpenRecoveryBrowser(false, status); };
+        edge.Click += delegate { OpenRecoveryBrowser(true, status); };
+        copy.Click += delegate
+        {
+            try
+            {
+                Clipboard.SetText(target.AbsoluteUri);
+                status.Text = "已复制地址，请粘贴到浏览器。";
+            }
+            catch (ExternalException)
+            {
+                address.Text = target.AbsoluteUri;
+                address.Show();
+                address.Focus();
+                address.SelectAll();
+                status.Text = "请手动复制下方地址。";
+            }
+        };
+        buttons.Controls.Add(open);
+        buttons.Controls.Add(edge);
+        buttons.Controls.Add(copy);
+        content.Controls.Add(new Label { AutoSize = true, Text = explanation });
+        content.Controls.Add(buttons);
+        content.Controls.Add(status);
+        content.Controls.Add(address);
+        Controls.Add(content);
+        if (!OpenRecoveryBrowser(false, status)) OpenRecoveryBrowser(true, status);
+    }
+
+    private bool OpenRecoveryBrowser(bool edge, Label status)
+    {
+        try
+        {
+            StartBrowser(edge ? "microsoft-edge:" + target.AbsoluteUri : target.AbsoluteUri);
+            status.Text = edge ? "已请求打开 Microsoft Edge。" : "已请求打开默认浏览器。";
+            return true;
+        }
+        catch (Win32Exception error)
+        {
+            RecordStartupError(edge ? "Edge" : "DefaultBrowser", error);
+            status.Text = edge ? "无法打开 Microsoft Edge，请复制地址后手动打开。"
+                : "无法打开默认浏览器，请用 Microsoft Edge 打开或复制地址。";
+            return false;
         }
     }
 
@@ -291,11 +376,21 @@ internal sealed class CodeRDesktop : Form
     {
         try
         {
-            Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
+            StartBrowser(url.AbsoluteUri);
         }
-        catch (System.ComponentModel.Win32Exception)
+        catch (Win32Exception)
         {
             MessageBox.Show(this, "无法打开默认浏览器。", "CodeR", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
+    }
+
+    private static void StartBrowser(string address)
+    {
+        using (Process.Start(new ProcessStartInfo(address)
+        {
+            UseShellExecute = true,
+            Verb = "open",
+            ErrorDialog = false,
+        })) { }
     }
 }

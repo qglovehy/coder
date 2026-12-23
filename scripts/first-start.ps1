@@ -142,7 +142,13 @@ try {
     Write-SetupProgress 2 '验证项目依赖'
     $state = Read-SetupConfiguration inspect -WithLoader
 
-    Write-SetupProgress 3 '准备所选 CLI'
+    $cliManifest = Join-Path $setupWorkspace 'runtime\codex.json'
+    $cliProgress = if ($offlineInstaller -or $bootstrap -or (Test-Path -LiteralPath $cliManifest -PathType Leaf)) {
+        '正在校验包内 Codex CLI…'
+    } else {
+        '正在准备 Codex CLI…'
+    }
+    Write-SetupProgress 3 $cliProgress
     $codexAction = if ($offlineInstaller) { 'prepare-bundled-codex' } else { 'prepare-codex' }
     [void](Read-SetupConfiguration $codexAction -WithLoader)
     Write-Host ('电脑配置位置：' + $setupDirectory)

@@ -26,7 +26,7 @@ import {
   projectRoot,
 } from '../config/local.mjs'
 
-/** 安装时确认官方最新稳定版，校验真实程序后才切换保存路径。
+/** 优先校验包内 Codex CLI，只有无内置程序的安装方式才查询官方稳定版。
  * @param options 安装目录、运行环境及可替换的命令执行边界。
  */
 export async function prepareCodexCli(options = {}) {
@@ -37,6 +37,7 @@ export async function prepareCodexCli(options = {}) {
   const execute = options.execute || promisify(execFile)
   const configuration = join(directory, 'agent.env')
   const codexManifest = join(workspace, 'runtime/codex.json')
+  const windowsBootstrap = join(workspace, 'runtime/windows-bootstrap.json')
 
   if (existsSync(codexManifest)) {
     const manifest = JSON.parse(readFileSync(codexManifest, 'utf8'))
@@ -72,10 +73,11 @@ export async function prepareCodexCli(options = {}) {
     process.platform === 'win32' ? 'codex.exe' : 'codex',
   )
 
-  if (options.bundledOnly) {
-    const manifest = JSON.parse(
-      readFileSync(join(workspace, 'runtime/windows-bootstrap.json'), 'utf8'),
-    )
+  if (
+    options.bundledOnly ||
+    (process.platform === 'win32' && existsSync(windowsBootstrap))
+  ) {
+    const manifest = JSON.parse(readFileSync(windowsBootstrap, 'utf8'))
     const version = manifest.codexVersion
 
     if (

@@ -85,7 +85,7 @@ defineEmits<{ attach: []; directory: []; access: []; selectProject: [] }>()
       hover-class="none"
       @click="$emit('access')"
     >
-      {{ login ? '关闭登录面板' : '先登录或配置 API Key' }}
+      {{ login ? '关闭登录面板' : '查看登录状态' }}
     </button>
   </view>
 </template>

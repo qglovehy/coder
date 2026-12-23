@@ -27,6 +27,7 @@
     "pack:windows-installer": "node scripts/pack-windows-installer.mjs",
     "pack:windows-installer:x64": "node scripts/pack-windows-installer.mjs --arch x64",
     "pack:release-standalone": "node scripts/pack-standalone.mjs --flavor release",
+    "release:publish": "node scripts/github-release.mjs publish",
     "storage:clean": "node scripts/storage-maintenance.mjs",
     "setup:pack": "node scripts/node-runtime-cache.mjs --prepare",
     "test:config": "node --test scripts/tests/local-config.test.mjs",

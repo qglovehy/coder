@@ -50,7 +50,7 @@ test('覆盖安装自动保留占用中的包内 Node，正常更新其他文件
     )
 
     await execute(
-      windowsInstallerCompiler(root),
+      await windowsInstallerCompiler(root),
       ['/INPUTCHARSET', 'UTF8', source],
       { windowsHide: true },
     )
@@ -191,12 +191,19 @@ test('Windows 混淆包复用 ZIP 的同一份目录额外生成 EXE，macOS 不
   assert.deepEqual(
     await packReleaseInstaller('release-directory', 'desktop', {
       platform: 'win32',
+      codexVersion: '0.179.0',
       pack,
     }),
     { file: 'CodeR-Setup.exe' },
   )
 
-  assert.deepEqual(calls, [{ payload: 'release-directory', output: 'desktop' }])
+  assert.deepEqual(calls, [
+    {
+      payload: 'release-directory',
+      output: 'desktop',
+      codexVersion: '0.179.0',
+    },
+  ])
 
   for (const platform of ['darwin', 'linux']) {
     assert.equal(

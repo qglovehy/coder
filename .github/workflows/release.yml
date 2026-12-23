@@ -1,0 +1,130 @@
+name: Prepare CodeR release
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - nsis-diy-package/coder.json
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coder-release-draft
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Windows and Apple Silicon installers
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - name: Read the release version and commit
+        id: version
+        shell: pwsh
+        run: |
+          $tag = node scripts/github-release.mjs tag
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+      - name: Install project dependencies
+        run: npm ci
+      - name: Build and collect both installers
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          CODER_CONFIG_DIR: ${{ runner.temp }}/coder-release-config
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'coder-build'
+          $assets = Join-Path $env:RUNNER_TEMP 'coder-installers'
+          node scripts/pack-release.mjs --skip-linux --prepare-runtimes --codex-version 0.179.0 --output-directory $output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $windows = @(Get-ChildItem -LiteralPath $output -File -Filter 'CodeR-Setup-x64-*.exe')
+          $mac = @(Get-ChildItem -LiteralPath $output -File -Filter 'CodeR-Release-*-macOS-arm64.zip')
+          if ($windows.Count -ne 1 -or $mac.Count -ne 1 -or $windows[0].Length -eq 0 -or $mac[0].Length -eq 0) {
+            throw 'Expected one Windows x64 EXE and one Apple Silicon Mac ZIP.'
+          }
+
+          New-Item -ItemType Directory -Path $assets | Out-Null
+          Copy-Item -LiteralPath $windows[0].FullName -Destination (Join-Path $assets "CodeR-$env:RELEASE_TAG-windows-x64.exe")
+          Copy-Item -LiteralPath $mac[0].FullName -Destination (Join-Path $assets "CodeR-$env:RELEASE_TAG-macos-arm64.zip")
+      - name: Store the two installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coder-installers
+          path: ${{ runner.temp }}/coder-installers/
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  draft:
+    name: Upload a GitHub Release draft
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coder-installers
+          path: installers
+      - name: Create or complete the draft
+        working-directory: installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.build.outputs.commit }}
+        run: |
+          windows="CodeR-$RELEASE_TAG-windows-x64.exe"
+          mac="CodeR-$RELEASE_TAG-macos-arm64.zip"
+          test -s "$windows" && test -s "$mac" || { echo 'Missing installer.' >&2; exit 1; }
+          sha256sum -- "$windows" "$mac" > SHA256SUMS.txt
+
+          repo="repos/$GH_REPO"
+          ref="refs/tags/$RELEASE_TAG"
+          matching_ref=$(gh api "$repo/git/matching-refs/tags/$RELEASE_TAG" \
+            --jq ".[] | select(.ref == \"$ref\") | .ref")
+          if [[ -n "$matching_ref" && "$(gh api "$repo/commits/$ref" --jq .sha)" != "$RELEASE_COMMIT" ]]; then
+            echo "$RELEASE_TAG already points to another commit." >&2
+            exit 1
+          fi
+
+          release=$(gh api --paginate "$repo/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | [.id, .draft, .target_commitish, .html_url] | @tsv")
+          if [[ -z "$release" ]]; then
+            url=$(gh release create "$RELEASE_TAG" --draft --target "$RELEASE_COMMIT" \
+              --title "CodeR $RELEASE_TAG" --notes 'Windows x64 EXE and Apple Silicon (macOS arm64) ZIP. See SHA256SUMS.txt for file checksums.')
+          else
+            IFS=$'\t' read -r id draft target url <<< "$release"
+            if [[ "$draft" != true || "$target" != "$RELEASE_COMMIT" ]]; then
+              echo "$RELEASE_TAG is already published or belongs to another commit. Update the project version for a new release." >&2
+              exit 1
+            fi
+            assets=$(gh api --paginate "$repo/releases/$id/assets?per_page=100" --jq '.[] | select(.state == "uploaded" and .size > 0) | .name')
+            if grep -Fxq -- "$windows" <<< "$assets" && grep -Fxq -- "$mac" <<< "$assets" && grep -Fxq -- SHA256SUMS.txt <<< "$assets"; then
+              echo "Release draft is ready at $url" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+
+          gh release upload "$RELEASE_TAG" "$windows" "$mac" --clobber
+          gh release upload "$RELEASE_TAG" SHA256SUMS.txt --clobber
+          echo "Release draft is ready at $url" >> "$GITHUB_STEP_SUMMARY"

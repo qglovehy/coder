@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   copyFileSync,
   existsSync,
@@ -16,9 +17,11 @@ import { basename, dirname, join } from 'node:path'
 import yauzl from 'yauzl'
 import { syntheticGitBundle } from './helpers/git-bundle-fixture.mjs'
 import {
+  addReleaseRuntimes,
   packPreparedRelease as packRelease,
   stageReleasePlatform,
 } from '../pack-release.mjs'
+import { cachedNodeArchive } from '../node-runtime-cache.mjs'
 import { checkDockerLinuxEngine } from '../pack-docker.mjs'
 import { packLinux } from '../pack-linux.mjs'
 import { copyWindowsInstallerPayload } from '../pack-windows-installer.mjs'
@@ -49,7 +52,7 @@ function packPreparedRelease(source, output, options = {}) {
 
       writeFileSync(join(runtime, 'dependencies.sha256'), 'synthetic-lock')
     },
-    bundleCodex: async (destination, targets) => {
+    bundleCodex: async (destination, targets, { version } = {}) => {
       mkdirSync(join(destination, 'runtime'), { recursive: true })
 
       for (const target of targets.filter(
@@ -71,7 +74,7 @@ function packPreparedRelease(source, output, options = {}) {
 
       writeFileSync(
         join(destination, 'runtime/codex.json'),
-        JSON.stringify({ version: '1.2.3', targets }),
+        JSON.stringify({ version: version || '1.2.3', targets }),
       )
     },
     packDocker: async (destination, _output, dockerOptions) => {
@@ -663,6 +666,105 @@ test('默认生成 Mac M 系列 ZIP、Linux Docker amd64，同时为 EXE 保留�
   assert.equal(existsSync(join(root, '.coder/docker-update-artifacts')), false)
 })
 
+test('跳过 Linux 时只生成 macOS ZIP 并调用 Windows EXE 打包', async (context) => {
+  const { root, source, output } = await fixture(context)
+  const installer = { file: 'synthetic-installer.exe' }
+  const result = await packPreparedRelease(source, output, {
+    root,
+    skipLinux: true,
+    codexVersion: '0.179.0',
+    packInstaller: async (payload, _output, options) => {
+      assert.ok(existsSync(join(payload, 'runtime/node/node.exe')))
+
+      assert.equal(options.codexVersion, '0.179.0')
+
+      return installer
+    },
+  })
+
+  assert.deepEqual(
+    result.packages.map((entry) => entry.system),
+    ['macos'],
+  )
+
+  assert.deepEqual(result.installer, installer)
+
+  const files = await zipContents(result.packages[0].file)
+
+  assert.equal(
+    JSON.parse(files.get('runtime/codex.json').content).version,
+    '0.179.0',
+  )
+
+  assert.deepEqual(readdirSync(output), [basename(result.packages[0].file)])
+})
+
+test('首次准备 Apple 芯片 Mac 的 Node 运行包，后续打包复用已校验缓存', async (context) => {
+  const { root } = await fixture(context)
+  const name = 'node-' + process.version + '-darwin-arm64'
+  const archive = name + '.tar.gz'
+  const files = ['bin/node', 'LICENSE', 'lib/node_modules/npm/bin/npm-cli.js']
+
+  for (const file of files) {
+    const path = join(root, name, file)
+
+    mkdirSync(dirname(path), { recursive: true })
+
+    writeFileSync(path, file)
+  }
+
+  execFileSync('tar', ['-czf', join(root, archive), '-C', root, name])
+
+  const bytes = readFileSync(join(root, archive))
+  const checksum = createHash('sha256').update(bytes).digest('hex')
+  const requests = []
+
+  const runtimeOptions = {
+    includeWindows: false,
+    dockerLinux: true,
+    macTargets: ['darwin-arm64'],
+    cachedArchive: (version, file, options) =>
+      cachedNodeArchive(version, file, {
+        ...options,
+        cacheDirectory: join(root, 'node-cache'),
+        legacyDirectory: '',
+        fetch: async (url) => {
+          const fileName = basename(url)
+
+          requests.push(fileName)
+
+          return new Response(
+            fileName === 'SHASUMS256.txt' ? `${checksum}  ${archive}\n` : bytes,
+          )
+        },
+      }),
+  }
+
+  await assert.rejects(
+    addReleaseRuntimes(join(root, 'offline'), root, false, runtimeOptions),
+    new RegExp('缺少 Node 校验清单'),
+  )
+
+  assert.deepEqual(requests, [])
+
+  for (const attempt of [1, 2]) {
+    const staging = join(root, 'runtime-staging-' + attempt)
+
+    await addReleaseRuntimes(staging, staging, false, {
+      ...runtimeOptions,
+      prepareRuntimes: true,
+    })
+
+    const runtime = join(staging, 'runtime/node-darwin-arm64')
+
+    assert.equal(readFileSync(join(runtime, 'node'), 'utf8'), 'bin/node')
+
+    assert.ok(existsSync(join(runtime, 'node_modules/npm/bin/npm-cli.js')))
+  }
+
+  assert.deepEqual(requests, ['SHASUMS256.txt', archive])
+})
+
 test('Docker 打包预检要求 Linux 引擎可用', async () => {
   await checkDockerLinuxEngine(async (command, args) => {
     assert.equal(command, 'docker')
@@ -688,7 +790,7 @@ test('Docker 打包预检要求 Linux 引擎可用', async () => {
 })
 
 test(
-  'PowerShell 入口传递可选 Windows ZIP 开关和带空格输出路径',
+  'PowerShell 入口传递打包开关和带空格输出路径',
   { skip: process.platform !== 'win32' },
   async (context) => {
     const { root } = await fixture(context)
@@ -724,6 +826,10 @@ test(
         '-OutputDirectory',
         output,
         '-IncludeWindowsZip',
+        '-SkipLinux',
+        '-PrepareRuntimes',
+        '-CodexVersion',
+        '0.179.0',
       ],
       { encoding: 'utf8', windowsHide: true },
     )
@@ -732,6 +838,10 @@ test(
       '--output-directory',
       output,
       '--include-windows-zip',
+      '--skip-linux',
+      '--prepare-runtimes',
+      '--codex-version',
+      '0.179.0',
     ])
   },
 )

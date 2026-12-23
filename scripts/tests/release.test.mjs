@@ -910,7 +910,7 @@ for (const flavor of ['release']) {
       for (const code of [0, 23]) {
         writeFileSync(
           entry,
-          '@echo off\r\necho ready>executed.txt\r\nexit /b ' + code + '\r\n',
+          '@echo off\r\necho %* >executed.txt\r\nexit /b ' + code + '\r\n',
         )
         let status = 0
 
@@ -928,7 +928,7 @@ for (const flavor of ['release']) {
 
         assert.equal(
           readFileSync(join(directory, 'executed.txt'), 'utf8').trim(),
-          'ready',
+          '-SkipLinux -PrepareRuntimes -CodexVersion 0.179.0',
         )
       }
 

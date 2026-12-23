@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
   writeFileSync,
   unlinkSync,
 } from 'node:fs'
@@ -14,6 +15,7 @@ import { dirname, join, resolve, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { projectRoot, privateConfigDirectory } from '../config/local.mjs'
+import { extractArchive } from './archive.mjs'
 import { bundleNodeRuntime } from './prepare-delivery.mjs'
 import {
   nativePayloadScript,
@@ -23,16 +25,98 @@ import { bundleWindowsBootstrap } from './windows-bootstrap.mjs'
 import { ownPackageStaging } from './storage-maintenance.mjs'
 
 const execute = promisify(execFile)
+const nsisArchive = join(
+  projectRoot,
+  'nsis-diy-package/nsis-3.13.7507.353-amd64.zip',
+)
+const nsisFiles = [
+  'makensis.exe',
+  'COPYING',
+  'Include/MUI2.nsh',
+  // NSIS loads the x86 Unicode stub before processing the script's Target directive.
+  'Stubs/zlib-x86-unicode',
+  'Stubs/zlib-amd64-unicode',
+  'Stubs/uninst',
+  'Plugins/amd64-unicode/nsDialogs.dll',
+  'Plugins/amd64-unicode/nsExec.dll',
+  'Plugins/amd64-unicode/System.dll',
+]
+let bundledCompiler
 
-/** Locate the locally installed NSIS compiler with native x64 support.
+/** Use the configured or local NSIS, or unpack the compiler shipped with the project.
  * @param root Project directory with the default local toolkit location.
  */
-export function windowsInstallerCompiler(root = projectRoot) {
-  const toolkit = resolve(
-    process.env.CODER_NSIS_HOME || join(root, 'nsis-diy-package/NSIS'),
-  )
+export async function windowsInstallerCompiler(root = projectRoot) {
+  const configured = process.env.CODER_NSIS_HOME
+  const toolkit = resolve(configured || join(root, 'nsis-diy-package/NSIS'))
+  const missing = nsisFiles.find((file) => !existsSync(join(toolkit, file)))
 
-  return join(toolkit, 'makensis.exe')
+  if (!missing) {
+    return join(toolkit, 'makensis.exe')
+  }
+
+  if (configured) {
+    throw new Error(
+      'CODER_NSIS_HOME 指向的 NSIS 缺少 ' +
+        join(toolkit, missing) +
+        '。请修正路径，或取消该变量以使用项目内置的 NSIS。',
+    )
+  }
+
+  bundledCompiler ??= unpackWindowsInstallerCompiler().catch((error) => {
+    bundledCompiler = undefined
+    throw error
+  })
+
+  return bundledCompiler
+}
+
+/** Validate the bundled archive and extract it into this process's temporary directory. */
+async function unpackWindowsInstallerCompiler() {
+  const parent = resolve(tmpdir())
+  const staging = mkdtempSync(join(parent, 'coder-nsis-'))
+  const toolkit = join(staging, 'NSIS')
+
+  /** Remove the temporary directory created by this process. */
+  function cleanup() {
+    if (dirname(resolve(staging)) === parent) {
+      rmSync(staging, { recursive: true, force: true, maxRetries: 3 })
+    }
+  }
+
+  try {
+    const checksum = createHash('sha256')
+      .update(readFileSync(nsisArchive))
+      .digest('hex')
+
+    if (
+      checksum !==
+      '5887c622d00786a5a73d2f0d0b0c8917f910ba4aa1c59da0286e8e8c934460b3'
+    ) {
+      throw new Error('内置 NSIS 的 SHA-256 校验失败')
+    }
+
+    await extractArchive(nsisArchive, toolkit, {
+      prefix: 'NSIS/',
+      maxBytes: 16 * 1024 * 1024,
+      maxEntries: 1000,
+    })
+    const missing = nsisFiles.find((file) => !existsSync(join(toolkit, file)))
+
+    if (missing) {
+      throw new Error('内置 NSIS 缺少 ' + missing)
+    }
+
+    process.once('exit', cleanup)
+
+    return join(toolkit, 'makensis.exe')
+  } catch (error) {
+    cleanup()
+    throw new Error(
+      '无法准备内置 NSIS，请检查项目文件后重试。' + error.message,
+      { cause: error },
+    )
+  }
 }
 
 /** Read a PE machine identifier without executing an untrusted payload.
@@ -120,7 +204,7 @@ export function copyWindowsInstallerPayload(source, destination) {
 }
 
 /** Package the release with the native x64 wizard.
- * @param options Output directory, optional prepared payload and installer architecture.
+ * @param options Output directory, optional prepared payload, architecture and Codex version.
  */
 export async function packWindowsInstaller(options = {}) {
   if (process.platform !== 'win32') {
@@ -136,19 +220,9 @@ export async function packWindowsInstaller(options = {}) {
   const configuration = validateInstallerConfiguration(
     JSON.parse(readFileSync(join(toolkit, 'coder.json'), 'utf8')),
   )
-  const compiler = windowsInstallerCompiler(root)
-
-  if (!existsSync(compiler)) {
-    throw new Error(
-      '请安装支持原生 x64 的 NSIS 并设置 CODER_NSIS_HOME：' + compiler,
-    )
-  }
+  const compiler = await windowsInstallerCompiler(root)
 
   const license = join(dirname(compiler), 'COPYING')
-
-  if (!existsSync(license)) {
-    throw new Error('NSIS 工具目录缺少 COPYING：' + license)
-  }
 
   const staging = mkdtempSync(join(tmpdir(), 'coder-windows-installer-'))
 
@@ -235,7 +309,7 @@ export async function packWindowsInstaller(options = {}) {
     unlinkSync(registrationFile)
   }
 
-  await bundleWindowsBootstrap(payload)
+  await bundleWindowsBootstrap(payload, { codexVersion: options.codexVersion })
 
   writeFileSync(
     registrationFile,

@@ -13,6 +13,14 @@ git add --chmod=+x -- Start-CodeR.sh Start-CodeR.command Uninstall-CodeR.command
 
 ## 发布安装包
 
-1. 从同一个已测试的提交打标签，记录 Node.js、打包工具、CLI 和随包资源的具体版本。发布前检查实际包里的第三方许可、版权说明和所需的源码获取方式。
-2. 用各平台的干净环境验证安装、首次启动和卸载。确认签名状态，发布说明列出支持的平台、架构、已知限制和对应文件的 SHA-256。Android 云打包使用发布者自己的 AppID、包名、DCloud 账号和签名。
-3. 将通过验收的文件作为 GitHub Release 附件上传。源码 ZIP 可用于开发，独立安装包供日常安装使用。
+1. 更新 `nsis-diy-package/coder.json` 的版本号，把经过测试的提交推送到 `master`。首次加入工作流时也会触发。GitHub 会自动打包 Windows x64 EXE 和 Apple 芯片 Mac ZIP，把两个安装包及 `SHA256SUMS.txt` 上传到 Release 草稿。例如，配置中的 `1.0.0.0` 对应 `v1.0.0`。每个新版本使用新的版本号。
+2. 用各平台的干净环境验证安装、首次启动和卸载。核对实际包的第三方许可、版权说明、源码获取方式、签名状态和 SHA-256。Android 云打包使用发布者自己的 AppID、包名、DCloud 账号和签名。
+3. 验收通过后，在检出待发布版本的本地项目里执行 `npm run release:publish`。脚本读取项目版本，确认草稿附件齐全后发布，GitHub 会为该提交创建版本标签。首次使用需要安装 GitHub CLI 并用有发布权限的账号运行 `gh auth login`。
+
+验收前，可以在 PowerShell 中把草稿附件下载到本机临时目录。
+
+```powershell
+gh release download $(node scripts/github-release.mjs tag) --dir "$env:TEMP\coder-release-check"
+```
+
+打包失败时，可通过 `gh run list --workflow release.yml` 找到任务，再用 `gh run rerun <运行编号> --failed` 重跑。需要为当前 `master` 重新发起打包时，执行 `gh workflow run release.yml --ref master`。

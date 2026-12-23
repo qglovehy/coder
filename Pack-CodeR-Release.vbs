@@ -13,7 +13,7 @@ End If
 
 shell.CurrentDirectory = root
 On Error Resume Next
-result = shell.Run("""" & entry & """", 1, True)
+result = shell.Run("""" & entry & """ -SkipLinux -PrepareRuntimes -CodexVersion 0.179.0", 1, True)
 If Err.Number <> 0 Then
     failure = Err.Description
     On Error GoTo 0

@@ -149,7 +149,7 @@ npm run config:migrate
 | `npm run lint`                      | 检查代码规范、函数说明和主题约定。                                       |
 | `npm run licenses:check`            | 检查第三方依赖清单是否与锁文件一致。                                     |
 
-Windows 上运行全量测试前，需要准备 NSIS 以执行安装器用例。[Windows 安装包工具说明](nsis-diy-package/README-CodeR.md)
+Windows 安装器测试可直接使用项目内置的 NSIS。[Windows 安装包工具说明](nsis-diy-package/README-CodeR.md)
 
 完整工程约定见 [开发说明](docs/DEVELOPMENT.md)。
 
@@ -161,20 +161,23 @@ Windows 上运行全量测试前，需要准备 NSIS 以执行安装器用例。
 
 ```sh
 npm ci
-npm run setup:pack
 ```
 
-`setup:pack` 从 Node 官方下载并校验打包所需的运行环境，缓存到 `.cache/node-packages/`。首次打包或更换 Node 版本后需要执行。打包需要开发依赖。包含 Windows 桌面程序的构建，在 Windows 上需要 .NET Framework 4.7.2 或更新版本，在 macOS/Linux 上需要 .NET 9 或更新版本。生成 Windows EXE 需在 Windows 上准备支持原生 x64 的 NSIS。[Windows 安装包工具说明](nsis-diy-package/README-CodeR.md)
+打包需要开发依赖。包含 Windows 桌面程序的构建，在 Windows 上需要 .NET Framework 4.7.2 或更新版本，在 macOS/Linux 上需要 .NET 9 或更新版本。在 Windows 上生成 EXE 时，脚本会在编译前准备项目内置的 x64 NSIS。[Windows 安装包工具说明](nsis-diy-package/README-CodeR.md)
+
+### 双击打包 Windows 和 Apple 芯片 Mac
+
+在 Windows 上完成上面的准备后，双击 `Pack-CodeR-Release.vbs`。脚本会在编译前从 Node 官网下载并校验本次缺少的运行包，之后复用 `.cache/node-packages/` 中的缓存。默认在桌面生成 Windows x64 安装 EXE 和 Apple 芯片 Mac 安装 ZIP，两份都内置 Codex CLI `0.179.0`，无需启动 Docker。
 
 ### 一次打包 Windows、macOS 和 Linux
 
-在 Windows 的项目根目录运行下面的命令，也可以双击 `Pack-CodeR-Release.cmd`。
+使用其他打包命令前，首次打包或更换 Node 版本时先运行 `npm run setup:pack`，从 Node 官网下载并校验运行包。然后在 Windows 的项目根目录运行下面的命令，也可以双击 `Pack-CodeR-Release.cmd`。
 
 ```powershell
 .\Pack-CodeR-Release.cmd
 ```
 
-命令默认在桌面生成三个包：Windows x64 安装 EXE、macOS Apple 芯片安装 ZIP 和 Linux AMD64 Docker 部署包。打包前请准备好支持 x64 的 NSIS，并启动 Docker 的 Linux 容器模式。
+命令默认在桌面生成三个包：Windows x64 安装 EXE、macOS Apple 芯片安装 ZIP 和 Linux AMD64 Docker 部署包。打包前请启动 Docker 的 Linux 容器模式。
 
 如果 Linux 上希望解压后直接安装，用 `npm run pack:linux:amd64` 生成原生包。Intel Mac 用 `npm run pack:mac:x64`。各平台单独打包的命令见下方表格。
 

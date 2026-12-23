@@ -342,9 +342,4 @@ test('项目缓存被 Git 忽略，源码目录没有 Git 元数据时也不导�
     readFileSync(new URL('../pack-release.mjs', import.meta.url), 'utf8'),
     new RegExp('const cache = options.cachedArchive \\|\\| cachedNodeArchive'),
   )
-
-  assert.match(
-    readFileSync(new URL('../pack-release.mjs', import.meta.url), 'utf8'),
-    new RegExp('offline: true'),
-  )
 })

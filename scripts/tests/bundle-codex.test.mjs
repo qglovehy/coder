@@ -31,9 +31,20 @@ test('内置跨平台 Codex 使用固定版本平台包，保留辅助文件和�
     version: '0.177.1',
     /** 返回指定版本的官方声明测试样本。
      * @param url 官方声明地址。
+     * @param options GitHub API 的原文请求参数。
      */
-    async request(url) {
+    async request(url, options) {
       requests.push(url)
+
+      if (url.endsWith('/NOTICE')) {
+        throw new Error('ECONNRESET')
+      }
+
+      if (url.startsWith('https://api.github.com/')) {
+        assert.equal(options.headers.Accept, 'application/vnd.github.raw+json')
+
+        return { ok: true, text: async () => 'upstream-NOTICE' }
+      }
 
       return { ok: true, text: async () => 'upstream-' + url.split('/').at(-1) }
     },
@@ -170,13 +181,11 @@ test('内置跨平台 Codex 使用固定版本平台包，保留辅助文件和�
     )
   }
 
-  assert.deepEqual(
-    requests,
-    ['LICENSE', 'NOTICE'].map(
-      (name) =>
-        'https://raw.githubusercontent.com/openai/codex/rust-v0.177.1/' + name,
-    ),
-  )
+  assert.deepEqual(requests, [
+    'https://raw.githubusercontent.com/openai/codex/rust-v0.177.1/LICENSE',
+    'https://raw.githubusercontent.com/openai/codex/rust-v0.177.1/NOTICE',
+    'https://api.github.com/repos/openai/codex/contents/NOTICE?ref=rust-v0.177.1',
+  ])
 
   assert.deepEqual(
     JSON.parse(readFileSync(join(destination, 'runtime/codex.json'), 'utf8')),

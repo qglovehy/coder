@@ -2,7 +2,10 @@
 param(
     [string]$OutputDirectory,
     [switch]$WindowsOnly,
-    [switch]$IncludeWindowsZip
+    [switch]$IncludeWindowsZip,
+    [switch]$SkipLinux,
+    [switch]$PrepareRuntimes,
+    [string]$CodexVersion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,6 +24,12 @@ if ($OutputDirectory) { $arguments += @('--output-directory', $OutputDirectory) 
 if ($WindowsOnly) { $arguments += '--windows-only' }
 
 if ($IncludeWindowsZip) { $arguments += '--include-windows-zip' }
+
+if ($SkipLinux) { $arguments += '--skip-linux' }
+
+if ($PrepareRuntimes) { $arguments += '--prepare-runtimes' }
+
+if ($CodexVersion) { $arguments += @('--codex-version', $CodexVersion) }
 
 & $node @arguments
 exit $LASTEXITCODE

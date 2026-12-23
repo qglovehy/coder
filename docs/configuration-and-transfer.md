@@ -41,9 +41,9 @@
 
 ## 给别人使用
 
-双击根目录 `Pack-CodeR-Release.vbs` 或 `.cmd` 生成普通正式包，Mac 使用 `.command`。源码包与源码导出命令已移除。通过 `.cmd` 或 `.command` 可传入 `--windows-only`、`--output-directory D:/交付`。
+Windows 新开发者在项目根目录执行 `npm ci` 后双击 `Pack-CodeR-Release.vbs`。脚本会在编译前准备内置的 x64 NSIS，补齐并校验需要的 Node 运行包，生成 Windows x64 安装 EXE 和 Apple 芯片 Mac 安装 ZIP，无需启动 Docker。[Windows 安装包工具说明](../nsis-diy-package/README-CodeR.md)
 
-正式包只读取本地 Node 运行包，打包时不下载。首次或更换 Node 版本后，先执行 `npm run setup:pack`，从 Node 官方下载并校验 SHA-256，保存到项目 `.cache/node-packages/<版本>/`；缓存目录不提交 Git，也不进入源码导出。缓存缺失或损坏时打包会直接提示，不自动联网补齐。
+其他打包入口默认从本地读取 Node 运行包。首次打包或更换 Node 版本后，可执行 `npm run setup:pack`，从 Node 官网下载并校验 SHA-256。运行包保存在项目 `.cache/node-packages/<版本>/`，缓存目录不提交 Git。源码包与源码导出命令已移除。
 
 正式安装包默认生成 macOS M 系列 ZIP 和 Linux Docker amd64 离线包，并在 Windows 打包时生成 x64 EXE。Mac Intel 和 Linux Docker ARM64 分别使用 `npm run pack:mac:x64` 和 `npm run pack:docker:arm64` 单独生成。Windows ZIP 保留为可选功能（`--include-windows-zip` 或 PowerShell `-IncludeWindowsZip`）。每份 macOS ZIP 携带对应架构的一份 Node.js/npm 和 Codex。Claude 和 Grok 由用户在「设置 → 电脑 → CLI 工具」下载。
 

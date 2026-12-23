@@ -20,7 +20,7 @@ const npmFlags = ['--no-audit', '--no-fund', '--no-bin-links']
 
 /** 为 Windows 安装器准备已安装的运行依赖和 CLI。
  * @param payload 安装器独占的交付目录。
- * @param options 进度回调及可替换的命令执行边界，用于隔离校验打包流程。
+ * @param options 固定 Codex 版本、进度回调及可替换的命令执行边界。
  */
 export async function bundleWindowsBootstrap(payload, options = {}) {
   const runtime = join(payload, 'runtime/node')
@@ -55,29 +55,34 @@ export async function bundleWindowsBootstrap(payload, options = {}) {
 
   const registry = 'https://registry.npmjs.org'
 
-  progress('查询 Codex CLI 最新稳定版…')
+  let codexVersion = options.codexVersion
 
-  const latest = await run(
-    node,
-    [
-      npm,
-      'view',
-      '@openai/codex@latest',
-      'version',
-      '--json',
-      '--prefer-online',
-      '--registry=' + registry,
-      '--@openai:registry=' + registry,
-    ],
-    settings,
-  )
-  const codexVersion = JSON.parse(latest.stdout)
+  if (codexVersion === undefined) {
+    progress('查询 Codex CLI 最新稳定版…')
+
+    const latest = await run(
+      node,
+      [
+        npm,
+        'view',
+        '@openai/codex@latest',
+        'version',
+        '--json',
+        '--prefer-online',
+        '--registry=' + registry,
+        '--@openai:registry=' + registry,
+      ],
+      settings,
+    )
+
+    codexVersion = JSON.parse(latest.stdout)
+  }
 
   if (
     typeof codexVersion !== 'string' ||
     !new RegExp('^\\d+\\.\\d+\\.\\d+$').test(codexVersion)
   ) {
-    throw new Error('无法确认 Codex CLI 最新稳定版，未生成安装包')
+    throw new Error('无法确认 Codex CLI 版本，未生成安装包')
   }
 
   progress('下载并安装 Codex CLI ' + codexVersion + '，准备内置 Windows EXE…')
@@ -105,7 +110,7 @@ export async function bundleWindowsBootstrap(payload, options = {}) {
   const verifiedCodex = await run(codex, ['--version'], settings)
 
   if (verifiedCodex.stdout.trim() !== 'codex-cli ' + codexVersion) {
-    throw new Error('包内 Codex CLI 与最新稳定版不一致，未生成安装包')
+    throw new Error('包内 Codex CLI 与目标版本不一致，未生成安装包')
   }
 
   const { stdout } = await run(

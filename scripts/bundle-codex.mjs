@@ -12,6 +12,47 @@ import { join, relative, dirname } from 'node:path'
 import { findProgram } from './first-start-config.mjs'
 import { linuxNpmPath } from './platform-runtime.mjs'
 
+/** 从同一官方发布标签读取声明，原始内容域名不可用时改用 GitHub API。
+ * @param request 声明下载器。
+ * @param tag Codex 的官方发布标签。
+ * @param name 声明文件名。
+ */
+async function downloadNotice(request, tag, name) {
+  const urls = [
+    'https://raw.githubusercontent.com/openai/codex/' + tag + '/' + name,
+    'https://api.github.com/repos/openai/codex/contents/' +
+      name +
+      '?ref=' +
+      tag,
+  ]
+  const failures = []
+
+  for (const url of urls) {
+    try {
+      const response = await request(url, {
+        headers: { Accept: 'application/vnd.github.raw+json' },
+        signal: AbortSignal.timeout(30000),
+        redirect: 'error',
+      })
+
+      if (!response.ok) {
+        throw new Error('HTTP ' + response.status)
+      }
+      const content = await response.text()
+
+      if (!content.trim()) {
+        throw new Error('声明内容为空')
+      }
+
+      return content
+    } catch (error) {
+      failures.push(error)
+    }
+  }
+
+  throw new AggregateError(failures, '无法下载 Codex 官方声明：' + name)
+}
+
 /** 下载目标平台的官方 Codex，跨平台打包时不执行目标程序。
  * @param destination 对应系统的独立交付目录。
  * @param targets 需要内置的 platform-arch 列表。
@@ -47,8 +88,8 @@ export async function bundleCodex(destination, targets, options = {}) {
     throw new Error('Codex 稳定版本无效')
   }
   const binaries = {}
-  const source =
-    'https://raw.githubusercontent.com/openai/codex/rust-v' + version + '/'
+  const tag = 'rust-v' + version
+  const source = 'https://raw.githubusercontent.com/openai/codex/' + tag + '/'
   const upstreamNotices = new Map()
   const runtime = join(destination, 'runtime')
 
@@ -105,21 +146,7 @@ export async function bundleCodex(destination, targets, options = {}) {
       // 按实际版本读取官方声明；缺失或网络失败时阻止分发，不能用其他版本代替。
       for (const name of ['LICENSE', 'NOTICE']) {
         if (!upstreamNotices.has(name)) {
-          const response = await request(source + name, {
-            signal: AbortSignal.timeout(30000),
-            redirect: 'error',
-          })
-
-          if (!response.ok) {
-            throw new Error('无法下载 Codex 官方声明：' + name)
-          }
-          const content = await response.text()
-
-          if (!content.trim()) {
-            throw new Error('Codex 官方声明为空：' + name)
-          }
-
-          upstreamNotices.set(name, content)
+          upstreamNotices.set(name, await downloadNotice(request, tag, name))
         }
       }
 

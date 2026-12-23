@@ -71,13 +71,14 @@ function fixture(context) {
 
 /** Compile a real native installer with a harmless service fixture.
  * @param context Test lifecycle.
- * @param options Selects the installer scenario and worker.
+ * @param options Selects the installer scenario, worker, and compiler source.
  */
 async function compileFixture(context, options = {}) {
   const {
     fail = false,
     nativeWorker = false,
     interactiveUninstall = false,
+    useBundledCompiler = false,
   } = options
   const { staging, configuration } = fixture(context)
   const payload = join(staging, 'payload')
@@ -185,7 +186,7 @@ FunctionEnd
   )
 
   await execute(
-    windowsInstallerCompiler(root),
+    await windowsInstallerCompiler(useBundledCompiler ? staging : root),
     [
       '/V2',
       '/INPUTCHARSET',
@@ -407,7 +408,7 @@ SectionEnd
   )
 
   await execute(
-    windowsInstallerCompiler(root),
+    await windowsInstallerCompiler(root),
     ['/V2', '/INPUTCHARSET', 'UTF8', source],
     { windowsHide: true },
   )
@@ -436,13 +437,24 @@ SectionEnd
 })
 
 test(
-  '原生安装器与卸载器均为真正 x64，静默安装及保留配置卸载完成',
+  '没有本机 NSIS 时，内置工具生成真正 x64 的安装器与卸载器，保留配置卸载完成',
   {
     skip: process.platform !== 'win32',
   },
   async (context) => {
-    const { installer, workspace, configuration } =
-      await compileFixture(context)
+    const nsisHome = process.env.CODER_NSIS_HOME
+
+    delete process.env.CODER_NSIS_HOME
+
+    context.after(() => {
+      if (nsisHome !== undefined) {
+        process.env.CODER_NSIS_HOME = nsisHome
+      }
+    })
+    const { installer, workspace, configuration } = await compileFixture(
+      context,
+      { useBundledCompiler: true },
+    )
 
     assert.equal(windowsExecutableMachine(installer), 0x8664)
 

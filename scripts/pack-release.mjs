@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   cpSync,
   writeFileSync,
@@ -33,6 +34,10 @@ import { bundleCodex } from './bundle-codex.mjs'
 import { bundleRuntimeDependencies } from './bundle-runtime-dependencies.mjs'
 import { checkDockerLinuxEngine, packDockerRelease } from './pack-docker.mjs'
 import { windowsDesktopDirectory } from './windows-desktop.mjs'
+import {
+  packWindowsInstaller,
+  windowsInstallerCompiler,
+} from './pack-windows-installer.mjs'
 import { ownPackageStaging } from './storage-maintenance.mjs'
 
 const execute = promisify(execFile)
@@ -101,10 +106,16 @@ function selectedReleaseSystems(options) {
     throw new Error('不能同时选择仅 Windows、仅 Linux 或仅 macOS')
   }
 
+  if (options.skipLinux && (options.linuxOnly || options.dockerArch)) {
+    throw new Error('不能同时跳过 Linux 和仅打包 Linux')
+  }
+
   return selected.length
     ? [releaseSystem(selected[0])]
     : releaseSystems.filter(
-        (system) => !['macos-intel', 'linux-arm64'].includes(system.id),
+        (system) =>
+          !['macos-intel', 'linux-arm64'].includes(system.id) &&
+          (!options.skipLinux || !system.dockerArch),
       )
 }
 
@@ -135,20 +146,22 @@ function releaseZipEnabled(system, options) {
 /** Add a Windows installer beside the existing ZIP using the same protected release files.
  * @param directory Prepared release directory already written to the ZIP.
  * @param output Existing desktop or custom output directory.
- * @param options Platform and packer overrides for isolated routing tests.
+ * @param options Codex version and optional platform and packer overrides.
  */
 export async function packReleaseInstaller(directory, output, options = {}) {
   if ((options.platform || process.platform) !== 'win32') {
     return undefined
   }
 
-  console.log('ZIP 准备完成，开始 Windows EXE：下载并内置最新版 Codex CLI…')
+  console.log('ZIP 准备完成，开始 Windows EXE：下载并内置 Codex CLI…')
 
-  const pack =
-    options.pack ||
-    (await import('./pack-windows-installer.mjs')).packWindowsInstaller
+  const pack = options.pack || packWindowsInstaller
 
-  return pack({ payload: directory, output })
+  return pack({
+    payload: directory,
+    output,
+    codexVersion: options.codexVersion,
+  })
 }
 
 /** 生成可区分源码包的正式包文件名。
@@ -283,7 +296,7 @@ export async function desktopDirectory() {
  * @param destination 正式运行目录。
  * @param staging 独立临时目录。
  * @param windowsOnly 是否只准备 Windows 运行环境。
- * @param options 安装包运行环境范围，以及可替换的官方缓存和解压操作。
+ * @param options 运行环境范围、是否允许下载缺失运行包，以及可替换的官方缓存和解压操作。
  */
 export async function addReleaseRuntimes(
   destination,
@@ -294,6 +307,7 @@ export async function addReleaseRuntimes(
   const version = options.version || process.version
   const run = options.execute || execute
   const cache = options.cachedArchive || cachedNodeArchive
+  const archiveOptions = { offline: !options.prepareRuntimes }
   let windowsSource = options.windowsSource || dirname(process.execPath)
 
   if (options.includeWindows !== false) {
@@ -302,9 +316,7 @@ export async function addReleaseRuntimes(
       (process.platform !== 'win32' || process.arch !== 'x64')
     ) {
       const name = 'node-' + version + '-win-x64'
-      const archive = await cache(version, name + '.zip', {
-        offline: true,
-      })
+      const archive = await cache(version, name + '.zip', archiveOptions)
 
       await run(tar, ['-xf', archive, '-C', staging], { windowsHide: true })
 
@@ -317,7 +329,7 @@ export async function addReleaseRuntimes(
   if (!windowsOnly) {
     for (const architecture of options.dockerLinux ? [] : ['arm64', 'x64']) {
       const name = 'node-' + version + '-linux-' + architecture
-      const archive = await cache(version, name + '.tar.gz', { offline: true })
+      const archive = await cache(version, name + '.tar.gz', archiveOptions)
       const runtime = join(destination, 'runtime/node-linux-' + architecture)
 
       mkdirSync(join(runtime, 'bin'), { recursive: true })
@@ -342,9 +354,7 @@ export async function addReleaseRuntimes(
 
     for (const target of options.macTargets || ['darwin-arm64', 'darwin-x64']) {
       const name = 'node-' + version + '-' + target
-      const archive = await cache(version, name + '.tar.gz', {
-        offline: true,
-      })
+      const archive = await cache(version, name + '.tar.gz', archiveOptions)
       const runtime = join(destination, 'runtime/node-' + target)
 
       mkdirSync(runtime, { recursive: true })
@@ -483,7 +493,13 @@ export async function packPreparedRelease(directory, output, options = {}) {
         options.includeWindowsZip ||
         options.windowsOnly
       ) {
-        await (options.bundleCodex || bundleCodex)(destination, system.targets)
+        await (options.bundleCodex || bundleCodex)(
+          destination,
+          system.targets,
+          {
+            version: options.codexVersion,
+          },
+        )
       }
 
       const [target] = system.targets
@@ -530,6 +546,7 @@ export async function packPreparedRelease(directory, output, options = {}) {
       (await (options.packInstaller || packReleaseInstaller)(
         join(staging, 'windows/CodeR'),
         output,
+        { codexVersion: options.codexVersion },
       ))
 
     return { packages, ...(installer ? { installer } : {}) }
@@ -553,6 +570,16 @@ export async function packRelease(options = {}) {
   const destination = join(staging, 'CodeR')
   const now = new Date()
   const systems = selectedReleaseSystems(options)
+  const includeWindows = systems.some((system) => system.id === 'windows')
+  const macTargets = systems.flatMap((system) =>
+    system.targets.filter((target) => target.startsWith('darwin-')),
+  )
+  const runtimeStaging = join(staging, 'runtime-files')
+  const needsRuntimes = includeWindows || macTargets.length > 0
+
+  if (includeWindows && process.platform === 'win32') {
+    await windowsInstallerCompiler()
+  }
 
   if (systems.some((system) => system.dockerArch)) {
     await checkDockerLinuxEngine()
@@ -571,26 +598,29 @@ export async function packRelease(options = {}) {
 
   ownPackageStaging(staging)
 
-  mkdirSync(output, { recursive: true })
-
   try {
-    console.log('1/4 编译、压缩与混淆自有程序')
+    console.log('1/4 准备各平台 Node/npm')
+
+    if (needsRuntimes) {
+      await addReleaseRuntimes(runtimeStaging, staging, options.windowsOnly, {
+        dockerLinux: true,
+        includeWindows,
+        macTargets,
+        prepareRuntimes: options.prepareRuntimes,
+      })
+    }
+
+    mkdirSync(output, { recursive: true })
+
+    console.log('2/4 编译、压缩与混淆自有程序')
 
     await prepareRelease(destination, {
       runtimeDirectory: false,
-      windowsDesktop: systems.some((system) => system.id === 'windows'),
+      windowsDesktop: includeWindows,
     })
 
-    console.log('2/4 准备各平台 Node/npm')
-
-    if (systems.some((system) => !system.dockerArch)) {
-      await addReleaseRuntimes(destination, staging, options.windowsOnly, {
-        dockerLinux: true,
-        includeWindows: systems.some((system) => system.id === 'windows'),
-        macTargets: systems.flatMap((system) =>
-          system.targets.filter((target) => target.startsWith('darwin-')),
-        ),
-      })
+    if (needsRuntimes) {
+      renameSync(join(runtimeStaging, 'runtime'), join(destination, 'runtime'))
     }
 
     console.log('3/4 校验无源码运行目录')
@@ -608,9 +638,11 @@ export async function packRelease(options = {}) {
     return await packPreparedRelease(destination, output, {
       windowsOnly: options.windowsOnly,
       linuxOnly: options.linuxOnly,
+      skipLinux: options.skipLinux,
       macArch: options.macArch,
       dockerArch: options.dockerArch,
       includeWindowsZip: options.includeWindowsZip,
+      codexVersion: options.codexVersion,
       now,
     })
   } finally {
@@ -649,11 +681,22 @@ if (
       'windows-only': { type: 'boolean' },
       'include-windows-zip': { type: 'boolean' },
       'linux-only': { type: 'boolean' },
+      'skip-linux': { type: 'boolean' },
+      'prepare-runtimes': { type: 'boolean' },
+      'codex-version': { type: 'string' },
     },
   })
   const macArch = values['mac-arch']
   const dockerArch = values['docker-arch']
   const outputDirectory = values['output-directory']
+  const codexVersion = values['codex-version']
+
+  if (
+    codexVersion !== undefined &&
+    !new RegExp('^\\d+\\.\\d+\\.\\d+$').test(codexVersion)
+  ) {
+    throw new Error('Codex CLI 版本必须是正式版本号，例如 0.179.0')
+  }
 
   if (macArch !== undefined && macArch !== 'arm64' && macArch !== 'x64') {
     throw new Error('用法：--mac-arch arm64|x64')
@@ -676,6 +719,9 @@ if (
     windowsOnly: values['windows-only'],
     includeWindowsZip: values['include-windows-zip'],
     linuxOnly: values['linux-only'],
+    skipLinux: values['skip-linux'],
+    prepareRuntimes: values['prepare-runtimes'],
+    codexVersion,
     macArch,
     dockerArch,
   })

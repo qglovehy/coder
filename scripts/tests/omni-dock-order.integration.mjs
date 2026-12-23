@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -7,6 +7,153 @@ import test from 'node:test'
 import { chromium } from 'playwright-core'
 
 const origin = process.env.CODER_H5_TEST_URL || 'http://127.0.0.1:9006'
+
+test('全能模式右上角 GitHub 图标仅在正式版本更新时显示圆点并打开版本页', async (t) => {
+  const { version } = JSON.parse(
+    await readFile(new URL('../../nsis-diy-package/coder.json', import.meta.url), 'utf8'),
+  )
+  const currentTag = 'v' + (version.endsWith('.0') ? version.slice(0, -2) : version)
+  const parts = version.split('.').map(Number)
+
+  parts[3]++
+  const newTag = 'v' + parts.join('.')
+  const repository = 'https://github.com/qglovehy/coder'
+  const releaseApi = 'https://api.github.com/repos/qglovehy/coder/releases/latest'
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+
+  for (const { name, tag, changes, status, narrow } of [
+    { name: '已有最新版', tag: currentTag },
+    { name: '第四段版本号更新', tag: newTag, narrow: true },
+    { name: '公开版本比已安装版本早', tag: 'v0.0.0' },
+    { name: '发布草稿', tag: newTag, changes: { draft: true } },
+    { name: '预览版', tag: newTag, changes: { prerelease: true } },
+    { name: '接口限流后仍可打开仓库，恢复后显示新版', tag: newTag, status: 403 },
+  ]) {
+    await t.test(name, async (scenario) => {
+      const page = await browser.newPage({
+        viewport: { width: narrow ? 320 : 1392, height: 808 },
+        colorScheme: 'dark',
+      })
+
+      scenario.after(() => page.close())
+
+      const startTime = Date.now()
+
+      if (status) {
+        await page.clock.setFixedTime(startTime)
+      }
+
+      await connectFixture(page, false, 'default', false, {}, 'system')
+      let responseStatus = status ?? 200
+
+      await page.route(releaseApi, (route) =>
+        route.fulfill({
+          status: responseStatus,
+          headers: { 'access-control-allow-origin': '*' },
+          json: { tag_name: tag, draft: false, prerelease: false, ...changes },
+        }),
+      )
+
+      await page.context().route(repository + '**', (route) =>
+        route.fulfill({ contentType: 'text/html', body: '<title>GitHub</title>' }),
+      )
+
+      const response = page.waitForResponse(releaseApi)
+
+      await page.goto(origin, { timeout: 90000 })
+
+      await (await response).finished()
+
+      const updated = tag === newTag && !changes && !status
+      const github = page.getByRole('button', {
+        name: updated ? `查看 CodeR 新版本 ${newTag}` : '打开 CodeR GitHub 仓库',
+      })
+
+      await github.waitFor()
+
+      const dot = github.locator('.omni-github-update-dot')
+
+      assert.equal(await dot.isVisible(), updated)
+
+      assert.equal(
+        await github.evaluate((button) =>
+          button.nextElementSibling?.classList.contains('omni-fullscreen-button'),
+        ),
+        true,
+      )
+      const bounds = await github.boundingBox()
+
+      assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= page.viewportSize().width)
+
+      if (updated || tag === currentTag) {
+        await mkdir('.cache/omni-ui', { recursive: true })
+        const actions = page.locator('.omni-header-actions')
+        const mark = github.locator('.omni-github-mark')
+        const iconColor = () => mark.evaluate((icon) => getComputedStyle(icon, '::before').backgroundColor)
+        const darkColor = await iconColor()
+
+        assert.notEqual(await mark.evaluate((icon) => getComputedStyle(icon, '::before').maskImage), 'none')
+
+        if (narrow) {
+          await page.setViewportSize({ width: 1392, height: 808 })
+        }
+
+        await actions.screenshot({
+          path: `.cache/omni-ui/github-release-${updated ? 'new' : 'current'}-dark.png`,
+        })
+
+        await page.emulateMedia({ colorScheme: 'light' })
+
+        await page.locator('.workspace.theme-light').waitFor()
+
+        assert.notEqual(await iconColor(), darkColor)
+
+        assert.equal(await dot.isVisible(), updated)
+
+        await actions.screenshot({
+          path: `.cache/omni-ui/github-release-${updated ? 'new' : 'current'}-light.png`,
+        })
+      }
+
+      const popup = page.waitForEvent('popup')
+
+      if (updated) {
+        await github.press('Enter')
+      } else {
+        await github.click()
+      }
+      const tab = await popup
+
+      await tab.waitForURL(updated ? `${repository}/releases/tag/${newTag}` : repository)
+
+      if (status) {
+        await tab.close()
+
+        responseStatus = 200
+
+        await page.clock.setFixedTime(startTime + 65_000)
+        const retry = page.waitForResponse(releaseApi)
+
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+
+        const retried = await retry
+
+        assert.equal(retried.status(), 200)
+
+        assert.equal((await retried.json()).tag_name, newTag)
+
+        await page
+          .getByRole('button', { name: `查看 CodeR 新版本 ${newTag}` })
+          .locator('.omni-github-update-dot')
+          .waitFor({ timeout: 5000 })
+      }
+    })
+  }
+})
 
 test('桌面端迁移旧底栏顺序，拖动后跨端口和重开窗口仍保留', async (t) => {
   const first = new URL(origin)
@@ -119,6 +266,7 @@ async function center(button) {
  * @param workspaceEffect 工作台特效。
  * @param withStatus 是否提供运行中的会话及小R的模型状态。
  * @param extraResponses 额外的模拟响应或返回响应的函数。
+ * @param themeMode 模拟的本地主题设置。
  */
 async function connectFixture(
   page,
@@ -126,21 +274,23 @@ async function connectFixture(
   workspaceEffect = 'default',
   withStatus = false,
   extraResponses = {},
+  themeMode = 'dark',
 ) {
   const actions = []
   const threads = new Map()
   let activeSocket
 
-  await page.addInitScript((effect) => {
+  await page.addInitScript(({ effect, theme }) => {
     localStorage.setItem(
       'coder:preferences:v1',
       JSON.stringify({
         agentUrl: 'ws://127.0.0.1:19438',
         agentToken: 'dock-test',
         workspaceEffect: effect,
+        themeMode: theme,
       }),
     )
-  }, workspaceEffect)
+  }, { effect: workspaceEffect, theme: themeMode })
 
   await page.routeWebSocket('ws://127.0.0.1:19438/', (socket) => {
     activeSocket = socket

@@ -230,7 +230,8 @@
 }
 
 .omni-workspace .omni-header-button,
-.omni-workspace :is(.omni-device-link, .omni-fullscreen-button) {
+.omni-workspace
+  :is(.omni-device-link, .omni-github-button, .omni-fullscreen-button) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -246,6 +247,27 @@
   color: var(--omni-ink);
   font-size: 11px;
   line-height: 1.2;
+}
+
+.omni-github-mark {
+  position: relative;
+  width: 16px;
+  height: 16px;
+}
+
+.omni-github-mark::before {
+  position: absolute;
+  inset: 0;
+  background: var(--omni-ink);
+  mask: url('/static/icons/github.svg') center / contain no-repeat;
+  content: '';
+}
+
+.omni-github-update-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  box-shadow: 0 0 0 1.5px var(--surface-canvas);
 }
 
 .omni-workspace .omni-device-restart {
@@ -1854,6 +1876,7 @@
 }
 
 .omni-history-unread,
+.omni-github-update-dot,
 .omni-progress-dot,
 .omni-task-completed {
   width: 6px;
@@ -1972,7 +1995,12 @@
   }
 
   .omni-workspace
-    :is(.omni-device-online, .omni-device-restart, .omni-fullscreen-button) {
+    :is(
+      .omni-device-online,
+      .omni-device-restart,
+      .omni-github-button,
+      .omni-fullscreen-button
+    ) {
     min-width: 24px;
     padding-inline: 3px;
   }

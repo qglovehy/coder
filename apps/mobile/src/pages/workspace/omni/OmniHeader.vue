@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
+// #ifdef H5
+import { checkCoderRelease, coderRepositoryUrl } from '@/services/coderRelease'
+import { openWebBrowser } from '@/services/resourceLinks'
+// #endif
 
 defineProps<{
   title?: string
@@ -16,7 +20,23 @@ const emit = defineEmits<{
 const fullscreenAvailable = ref(false)
 const fullscreen = ref(false)
 const fullscreenLabel = computed(() => (fullscreen.value ? '退出全屏' : '全屏'))
+const coderRelease = ref<Awaited<ReturnType<typeof checkCoderRelease>>>(null)
+const githubLabel = computed(() =>
+  coderRelease.value
+    ? `查看 CodeR 新版本 ${coderRelease.value.tag}`
+    : '打开 CodeR GitHub 仓库',
+)
 let switchingFullscreen = false
+
+/** 首次显示或重新聚焦时更新 GitHub 按钮，短时间内复用已有结果。 */
+async function refreshCoderRelease() {
+  coderRelease.value = await checkCoderRelease()
+}
+
+/** 使用当前按钮显示的版本地址，查询未发现更新时打开仓库。 */
+function openCoderGitHub() {
+  openWebBrowser(coderRelease.value?.url ?? coderRepositoryUrl)
+}
 
 /** 浏览器改变全屏状态后更新按钮。 */
 function syncFullscreen() {
@@ -67,6 +87,10 @@ function onFullscreenKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  void refreshCoderRelease()
+
+  window.addEventListener('focus', refreshCoderRelease)
+
   fullscreenAvailable.value = document.fullscreenEnabled
 
   if (!fullscreenAvailable.value) {
@@ -81,6 +105,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('focus', refreshCoderRelease)
+
   document.removeEventListener('fullscreenchange', syncFullscreen)
 
   document.removeEventListener('keydown', onFullscreenKeydown)
@@ -122,6 +148,20 @@ onBeforeUnmount(() => {
       <view class="omni-device" role="group" aria-label="设备状态">
         <slot name="device" />
         <!-- #ifdef H5 -->
+        <button
+          class="omni-github-button"
+          role="button"
+          data-omni-keyboard
+          data-tooltip=""
+          tabindex="0"
+          hover-class="none"
+          :aria-label="githubLabel"
+          @click.stop="openCoderGitHub"
+        >
+          <view class="omni-github-mark" aria-hidden="true">
+            <view v-if="coderRelease" class="omni-github-update-dot" />
+          </view>
+        </button>
         <button
           v-if="fullscreenAvailable"
           class="omni-fullscreen-button"

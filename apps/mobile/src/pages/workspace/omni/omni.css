@@ -151,9 +151,30 @@
   }
 }
 
-.omni-thread-heading {
+.omni-header-leading {
+  display: flex;
+  align-items: center;
   min-width: 0;
   align-self: center;
+}
+
+.omni-header-with-network {
+  flex-wrap: wrap;
+  padding-inline-start: 16px;
+}
+
+.omni-header-with-network .omni-header-leading {
+  flex: 1 1 230px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.omni-thread-heading {
+  min-width: 0;
+}
+
+.omni-header-with-network .omni-thread-heading {
+  flex: 1 1 74px;
 }
 
 .omni-thread-title {
@@ -177,10 +198,46 @@
   font-weight: 500;
 }
 
-.omni-thread-path {
+.omni-thread-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   margin-top: 4px;
+}
+
+.omni-thread-path {
   color: var(--omni-muted);
   font-size: 11px;
+}
+
+.omni-header .omni-session-memory {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  min-height: 22px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--omni-ink);
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.omni-header .omni-session-memory:not(.liquid-glass) {
+  background: var(--surface-raised);
+}
+
+.omni-session-memory-dot {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--omni-accent);
 }
 
 .omni-header-actions {

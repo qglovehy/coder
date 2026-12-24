@@ -10,10 +10,13 @@ defineProps<{
   title?: string
   directory?: string
   status?: string
+  sessionMemory?: string
+  liquidGlass?: boolean
   inKnowledge?: boolean
 }>()
 const emit = defineEmits<{
   back: []
+  openMemory: []
 }>()
 
 // #ifdef H5
@@ -115,19 +118,36 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <view class="omni-header">
-    <view v-if="title" class="omni-thread-heading">
-      <view class="omni-thread-title">
-        <text class="ellipsis">{{ title }}</text>
-        <text v-if="status" class="omni-thread-status">{{ status }}</text>
+  <view class="omni-header" :class="{ 'omni-header-with-network': $slots.network }">
+    <view v-if="title || $slots.network" class="omni-header-leading">
+      <slot name="network" :stacked="!!title" />
+      <view v-if="title" class="omni-thread-heading">
+        <view class="omni-thread-title">
+          <text class="ellipsis">{{ title }}</text>
+          <text v-if="status" class="omni-thread-status">{{ status }}</text>
+        </view>
+        <view v-if="directory || sessionMemory" class="omni-thread-meta">
+          <text
+            v-if="directory"
+            class="omni-thread-path ellipsis"
+            :title="directory"
+          >
+            {{ directory }}
+          </text>
+          <button
+            v-if="sessionMemory"
+            type="button"
+            class="omni-session-memory"
+            :class="{ 'liquid-glass': liquidGlass }"
+            aria-haspopup="dialog"
+            hover-class="none"
+            @click.stop="emit('openMemory')"
+          >
+            <view class="omni-session-memory-dot" aria-hidden="true" />
+            <text>内存：{{ sessionMemory }}</text>
+          </button>
+        </view>
       </view>
-      <text
-        v-if="directory"
-        class="omni-thread-path ellipsis"
-        :title="directory"
-      >
-        {{ directory }}
-      </text>
     </view>
     <view class="omni-header-actions">
       <button

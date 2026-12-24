@@ -9,8 +9,10 @@ import {
   LowBatteryReminder,
 } from '../services/computerBattery'
 
-/** 订阅电脑电量推送，前台每分钟补查，连接恢复时立即补齐快照。 */
-export function useComputerBattery() {
+/** 订阅电脑电量推送，前台每分钟补查。
+ * @param enabled 资源监控是否允许工作区读取电量。
+ */
+export function useComputerBattery(enabled?: () => boolean) {
   const snapshot = ref<RemoteBattery | null>(null)
   const lowBatteryReminder = new LowBatteryReminder()
   const chargingBatteryReminder = new ChargingBatteryReminder()
@@ -63,6 +65,7 @@ export function useComputerBattery() {
   useDeviceMonitor<RemoteBattery>(snapshot, {
     event: 'device.battery.changed',
     interval: BATTERY_REFRESH_INTERVAL,
+    enabled,
     read: () => transport.request<RemoteBattery>('device.battery'),
     failure: (_error, previous) => ({
       status: 'error',

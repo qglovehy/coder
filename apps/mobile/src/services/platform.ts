@@ -19,6 +19,19 @@ export function isDesktopBrowser() {
   return false
 }
 
+/** 判断当前工作区是否在 Windows、macOS 或 Linux 的电脑窗口中打开。 */
+export function isDesktopWorkspace() {
+  // #ifdef H5
+  if (typeof navigator !== 'undefined') {
+    return isDesktopBrowser() ||
+      (new RegExp('X11|Linux').test(navigator.userAgent) &&
+        !new RegExp('Android|Mobile').test(navigator.userAgent))
+  }
+
+  // #endif
+  return false
+}
+
 /** 判断当前是否为 Android 原生 App，不在 H5 或其他平台访问原生对象。 */
 export function isAndroidApp() {
   // #ifdef APP-PLUS

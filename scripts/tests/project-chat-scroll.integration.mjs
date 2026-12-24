@@ -107,7 +107,34 @@ test('项目会话接近底部时仍完整显示最终提醒卡片，翻历史�
     'device.status': {
       cliProvider: 'codex',
       cliProviders: ['codex'],
-      capabilities: ['thread.read'],
+      capabilities: ['thread.read', 'device.memory', 'device.processMemory', 'device.temperature'],
+    },
+    'device.resourceMonitorStatus': { enabled: true, intervalSeconds: 30 },
+    'device.battery': { status: 'available', percent: 54, charging: false, pluggedIn: false, updatedAt: Date.now() },
+    'device.temperature': {
+      status: 'available', source: 'libre-hardware-monitor', celsius: 47, sensors: [],
+      alertCelsius: 80, recoveryCelsius: 70, updatedAt: Date.now(),
+    },
+    'device.memory': {
+      totalBytes: 32 * 1024 ** 3,
+      availableBytes: 16 * 1024 ** 3,
+      updatedAt: Date.now(),
+      network: {
+        receivedBytes: 1100000,
+        sentBytes: 1700000,
+        downloadBytesPerSecond: 203400,
+        uploadBytesPerSecond: 1300000,
+      },
+    },
+    'device.processMemory': {
+      hostTop: [],
+      coderTop: null,
+      sessions: [{
+        threadId: thread.id,
+        title: thread.name,
+        provider: 'codex',
+        memory: { pid: 12345, rssBytes: 107 * 1024 ** 2, scope: 'shared' },
+      }],
     },
     'project.list': [project],
     'project.chat': project,
@@ -118,6 +145,7 @@ test('项目会话接近底部时仍完整显示最终提醒卡片，翻历史�
     'usage.read': { buckets: [], fetchedAt: Date.now() },
   }
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+  const resourceReads = { 'device.battery': 0, 'device.temperature': 0, 'device.memory': 0 }
 
   await new Promise((resolve, reject) =>
     server.once('listening', resolve).once('error', reject),
@@ -134,6 +162,10 @@ test('项目会话接近底部时仍完整显示最终提醒卡片，翻历史�
   server.on('connection', (socket) => {
     socket.on('message', (raw) => {
       const { action, requestId } = JSON.parse(raw)
+
+      if (Object.hasOwn(resourceReads, action)) {
+        resourceReads[action]++
+      }
 
       socket.send(
         JSON.stringify({
@@ -234,6 +266,92 @@ test('项目会话接近底部时仍完整显示最终提醒卡片，翻历史�
     .waitFor()
 
   await page.getByText('测试已在本地运行。', { exact: true }).waitFor()
+  const memory = page.locator('.omni-session-memory', { hasText: '内存：107.0 MiB' })
+
+  await memory.waitFor({ timeout: 10000 })
+  const battery = page.locator('.omni-device .computer-battery')
+  const temperature = page.locator('.omni-device .computer-temperature')
+
+  await battery.getByText('54%', { exact: true }).waitFor()
+
+  await temperature.getByText('47°C', { exact: true }).waitFor()
+
+  const memoryStyle = await memory.evaluate((element) => {
+    const style = getComputedStyle(element)
+
+    return {
+      border: style.borderTopWidth,
+      background: style.backgroundColor,
+      dot: getComputedStyle(element.querySelector('.omni-session-memory-dot')).backgroundColor,
+      glass: element.classList.contains('liquid-glass'),
+    }
+  })
+
+  assert.equal(memoryStyle.border, '0px')
+
+  assert.notEqual(memoryStyle.background, 'rgba(0, 0, 0, 0)')
+
+  assert.notEqual(memoryStyle.dot, 'rgba(0, 0, 0, 0)')
+
+  assert.equal(memoryStyle.glass, true)
+
+  if (process.env.CODER_TEST_SESSION_MEMORY_PNG) {
+    await page.locator('.omni-header').screenshot({ path: process.env.CODER_TEST_SESSION_MEMORY_PNG })
+  }
+
+  await memory.click()
+
+  const resources = page.getByRole('dialog', { name: '电脑资源' })
+
+  await resources.getByText('107.0 MiB', { exact: true }).waitFor()
+
+  await resources.getByLabel('关闭电脑资源').click()
+
+  publish('device.resourceMonitor.changed', { enabled: false, intervalSeconds: 30 })
+
+  await memory.waitFor({ state: 'detached' })
+
+  await battery.waitFor({ state: 'detached' })
+
+  await temperature.waitFor({ state: 'detached' })
+
+  const disabledReads = { ...resourceReads }
+
+  publish('device.battery.changed', replies['device.battery'])
+
+  publish('device.temperature.changed', replies['device.temperature'])
+
+  publish('transport.resumed', {})
+
+  await delay(200)
+
+  assert.deepEqual(resourceReads, disabledReads)
+
+  assert.equal(await battery.count(), 0)
+
+  assert.equal(await temperature.count(), 0)
+
+  publish('device.resourceMonitor.changed', { enabled: true, intervalSeconds: 30 })
+
+  await memory.waitFor()
+
+  await battery.waitFor()
+
+  await temperature.waitFor()
+
+  const enabledReads = { ...resourceReads }
+
+  publish('device.resourceMonitor.changed', { enabled: true, intervalSeconds: 1 })
+
+  await page.waitForFunction(() => document.querySelector('.omni-session-memory')?.textContent.includes('107.0 MiB'))
+
+  await delay(1250)
+
+  assert.ok(resourceReads['device.memory'] > enabledReads['device.memory'])
+
+  assert.equal(resourceReads['device.battery'], enabledReads['device.battery'])
+
+  assert.equal(resourceReads['device.temperature'], enabledReads['device.temperature'])
   const viewport = page.locator('.chat-viewport')
   const jump = page.locator('.jump-latest')
 
@@ -302,6 +420,8 @@ test('项目会话接近底部时仍完整显示最终提醒卡片，翻历史�
   thread.running = false
 
   publish('turn.completed', { threadId: thread.id, turnId: turn.id, turn })
+
+  await memory.waitFor({ state: 'detached' })
   const notice = viewport
     .locator('.app-notice')
     .filter({ hasText: '需要你决定' })

@@ -12,12 +12,14 @@ const theme = useTheme()
 const size = computed(() => (props.arc ? 48 : 16))
 const center = computed(() => size.value / 2)
 const radius = 5.5
-// The 48px dock graphic uses the same 38% radius as the effort dots below it.
+// 与底栏六个档位点共用 38% 半径，弧端比最外侧的圆点中心各宽 1px。
 const arcRadius = 48 * 0.38
-const diagonal = arcRadius / Math.sqrt(2)
-const arcPath = `M ${24 - diagonal} ${24 - diagonal} A ${arcRadius} ${arcRadius} 0 0 1 ${24 + diagonal} ${24 - diagonal}`
+const arcHalfWidth = arcRadius * Math.sin((55 * Math.PI) / 180) + 1
+const arcHalfAngle = Math.asin(arcHalfWidth / arcRadius)
+const arcEndY = 24 - arcRadius * Math.cos(arcHalfAngle)
+const arcPath = `M ${24 - arcHalfWidth} ${arcEndY} A ${arcRadius} ${arcRadius} 0 0 1 ${24 + arcHalfWidth} ${arcEndY}`
 const length = computed(() =>
-  props.arc ? (Math.PI * arcRadius) / 2 : 2 * Math.PI * radius,
+  props.arc ? 2 * arcHalfAngle * arcRadius : 2 * Math.PI * radius,
 )
 const viewBox = computed(() => `0 0 ${size.value} ${size.value}`)
 const rotation = computed(() => `rotate(-90 ${center.value} ${center.value})`)
@@ -25,11 +27,21 @@ const rotation = computed(() => `rotate(-90 ${center.value} ${center.value})`)
 const progress = computed(() =>
   props.compacting && !props.arc ? 25 : (props.percentage ?? 0),
 )
-const progressColor = computed(() =>
-  props.compacting
-    ? theme.value('--control-accent')
-    : quotaColor(100 - progress.value, theme.name.value),
-)
+const progressColor = computed(() => {
+  if (props.compacting) {
+    return theme.value('--control-accent')
+  }
+
+  if (props.arc) {
+    if (progress.value >= 85) {
+      return theme.value('--quota-low')
+    }
+
+    return theme.value(progress.value >= 50 ? '--quota-mid' : '--quota-full')
+  }
+
+  return quotaColor(100 - progress.value, theme.name.value)
+})
 const dashOffset = computed(() => length.value * (1 - progress.value / 100))
 
 // App 视图层不创建 SVG 命名空间，使用与小程序相同的圆弧图片。

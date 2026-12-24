@@ -28,6 +28,7 @@ internal sealed class CodeRDesktop : Form
     private const string ObservePageTheme = @"
         (() => {
             if (window !== window.top) return;
+            window.__coderWindowVisibility = true;
             const observe = () => {
                 const root = document.documentElement;
                 const sync = () => {
@@ -50,6 +51,8 @@ internal sealed class CodeRDesktop : Form
     private readonly Uri target;
     private readonly string profile;
     private bool? pageThemeDark;
+    private bool pageVisibilityReady;
+    private bool windowMinimized;
     private Rectangle? windowedBounds;
     private FormWindowState windowedState;
     private FormBorderStyle windowedBorderStyle;
@@ -140,6 +143,23 @@ internal sealed class CodeRDesktop : Form
         ApplyTitleBarTheme(Handle);
     }
 
+    protected override void OnResize(EventArgs args)
+    {
+        base.OnResize(args);
+        bool minimized = WindowState == FormWindowState.Minimized;
+        if (windowMinimized == minimized) return;
+
+        windowMinimized = minimized;
+        if (pageVisibilityReady) SendWindowVisibility();
+    }
+
+    private void SendWindowVisibility()
+    {
+        if (view.CoreWebView2 != null && !IsDisposed)
+            view.CoreWebView2.PostWebMessageAsString(
+                windowMinimized ? "coder-window:hidden" : "coder-window:visible");
+    }
+
     protected override void WndProc(ref Message message)
     {
         base.WndProc(ref message);
@@ -180,7 +200,7 @@ internal sealed class CodeRDesktop : Form
         RedrawWindow(window, IntPtr.Zero, IntPtr.Zero, RedrawFrame);
     }
 
-    private void OnPageThemeChanged(object sender, CoreWebView2WebMessageReceivedEventArgs message)
+    private void OnPageMessage(object sender, CoreWebView2WebMessageReceivedEventArgs message)
     {
         var web = (CoreWebView2)sender;
         Uri source;
@@ -188,8 +208,15 @@ internal sealed class CodeRDesktop : Form
         if (!TryLocalUrl(message.Source, out source) || !TryLocalUrl(web.Source, out current)
             || source.GetLeftPart(UriPartial.Path) != current.GetLeftPart(UriPartial.Path)) return;
 
-        // The injected observer sends two fixed JSON string values.
         var theme = message.WebMessageAsJson;
+        if (theme == "\"coder-window-ready\""
+            && source.GetLeftPart(UriPartial.Authority) == target.GetLeftPart(UriPartial.Authority))
+        {
+            pageVisibilityReady = true;
+            SendWindowVisibility();
+            return;
+        }
+
         if (theme != "\"coder-theme:dark\"" && theme != "\"coder-theme:light\"") return;
         bool dark = theme == "\"coder-theme:dark\"";
         if (pageThemeDark == dark) return;
@@ -218,6 +245,10 @@ internal sealed class CodeRDesktop : Form
             {
                 Uri url;
                 request.Cancel = !TryLocalUrl(request.Uri, out url);
+                if (!request.Cancel)
+                {
+                    pageVisibilityReady = false;
+                }
             };
             web.LaunchingExternalUriScheme += delegate(object sender, CoreWebView2LaunchingExternalUriSchemeEventArgs request)
             {
@@ -228,7 +259,7 @@ internal sealed class CodeRDesktop : Form
                 SetFullscreen(web.ContainsFullScreenElement);
             };
             web.NewWindowRequested += OnNewWindow;
-            web.WebMessageReceived += OnPageThemeChanged;
+            web.WebMessageReceived += OnPageMessage;
             await web.AddScriptToExecuteOnDocumentCreatedAsync(ObservePageTheme);
             if (IsDisposed) return;
             web.Navigate(target.AbsoluteUri);

@@ -6,7 +6,7 @@ import {
   type RemoteResourceProcesses,
   type ResourceMonitorStatus,
 } from '@coder/protocol/computerMemory'
-import { applicationLocked, applicationVisible } from '../services/platform'
+import { applicationLocked, applicationVisible, pageVisible } from '../services/platform'
 import { transport } from '../services/transport'
 
 /** 仅在已连接的前台页面查询内存，丢弃断线前的旧快照。
@@ -22,10 +22,13 @@ export function useComputerMemory(
   const saving = ref(false)
   const error = ref('')
   const foreground = ref(true)
+  const pageShown = ref(pageVisible())
+  const windowShown = ref(true)
   let revision = 0
   let connection = 0
   let statusRevision = 0
   let timer: ReturnType<typeof setTimeout> | undefined
+  let pendingProcesses: Promise<RemoteResourceProcesses | null> | undefined
 
   /** 一轮读取完成后才安排下一轮，避免叠加查询。
    * @param ticket 本轮连接和页面状态版本。
@@ -60,6 +63,44 @@ export function useComputerMemory(
   onHide(() => {
     foreground.value = false
   })
+
+  // #ifdef H5
+  const desktop = window as Window & {
+    __coderWindowVisibility?: boolean
+    chrome?: {
+      webview?: Pick<EventTarget, 'addEventListener' | 'removeEventListener'> & {
+        postMessage: (value: string) => void
+      }
+    }
+  }
+  const native = desktop.__coderWindowVisibility ? desktop.chrome?.webview : undefined
+  const onPageVisibility = () => {
+    pageShown.value = pageVisible()
+  }
+  const onWindowVisibility = (event: Event) => {
+    const { data } = event as MessageEvent
+
+    if (data === 'coder-window:hidden' || data === 'coder-window:visible') {
+      windowShown.value = data === 'coder-window:visible'
+    }
+  }
+
+  if (native) {
+    windowShown.value = false
+
+    native.addEventListener('message', onWindowVisibility)
+
+    native.postMessage('coder-window-ready')
+  }
+
+  document.addEventListener('visibilitychange', onPageVisibility)
+
+  onScopeDispose(() => {
+    document.removeEventListener('visibilitychange', onPageVisibility)
+
+    native?.removeEventListener('message', onWindowVisibility)
+  })
+  // #endif
 
   /** 刷新电脑级设置，忽略连接切换或推送前的迟到结果。 */
   async function load() {
@@ -160,15 +201,17 @@ export function useComputerMemory(
   )
 
   watch(
-    [status, foreground, applicationVisible, applicationLocked],
-    ([settings, active, visible, locked]) => {
+    [status, foreground, applicationVisible, applicationLocked, pageShown, windowShown],
+    ([settings, active, visible, locked, pageIsShown, windowIsShown]) => {
       const ticket = ++revision
 
       clearTimeout(timer)
 
+      pendingProcesses = undefined
+
       snapshot.value = null
 
-      if (settings?.enabled && active && visible && !locked) {
+      if (settings?.enabled && active && visible && !locked && pageIsShown && windowIsShown) {
         void refresh(ticket)
       }
     },
@@ -185,21 +228,35 @@ export function useComputerMemory(
     unsubscribe()
   })
 
-  /** 仅在资源详情打开时获取进程和活动会话的内存读数。 */
-  async function readProcesses() {
+  /** 与资源详情共用当前读取，离开前台或切换电脑后丢弃结果。 */
+  function readProcesses() {
     if (
       !status.value?.enabled ||
+      !foreground.value ||
       !applicationVisible.value ||
-      applicationLocked.value
+      applicationLocked.value ||
+      !pageShown.value ||
+      !windowShown.value
     ) {
-      return null
+      return Promise.resolve(null)
     }
-    const ticket = connection
-    const value = await transport.request<RemoteResourceProcesses | null>(
-      'device.processMemory',
-    )
 
-    return ticket === connection && status.value?.enabled ? value : null
+    if (pendingProcesses) {
+      return pendingProcesses
+    }
+    const ticket = revision
+    const pending = transport
+      .request<RemoteResourceProcesses | null>('device.processMemory')
+      .then((value) => (ticket === revision ? value : null))
+      .finally(() => {
+        if (pendingProcesses === pending) {
+          pendingProcesses = undefined
+        }
+      })
+
+    pendingProcesses = pending
+
+    return pending
   }
 
   return { snapshot, status, saving, error, configure, load, readProcesses }

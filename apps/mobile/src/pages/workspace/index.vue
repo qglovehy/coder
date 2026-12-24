@@ -26,6 +26,9 @@ import ComputerBattery from './components/battery/ComputerBattery.vue'
 import ComputerTemperature from './components/temperature/ComputerTemperature.vue'
 import ComputerMemory from './components/memory/ComputerMemory.vue'
 import ComputerResourceDetails from './components/memory/ComputerResourceDetails.vue'
+import DesktopNetworkStatus from './components/memory/DesktopNetworkStatus.vue'
+import { memorySize, networkRateLabels } from './components/memory/computerResourceLabels'
+import { isDesktopWorkspace } from '@/services/platform'
 import { useComputerTemperature } from '@/composables/useComputerTemperature'
 import { useComputerMemory } from '@/composables/useComputerMemory'
 import { useCliUpdates } from '@/composables/useCliUpdates'
@@ -306,8 +309,6 @@ const omniProjectChat = ref(false)
 const omniAutoSelectionPending = ref(omniActive.value)
 let basicArea: typeof workspaceArea.value = 'chat'
 
-const computerBattery = useComputerBattery()
-const computerTemperature = useComputerTemperature()
 const {
   projects,
   threads,
@@ -535,10 +536,20 @@ const computerMemory = useComputerMemory(
   () => memoryAvailable.value,
   () => preferences.agentContext,
 )
-const resourceDetailsVisible = ref(false)
+const resourceDetailsSection = ref<'sessions' | 'network' | null>(null)
 const resourceMonitorEnabled = computed(
   () => memoryAvailable.value && computerMemory.status.value?.enabled,
 )
+const computerBattery = useComputerBattery(() => resourceMonitorEnabled.value === true)
+const computerTemperature = useComputerTemperature(() => resourceMonitorEnabled.value === true)
+const desktopNetworkVisible = computed(
+  () => resourceMonitorEnabled.value && isDesktopWorkspace(),
+)
+const desktopNetworkRates = computed(() => {
+  const snapshot = computerMemory.snapshot.value
+
+  return networkRateLabels((snapshot?.host ?? snapshot)?.network)
+})
 const rightPanelMemoryVisible = computed(
   () => preferences.rightPanel.memory && resourceMonitorEnabled.value === true,
 )
@@ -549,7 +560,7 @@ const readResourceProcesses = computed(() =>
 )
 
 watch([resourceMonitorEnabled, () => preferences.agentContext], () => {
-  resourceDetailsVisible.value = false
+  resourceDetailsSection.value = null
 })
 
 let workspacePlatform: 'app' | 'h5' | 'other' = 'other'
@@ -1911,6 +1922,50 @@ const omniThreadStatus = computed(() => {
       : '待开始'
     : undefined
 })
+const runningMemoryThread = computed(() =>
+  omniActive.value &&
+  !omniKnowledgeOpen.value &&
+  !personal.value &&
+  omniThreadStatus.value === '运行中' &&
+  resourceMonitorEnabled.value &&
+  readResourceProcesses.value
+    ? threads.current?.id
+    : undefined,
+)
+const runningSessionMemory = ref('')
+
+watch(
+  [runningMemoryThread, () => computerMemory.snapshot.value?.updatedAt],
+  ([thread, updatedAt], previous, onCleanup) => {
+    const previousThread = previous?.[0]
+
+    if (!thread || thread !== previousThread || updatedAt === undefined) {
+      runningSessionMemory.value = ''
+    }
+
+    if (!thread || updatedAt === undefined) {
+      return
+    }
+    let active = true
+
+    onCleanup(() => {
+      active = false
+    })
+
+    void computerMemory.readProcesses().catch(() => null).then((sample) => {
+      if (!active) {
+        return
+      }
+      const bytes = sample?.sessions?.find(({ threadId }) => threadId === thread)?.memory?.rssBytes
+
+      runningSessionMemory.value =
+        typeof bytes === 'number' && Number.isFinite(bytes) && bytes >= 0
+          ? memorySize(bytes)
+          : ''
+    })
+  },
+  { immediate: true },
+)
 const omniNeedsAccess = computed(
   () => connected.value && workspace.authentication.visible.value,
 )
@@ -3675,8 +3730,18 @@ async function resetUsage() {
             : undefined
         "
         :status="personal || omniKnowledgeOpen ? undefined : omniThreadStatus"
+        :session-memory="runningMemoryThread ? runningSessionMemory : ''"
+        :liquid-glass="preferences.glassEnabled"
+        @open-memory="resourceDetailsSection = 'sessions'"
         @back="omniKnowledgeOpen ? toggleKnowledgeArea() : setOmniMode(false)"
       >
+        <template v-if="desktopNetworkVisible" #network="{ stacked }">
+          <DesktopNetworkStatus
+            :traffic="desktopNetworkRates"
+            :stacked="stacked"
+            @open="resourceDetailsSection = 'network'"
+          />
+        </template>
         <template #device>
           <button
             class="omni-device-link"
@@ -3714,11 +3779,13 @@ async function resetUsage() {
             @toggle="toggleQuota"
           />
           <ComputerBattery
+            v-if="resourceMonitorEnabled"
             :snapshot="computerBattery.snapshot.value"
             :connected="connected"
             :compact="mode === 'compact'"
           />
           <ComputerTemperature
+            v-if="resourceMonitorEnabled"
             :snapshot="computerTemperature.snapshot.value"
             :connected="connected"
             :now="computerTemperature.now.value"
@@ -3728,7 +3795,7 @@ async function resetUsage() {
             v-if="resourceMonitorEnabled"
             :snapshot="computerMemory.snapshot.value"
             :compact="mode === 'compact'"
-            @open="resourceDetailsVisible = true"
+            @open="resourceDetailsSection = 'sessions'"
           />
         </template>
         <template #notices>
@@ -3832,12 +3899,14 @@ async function resetUsage() {
             />
 
             <ComputerBattery
+              v-if="resourceMonitorEnabled"
               :snapshot="computerBattery.snapshot.value"
               :connected="connected"
               :compact="mode === 'compact'"
             />
 
             <ComputerTemperature
+              v-if="resourceMonitorEnabled"
               :snapshot="computerTemperature.snapshot.value"
               :connected="connected"
               :now="computerTemperature.now.value"
@@ -3848,7 +3917,7 @@ async function resetUsage() {
               v-if="resourceMonitorEnabled"
               :snapshot="computerMemory.snapshot.value"
               :compact="mode === 'compact'"
-              @open="resourceDetailsVisible = true"
+              @open="resourceDetailsSection = 'sessions'"
             />
           </view>
 
@@ -3956,7 +4025,7 @@ async function resetUsage() {
               : knowledgeCollapsed
           "
           @collapse="toggleRightPanelSection"
-          @open-resources="resourceDetailsVisible = true"
+          @open-resources="resourceDetailsSection = 'sessions'"
           @open-prompt-settings="openSettings('instructions')"
           @select-prompt="selectSessionPrompt"
           @open-citation="openKnowledgeCitation"
@@ -4909,10 +4978,11 @@ async function resetUsage() {
 
     <ComputerResourceDetails
       v-if="resourceMonitorEnabled"
-      :visible="resourceDetailsVisible"
+      :visible="resourceDetailsSection !== null"
+      :initial-section="resourceDetailsSection ?? 'sessions'"
       :snapshot="computerMemory.snapshot.value"
       :read-processes="readResourceProcesses"
-      @close="resourceDetailsVisible = false"
+      @close="resourceDetailsSection = null"
     />
 
     <DesktopPetPendingDialog

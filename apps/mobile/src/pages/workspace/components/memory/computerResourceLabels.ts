@@ -1,5 +1,14 @@
 import type { RemoteMemory } from '@coder/protocol/computerMemory'
 
+/** 格式化进程当前驻留内存。
+ * @param bytes 内存字节数。
+ */
+export function memorySize(bytes: number) {
+  return bytes >= 1024 ** 3
+    ? (bytes / 1024 ** 3).toFixed(2) + ' GiB'
+    : (bytes / 1024 ** 2).toFixed(1) + ' MiB'
+}
+
 /** 格式化流量或累计字节数，按十进制网络单位显示。
  * @param value 网卡计数或两次采样间的平均速率。
  */
@@ -19,6 +28,20 @@ function networkBytes(value: number | null) {
   }
 
   return Math.round(value) + ' B'
+}
+
+/** 使用和资源面板相同的单位显示上下行速率。
+ * @param network 已采集的网络流量。
+ */
+export function networkRateLabels(network?: RemoteMemory['network']) {
+  return network &&
+    network.downloadBytesPerSecond !== null &&
+    network.uploadBytesPerSecond !== null
+    ? {
+        download: networkBytes(network.downloadBytesPerSecond) + '/s',
+        upload: networkBytes(network.uploadBytesPerSecond) + '/s',
+      }
+    : null
 }
 
 /** 生成顶栏和资源详情共用的内存、网络与带宽文案。
@@ -54,15 +77,7 @@ export function computerResourceLabels(memory: RemoteMemory | null) {
     (memory.totalBytes / gib).toFixed(1) +
     ' GiB'
   const network = memory.network
-  const traffic =
-    network &&
-    network.downloadBytesPerSecond !== null &&
-    network.uploadBytesPerSecond !== null
-      ? {
-          download: networkBytes(network.downloadBytesPerSecond) + '/s',
-          upload: networkBytes(network.uploadBytesPerSecond) + '/s',
-        }
-      : null
+  const traffic = networkRateLabels(network)
   const networkTotals = network
     ? {
         received: networkBytes(network.receivedBytes),

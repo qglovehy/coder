@@ -13,8 +13,10 @@ import {
   temperatureNotice,
 } from '@coder/protocol/temperatureReminders'
 
-/** 订阅实时温度并在前台补查，高温弹窗与电脑邮件分别去重。 */
-export function useComputerTemperature() {
+/** 订阅实时温度并在前台补查。
+ * @param enabled 资源监控是否允许工作区读取温度。
+ */
+export function useComputerTemperature(enabled?: () => boolean) {
   const snapshot = ref<RemoteTemperature | null>(null)
   const now = ref(Date.now())
   const reminder = new HighTemperatureReminder()
@@ -141,6 +143,7 @@ export function useComputerTemperature() {
   const isVisible = useDeviceMonitor<RemoteTemperature>(snapshot, {
     event: 'device.temperature.changed',
     interval: TEMPERATURE_REFRESH_INTERVAL,
+    enabled,
     read: async (current) => {
       now.value = Date.now()
 

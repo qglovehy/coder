@@ -590,7 +590,7 @@ test('普通聊天和小R共用功能清单抽屉，选中条目仅追加提示�
   }
 })
 
-test('底栏上下文用短弧显示，和底部档位上下对称', async (t) => {
+test('底栏上下文短弧比六个档位点各宽 1px，过半变橙、快满变红', async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CODER_TEST_CHROME,
   })
@@ -603,14 +603,25 @@ test('底栏上下文用短弧显示，和底部档位上下对称', async (t) =
     userAgent: 'Mozilla/5.0 CodeRDesktop/1',
   })
 
-  await connectFixture(page, true, 'default', true, {
+  let usedTokens = 58
+  let revision = 1
+  const fixture = await connectFixture(page, true, 'default', true, {
+    'assistant.models': [
+      {
+        id: 'cli:codex:dock-model',
+        label: '测试模型',
+        efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+        defaultEffort: 'medium',
+      },
+    ],
     'assistant.state': ({ session }) => ({
+      revision,
       turns: [],
       sessions: [],
       model: { id: 'cli:codex:dock-model', effort: 'medium' },
       contexts: {
         [session]: {
-          usedTokens: 58,
+          usedTokens,
           contextWindow: 100,
           updatedAt: Date.now(),
         },
@@ -628,34 +639,77 @@ test('底栏上下文用短弧显示，和底部档位上下对称', async (t) =
 
   await sessionSettings.locator('.omni-dock-effort-dot.is-current').waitFor()
 
+  assert.equal(await sessionSettings.locator('.omni-dock-effort-dot').count(), 6)
+
   assert.equal(await arc.locator('circle').count(), 0)
 
   assert.equal(await arc.locator('path').count(), 2)
   const geometry = await progress.evaluate((path) => {
     const button = path.closest('.omni-more-trigger')
     const buttonBounds = button.getBoundingClientRect()
-    const arcBounds = path.getBoundingClientRect()
-    const dots = button
-      .querySelector('.omni-dock-effort-dot.is-current')
-      .getBoundingClientRect()
-    const center = buttonBounds.top + buttonBounds.height / 2
+    const points = [0, path.getTotalLength()].map((position) =>
+      path.getPointAtLength(position).matrixTransform(path.getScreenCTM()),
+    )
+    const dots = button.querySelectorAll('.omni-dock-effort-dot')
+    const centerX = buttonBounds.left + buttonBounds.width / 2
+    const centerY = buttonBounds.top + buttonBounds.height / 2
 
     return {
       fraction:
         1 -
         Number(path.getAttribute('stroke-dashoffset')) /
           Number(path.getAttribute('stroke-dasharray')),
-      top: center - arcBounds.top,
-      bottom: dots.top + dots.height / 2 - center,
+      alignment: [dots[0], dots[dots.length - 1]].map((dot, index) => {
+        const bounds = dot.getBoundingClientRect()
+        const dotX = bounds.left + bounds.width / 2
+        const dotY = bounds.top + bounds.height / 2
+
+        return {
+          outward: (points[index].x - dotX) * (index === 0 ? -1 : 1),
+          radiusDifference:
+            Math.hypot(points[index].x - centerX, points[index].y - centerY) -
+            Math.hypot(dotX - centerX, dotY - centerY),
+        }
+      }),
     }
   })
 
   assert.ok(Math.abs(geometry.fraction - 0.58) < 0.001)
 
-  assert.ok(Math.abs(geometry.top - geometry.bottom) <= 2)
+  for (const { outward, radiusDifference } of geometry.alignment) {
+    assert.ok(Math.abs(outward - 1) < 0.5, `弧端延长了 ${outward}px`)
+
+    assert.ok(Math.abs(radiusDifference) < 0.5)
+  }
+
+  const waitForUsageColor = async (token) => {
+    const color = await sessionSettings.evaluate(
+      (button, name) => getComputedStyle(button).getPropertyValue(name).trim(),
+      token,
+    )
+
+    await arc.locator(`path.context-progress[stroke="${color}"]`).waitFor()
+  }
+
+  await waitForUsageColor('--quota-mid')
 
   if (process.env.CODER_CONTEXT_PREVIEW_PNG) {
     await dock.screenshot({ path: process.env.CODER_CONTEXT_PREVIEW_PNG })
+  }
+
+  for (const [percentage, color] of [
+    [49, '--quota-full'],
+    [50, '--quota-mid'],
+    [85, '--quota-low'],
+    [84, '--quota-mid'],
+  ]) {
+    usedTokens = percentage
+
+    revision += 1
+
+    fixture.event('assistant.changed', {})
+
+    await waitForUsageColor(color)
   }
 })
 
@@ -3255,4 +3309,151 @@ test('底栏按住拖动时左右让位，松手保存顺序并保留普通点�
   assert.deepEqual(await order(), movedRight)
 
   assert.equal(await dialog.isVisible(), false)
+})
+
+test('桌面网速与资源面板共用读取间隔，有会话时在标题左侧分两行', async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.CODER_TEST_CHROME })
+
+  t.after(() => browser.close())
+
+  for (const platform of ['Windows NT 10.0; Win64; x64', 'Macintosh; Intel Mac OS X 10_15_7', 'X11; Linux x86_64']) {
+    await t.test(platform, async (scenario) => {
+      const page = await browser.newPage({
+        viewport: { width: 1366, height: 786 },
+        userAgent: `Mozilla/5.0 (${platform}) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36`,
+        reducedMotion: 'reduce',
+      })
+
+      scenario.after(() => page.close())
+
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 0 })
+      })
+
+      let sessionTitle = ''
+      let downloadRate = 1200
+      let revision = 1
+      const requests = []
+      const fixture = await connectFixture(page, true, 'default', false, {
+        'device.status': { cliProvider: 'codex', capabilities: ['assistant', 'device.memory', 'device.processMemory'] },
+        'device.resourceMonitorStatus': { enabled: true, intervalSeconds: 30 },
+        'device.memory': () => {
+          requests.push(Date.now())
+
+          return {
+            totalBytes: 1024,
+            availableBytes: 512,
+            updatedAt: Date.now(),
+            network: {
+              receivedBytes: 1000000,
+              sentBytes: 400000,
+              downloadBytesPerSecond: downloadRate,
+              uploadBytesPerSecond: 600,
+            },
+          }
+        },
+        'assistant.state': ({ session }) => ({
+          revision,
+          turns: [],
+          activeSessions: sessionTitle ? [{ id: session, title: sessionTitle, updatedAt: Date.now() }] : [],
+        }),
+      })
+
+      await page.goto(origin, { timeout: 90000 })
+
+      const header = page.locator('.omni-header')
+      const meter = header.locator('.desktop-network')
+      const down = meter.locator('.desktop-network-down')
+      const up = meter.locator('.desktop-network-up')
+      const first = down.filter({ hasText: '1.2 kB/s' })
+
+      try {
+        await first.waitFor({ timeout: 8000 })
+      } catch (error) {
+        throw new Error(JSON.stringify({
+          requests: fixture.actions.slice(0, 45),
+          header: await header.textContent({ timeout: 2000 }).catch(() => ''),
+          browser: await page.evaluate(() => ({
+            ua: navigator.userAgent,
+            touch: navigator.maxTouchPoints,
+            meter: document.querySelector('.desktop-network')?.outerHTML,
+          })),
+        }), { cause: error })
+      }
+
+      const firstMeter = await meter.boundingBox()
+      const device = await header.locator('.omni-device').boundingBox()
+
+      assert.ok(firstMeter.x >= 12 && firstMeter.x <= 20)
+
+      assert.ok(Math.abs(firstMeter.y + firstMeter.height / 2 - device.y - device.height / 2) < 3)
+
+      assert.equal((await down.boundingBox()).y, (await up.boundingBox()).y)
+
+      await meter.click()
+
+      const resources = page.getByRole('dialog', { name: '电脑资源' })
+
+      await resources.getByText('↓ 1.2 kB/s', { exact: true }).waitFor()
+
+      const readsBeforeChange = requests.length
+
+      downloadRate = 2400
+
+      fixture.event('device.resourceMonitor.changed', { enabled: true, intervalSeconds: 1 })
+
+      await resources.getByText('↓ 2.4 kB/s', { exact: true }).waitFor()
+
+      assert.ok(requests.length > readsBeforeChange)
+
+      await resources.getByLabel('关闭电脑资源').click()
+
+      sessionTitle = '有会话时的标题'
+
+      revision += 1
+
+      fixture.event('assistant.changed', {})
+
+      const title = header.getByText(sessionTitle, { exact: true })
+
+      await title.waitFor()
+
+      const stacked = await meter.boundingBox()
+      const heading = await title.boundingBox()
+
+      assert.ok((await down.boundingBox()).y < (await up.boundingBox()).y)
+
+      assert.ok(stacked.x + stacked.width <= heading.x && stacked.y < heading.y + heading.height && heading.y < stacked.y + stacked.height)
+
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+
+      await down.filter({ hasText: '—' }).waitFor()
+
+      const hiddenAt = requests.length
+
+      await new Promise((resolve) => setTimeout(resolve, 1200))
+
+      assert.equal(requests.length, hiddenAt)
+
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+
+      await down.filter({ hasText: '2.4 kB/s' }).waitFor()
+
+      assert.ok(requests.length > hiddenAt)
+
+      await header.getByRole('button', { name: '返回基础模式' }).click()
+
+      await page.getByRole('button', { name: '开启小R全能模式' }).waitFor()
+
+      assert.equal(await page.locator('.desktop-network').count(), 0)
+    })
+  }
 })

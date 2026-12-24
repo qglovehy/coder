@@ -7,11 +7,12 @@ import type {
   RemoteMemory,
   RemoteResourceProcesses,
 } from '@coder/protocol/computerMemory'
-import { computerResourceLabels } from './computerResourceLabels'
+import { computerResourceLabels, memorySize } from './computerResourceLabels'
 import MemoryStatusIcon from './MemoryStatusIcon.vue'
 
 const props = defineProps<{
   visible: boolean
+  initialSection?: 'sessions' | 'network'
   snapshot: RemoteMemory | null
   readProcesses?: () => Promise<RemoteResourceProcesses | null>
 }>()
@@ -77,19 +78,10 @@ const rankings = computed(() => {
   ]
 })
 
-/** 以便于比较的内存单位展示系统计数。
- * @param bytes 进程当前驻留内存字节数。
- */
-function memorySize(bytes: number) {
-  return bytes >= 1024 ** 3
-    ? (bytes / 1024 ** 3).toFixed(2) + ' GiB'
-    : (bytes / 1024 ** 2).toFixed(1) + ' MiB'
-}
-
 watch(
   () => props.visible,
   () => {
-    section.value = 'sessions'
+    section.value = props.initialSection ?? 'sessions'
   },
 )
 

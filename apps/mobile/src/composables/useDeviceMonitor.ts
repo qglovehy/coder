@@ -11,6 +11,7 @@ import { usePreferencesStore } from '../store/preferences'
 interface Monitor<T> {
   event: 'device.battery.changed' | 'device.temperature.changed'
   interval: number
+  enabled?: () => boolean
   read: (current: () => boolean) => Promise<T | undefined>
   failure: (error: unknown, previous: T | null) => T
   reset: (changedComputer: boolean) => void
@@ -33,9 +34,11 @@ export function useDeviceMonitor<T extends { updatedAt: number }>(
   let revision = 0
   let loading = false
   let timer: ReturnType<typeof setInterval> | undefined
+  const enabled = monitor.enabled ?? (() => true)
   const visible = () => foreground && applicationVisible.value && pageVisible()
   const connected = () =>
     !disposed &&
+    enabled() &&
     transport.status.value === 'connected' &&
     computer === preferences.agentUrl
 
@@ -141,6 +144,13 @@ export function useDeviceMonitor<T extends { updatedAt: number }>(
     }
   })
   const unwatch = watch([applicationVisible, applicationLocked], resume)
+  const unwatchEnabled = watch(enabled, (allowed) => {
+    if (allowed) {
+      resume()
+    } else {
+      reset()
+    }
+  }, { flush: 'sync' })
 
   onShow(() => {
     foreground = true
@@ -164,6 +174,8 @@ export function useDeviceMonitor<T extends { updatedAt: number }>(
     reset()
 
     unwatch()
+
+    unwatchEnabled()
 
     unsubscribe()
 

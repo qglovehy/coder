@@ -10,6 +10,7 @@ const props = withDefaults(
     busy?: boolean
     closeOnBackdrop?: boolean
     placement?: 'center' | 'right'
+    fullscreenOnNarrow?: boolean
     scrollBody?: boolean
     escapeEnabled?: boolean
   }>(),
@@ -78,7 +79,10 @@ onBeforeUnmount(() =>
   <MotionPresence
     :visible="visible"
     class="dialog-backdrop app-form-dialog-backdrop"
-    :class="{ 'app-form-dialog-drawer': placement === 'right' }"
+    :class="{
+      'app-form-dialog-drawer': placement === 'right',
+      'app-form-dialog-narrow-fullscreen': placement === 'center' && fullscreenOnNarrow,
+    }"
   >
     <view
       class="app-form-dialog-dismiss"
@@ -206,6 +210,23 @@ onBeforeUnmount(() =>
 }
 .app-form-dialog-drawer.shown :deep(.dialog-surface) {
   transform: translateX(0);
+}
+@media (max-width: 768px) {
+  .app-form-dialog-backdrop.app-form-dialog-narrow-fullscreen {
+    align-items: flex-start;
+    padding: var(--safe-inset-top, 0px) var(--safe-inset-right, 0px)
+      var(--safe-inset-bottom, 0px) var(--safe-inset-left, 0px);
+  }
+  .app-form-dialog-narrow-fullscreen .app-form-dialog.dialog-surface {
+    width: 100%;
+    height: 100%;
+    max-height: calc(
+      var(--viewport-height, 100vh) -
+        var(--safe-inset-top, 0px) - var(--safe-inset-bottom, 0px)
+    );
+    border: 0;
+    border-radius: 0;
+  }
 }
 @media (max-width: 420px) {
   .app-form-dialog-drawer .app-form-dialog.dialog-surface {

@@ -1308,6 +1308,7 @@ test('知识库列表滚动、实时搜索和整行预览', async (t) => {
     date,
   }))
 
+  const noteBodies = new Map()
   const { actions } = await connectFixture(page, false, 'default', false, {
     'knowledge.status': (request) => ({
       sources: sources.filter(({ title }) => title.includes(request?.query ?? '')),
@@ -1328,8 +1329,19 @@ test('知识库列表滚动、实时搜索和整行预览', async (t) => {
         next: query === '测试资料' ? sources.length : null,
       }
     },
-    'knowledge.source': ({ id }) => ({ ...sources.find((item) => item.id === id), text: '资料正文' }),
-    'knowledge.document': ({ id }) => ({ ...documents.find((item) => item.id === id), markdown: '笔记正文' }),
+    'knowledge.source': ({ id }) => ({
+      ...sources.find((item) => item.id === id),
+      text: '资料正文\n\n' + '长资料的正文内容。\n\n'.repeat(40),
+    }),
+    'knowledge.document': ({ id }) => ({
+      ...documents.find((item) => item.id === id),
+      markdown: noteBodies.get(id) ?? '笔记正文',
+    }),
+    'knowledge.editNote': ({ id, markdown }) => {
+      noteBodies.set(id, markdown)
+
+      return { id }
+    },
   })
 
   await page.goto(origin, { timeout: 90000 })
@@ -1430,9 +1442,39 @@ test('知识库列表滚动、实时搜索和整行预览', async (t) => {
   await page.locator('.knowledge-note-list .knowledge-preview-row .knowledge-muted').click()
   const preview = page.locator('.knowledge-preview [role="dialog"]')
 
+  /** 检查弹窗边缘与当前窗口对齐。
+   * @param dialog 已打开的知识库弹窗。
+   */
+  async function verifyFullscreen(dialog) {
+    const bounds = await dialog.evaluate((element) => ({
+      x: element.offsetLeft,
+      y: element.offsetTop,
+      width: element.offsetWidth,
+      height: element.offsetHeight,
+    }))
+
+    assert.deepEqual(bounds, { x: 0, y: 0, ...page.viewportSize() })
+  }
+
   await preview.getByText('笔记正文').waitFor()
 
-  await preview.getByLabel(new RegExp('^关闭')).click()
+  await verifyFullscreen(preview)
+
+  const editor = preview.locator('.tiptap')
+
+  await editor.fill('已保存的笔记正文')
+
+  await page.setViewportSize({ width: 390, height: 460 })
+
+  await verifyFullscreen(preview)
+
+  await preview.getByText('保存并关闭', { exact: true }).click()
+
+  await preview.waitFor({ state: 'hidden' })
+
+  assert.match(noteBodies.get('note-source-31'), new RegExp('已保存的笔记正文'))
+
+  await page.setViewportSize({ width: 390, height: 794 })
 
   await page.getByLabel('清空笔记搜索').click()
 
@@ -1454,9 +1496,44 @@ test('知识库列表滚动、实时搜索和整行预览', async (t) => {
 
   assert.equal(await sourceRow.evaluate((row) => getComputedStyle(row).backgroundColor), rowBackground)
 
+  await page.setViewportSize({ width: 636, height: 775 })
+
   await sourceRow.locator('.knowledge-muted').click()
 
-  await preview.getByText('资料正文').waitFor()
+  await preview.getByText('资料正文', { exact: true }).waitFor()
+
+  await verifyFullscreen(preview)
+
+  const reading = preview.locator('.app-form-dialog-body')
+
+  await reading.hover()
+
+  await page.mouse.wheel(0, 280)
+
+  await page.waitForFunction(
+    (body) => body.scrollTop > 0,
+    await reading.elementHandle(),
+  )
+
+  await preview.getByText('编辑资料', { exact: true }).click()
+
+  await preview.getByLabel('资料标题', { exact: true }).waitFor()
+
+  await verifyFullscreen(preview)
+
+  await page.setViewportSize({ width: 1366, height: 775 })
+
+  assert.ok(
+    await preview.evaluate(
+      (element) => element.offsetTop > 0 && element.offsetWidth < window.innerWidth,
+    ),
+  )
+
+  await page.setViewportSize({ width: 636, height: 775 })
+
+  await verifyFullscreen(preview)
+
+  await preview.getByText('取消编辑', { exact: true }).click()
 
   await preview.getByLabel(new RegExp('^关闭')).click()
 
@@ -1468,6 +1545,15 @@ test('知识库列表滚动、实时搜索和整行预览', async (t) => {
   assert.equal(actions.filter((action) => action === 'knowledge.source').length, 1)
 
   await deletion.getByText('取消', { exact: true }).click()
+
+  await page.getByText('新建资料', { exact: true }).click()
+  const create = page.getByRole('dialog', { name: '新建资料' })
+
+  await create.getByLabel('资料标题', { exact: true }).waitFor()
+
+  await verifyFullscreen(create)
+
+  await create.getByLabel('关闭新建资料', { exact: true }).click()
 
   await sourceQuery.fill('')
 
@@ -1496,7 +1582,19 @@ test('知识库列表滚动、实时搜索和整行预览', async (t) => {
 
   await homeQuery.fill('')
 
-  await page.getByRole('region', { name: '最近资料' }).waitFor()
+  await page.setViewportSize({ width: 713, height: 775 })
+
+  for (const name of ['最近资料', '最近整理']) {
+    const recent = page.getByRole('region', { name })
+
+    await recent.locator('.knowledge-preview-row').first().click()
+
+    await preview.waitFor()
+
+    await verifyFullscreen(preview)
+
+    await preview.getByLabel(new RegExp('^关闭')).click()
+  }
 })
 
 test('运行中从工作目录进入同一项目或其他项目的新会话，原任务继续运行', async (t) => {
@@ -3408,6 +3506,16 @@ test('桌面网速与资源面板共用读取间隔，有会话时在标题左�
 
       await resources.getByLabel('关闭电脑资源').click()
 
+      await page.setViewportSize({ width: 579, height: 701 })
+
+      await meter.waitFor({ state: 'hidden' })
+      assert.ok((await header.boundingBox()).height <= 65, '首页顶部只占一行')
+
+      await header.locator('.computer-memory').click({ timeout: 5000 })
+      await resources.getByRole('button', { name: '网络', exact: true }).click()
+      await resources.getByText('↓ 2.4 kB/s', { exact: true }).waitFor()
+      await resources.getByLabel('关闭电脑资源').click()
+
       sessionTitle = '有会话时的标题'
 
       revision += 1
@@ -3417,6 +3525,25 @@ test('桌面网速与资源面板共用读取间隔，有会话时在标题左�
       const title = header.getByText(sessionTitle, { exact: true })
 
       await title.waitFor()
+      await page.setViewportSize({ width: 494, height: 701 })
+
+      assert.ok((await header.boundingBox()).height <= 110, '有会话时顶部紧贴标题')
+      assert.equal(await meter.isVisible(), false)
+
+      await page.setViewportSize({ width: 579, height: 701 })
+      await page.getByRole('button', { name: '知识库', exact: true }).click()
+      const navigation = page.getByRole('group', { name: '知识库导航' })
+
+      await navigation.getByRole('button', { name: '笔记', exact: true }).click()
+      await page.locator('.knowledge-title').getByText('笔记与复盘').waitFor()
+
+      assert.ok((await header.boundingBox()).height <= 65, '知识库顶部只占一行')
+      assert.equal(await meter.isVisible(), false)
+
+      await header.getByRole('button', { name: '返回会话' }).click()
+      await title.waitFor()
+      await page.setViewportSize({ width: 1366, height: 786 })
+      await meter.waitFor()
 
       const stacked = await meter.boundingBox()
       const heading = await title.boundingBox()

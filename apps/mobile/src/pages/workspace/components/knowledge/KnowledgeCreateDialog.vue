@@ -33,6 +33,7 @@ const { articleFile } = useWebPage()
 <template>
   <AppFormDialog
     visible
+    fullscreen-on-narrow
     class="knowledge-create-dialog knowledge-editor-dialog"
     title="新建资料"
     :busy="busy"

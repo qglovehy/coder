@@ -543,7 +543,7 @@ const resourceMonitorEnabled = computed(
 const computerBattery = useComputerBattery(() => resourceMonitorEnabled.value === true)
 const computerTemperature = useComputerTemperature(() => resourceMonitorEnabled.value === true)
 const desktopNetworkVisible = computed(
-  () => resourceMonitorEnabled.value && isDesktopWorkspace(),
+  () => width.value > 600 && resourceMonitorEnabled.value && isDesktopWorkspace(),
 )
 const desktopNetworkRates = computed(() => {
   const snapshot = computerMemory.snapshot.value

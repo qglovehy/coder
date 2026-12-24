@@ -367,6 +367,7 @@ watch(
 <template>
   <AppFormDialog
     visible
+    fullscreen-on-narrow
     class="knowledge-preview"
     :class="{
       'knowledge-note-dialog': notePage,

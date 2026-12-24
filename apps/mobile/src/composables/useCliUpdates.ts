@@ -12,6 +12,7 @@ export function useCliUpdates(
     connected: () => boolean
     blocked?: () => boolean
     followCatalog?: boolean
+    checkOnOpen?: boolean
   },
   channel: Pick<WebSocketTransport, 'request' | 'subscribe'>,
 ) {
@@ -180,7 +181,7 @@ export function useCliUpdates(
         return
       }
 
-      void read(true)
+      void read(options.checkOnOpen !== false)
       const unsubscribe = options.followCatalog
         ? channel.subscribe?.((event) => {
             if (event.action === 'cli.catalogChanged') {

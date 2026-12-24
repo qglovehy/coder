@@ -192,6 +192,7 @@ function fixture(
       visible: ref(false),
       state: ref<RemoteCliAuthentication | null>(null),
       busy: ref(false),
+      refresh: async () => {},
     },
     cliProviders: ref(['codex', 'grok', 'deepseek']),
     cliDormant: ref(false),
@@ -690,7 +691,7 @@ function fixture(
 }
 
 for (const platform of ['h5', 'app'] as const) {
-  test(platform + ' 全能模式直接显示登录页并保留未发送草稿', async (context) => {
+  test(platform + ' 全能模式先选接入，关闭登录后仍可重新查看并保留草稿', async (context) => {
     const f = fixture(platform, context, true, true)
     const { authentication, draft } = f.workspace
     const loginPanel = () =>
@@ -699,6 +700,7 @@ for (const platform of ['h5', 'app'] as const) {
       find(f.root, (item) =>
         String(item.props.class).split(' ').includes('omni-access-link'),
       )
+    const accessMenu = () => find(f.root, (item) => item.props.role === 'region' && item.props['aria-label'] === '模型与接入')
 
     try {
       await click(
@@ -710,6 +712,16 @@ for (const platform of ['h5', 'app'] as const) {
       authentication.state.value = { state: 'required' }
 
       authentication.visible.value = true
+
+      await nextTick()
+
+      assert.equal(loginPanel(), undefined)
+
+      assert.ok(accessMenu())
+
+      await click(find(accessMenu()!, (item) => item.props.role === 'menuitemradio' && item.props['aria-checked'] === true)!)
+
+      await new Promise<void>((resolve) => setImmediate(resolve))
 
       await nextTick()
 
@@ -726,6 +738,16 @@ for (const platform of ['h5', 'app'] as const) {
       assert.equal(loginPanel(), undefined)
 
       await click(accessButton()!)
+
+      assert.equal(loginPanel(), undefined)
+
+      assert.ok(accessMenu())
+
+      await click(find(accessMenu()!, (item) => item.props.role === 'menuitemradio' && item.props['aria-checked'] === true)!)
+
+      await new Promise<void>((resolve) => setImmediate(resolve))
+
+      await nextTick()
 
       assert.ok(loginPanel())
 

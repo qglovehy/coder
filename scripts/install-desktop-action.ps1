@@ -21,6 +21,12 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'desktop-action.ps1') -Destinati
 $launcherPath = Join-Path $ConfigDirectory 'desktop-action.vbs'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'desktop-action.vbs') -Destination $launcherPath -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'select-directory.ps1') -Destination (Join-Path $ConfigDirectory 'select-directory.ps1') -Force
+. (Join-Path $PSScriptRoot 'select-directory.ps1')
+try {
+    Initialize-CodeRDirectoryDialog -ConfigDirectory $ConfigDirectory -PrepareOnly
+} catch {
+    Write-Warning '目录选择器预加载失败，首次打开时会重新准备。'
+}
 $scriptHostPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
 $action = New-ScheduledTaskAction -Execute $scriptHostPath -Argument ('//B //NoLogo "' + $launcherPath + '"') -WorkingDirectory $ConfigDirectory
 $principal = New-ScheduledTaskPrincipal -UserId $UserSid -LogonType Interactive -RunLevel Limited

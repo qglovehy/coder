@@ -1,12 +1,16 @@
 import type { InjectionKey } from 'vue'
 import type { KnowledgeModel } from '@coder/protocol/personalKnowledge'
 import type { RemoteModel } from '@/types/protocol'
-import { isApiProvider } from '@coder/protocol/apiConnections'
+import {
+  isApiProvider,
+  type ApiConnection,
+} from '@coder/protocol/apiConnections'
 import { cliLabel, isCliProvider, type CliProvider } from './cliProfiles'
 
 export const taskModelPickerActions: InjectionKey<{
   configureModels: () => void
   manageAgents: () => void
+  connections?: () => ApiConnection[]
 }> = Symbol('taskModelPickerActions')
 
 export type ModelPickerOption = RemoteModel & {

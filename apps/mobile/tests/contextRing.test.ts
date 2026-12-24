@@ -75,6 +75,78 @@ function progressRing(root: HostNode, platform: 'h5' | 'app') {
 
 for (const platform of ['h5', 'app'] as const) {
   test(
+    platform + ' 底栏短弧在压缩期间保持实际用量，不旋转或绘制整圈',
+    async () => {
+      const root = node('root')
+      const percentage = ref(35)
+      const component = compileUsageIcon(platform)
+      const app = renderer().createApp({
+        render: () =>
+          h(component, {
+            arc: true,
+            compacting: true,
+            percentage: percentage.value,
+          }),
+      })
+
+      app.mount(root)
+
+      try {
+        const graphic = find(root, platform === 'h5' ? 'svg' : 'image')!
+
+        assert.doesNotMatch(String(graphic.props.class), new RegExp('spinning'))
+
+        if (platform === 'h5') {
+          assert.equal(find(graphic, 'circle'), undefined)
+          const fill = progressRing(root, platform)!
+
+          assert.equal(fill.type, 'path')
+
+          assert.ok(
+            Math.abs(
+              Number(fill.props['stroke-dashoffset']) /
+                Number(fill.props['stroke-dasharray']) - 0.65,
+            ) < 0.00001,
+          )
+        } else {
+          const svg = decodeURIComponent(
+            String(graphic.props.src).split(',')[1],
+          )
+          const length = Number(
+            new RegExp('stroke-dasharray="([^"]+)"').exec(svg)?.[1],
+          )
+          const offset = Number(
+            new RegExp('stroke-dashoffset="([^"]+)"').exec(svg)?.[1],
+          )
+
+          assert.doesNotMatch(svg, new RegExp('<circle'))
+
+          assert.equal((svg.match(new RegExp('<path ', 'g')) ?? []).length, 2)
+
+          assert.ok(Math.abs(offset / length - 0.65) < 0.00001)
+
+          assert.ok(new Resvg(svg).render().asPng().length > 0)
+        }
+
+        percentage.value = 0
+
+        await nextTick()
+
+        if (platform === 'h5') {
+          assert.equal(progressRing(root, platform), undefined)
+        } else {
+          assert.doesNotMatch(
+            decodeURIComponent(String(graphic.props.src)),
+            new RegExp('stroke-dashoffset'),
+          )
+        }
+      } finally {
+        app.unmount()
+      }
+    },
+  )
+
+  test(
     platform + ' 上下文仅有 token 数时展示真实用量，窗口推送及压缩后实时刷新',
     async () => {
       const usage = ref<RemoteContextUsage | null>(null)

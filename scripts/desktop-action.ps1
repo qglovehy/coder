@@ -19,7 +19,7 @@ try {
 
     if ($request.kind -eq 'directoryPicker') {
         . (Join-Path $PSScriptRoot 'select-directory.ps1')
-        $selectedPath = Select-CodeRDirectory
+        $selectedPath = Select-CodeRDirectory -ConfigDirectory $configDirectory
     } elseif ($request.kind -eq 'configuration') {
         $target = $configDirectory
     } elseif ($request.kind -eq 'chatFileSelect') {

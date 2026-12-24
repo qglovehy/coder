@@ -311,6 +311,30 @@ try {
     Assert-DesktopCheck ($desktopFixture.OwnerDisposed -eq 6) 'Every transparent owner must be disposed after selection, cancellation or failure.'
     Assert-DesktopCheck ($desktopFixture.SettingsUpdates -eq 3) 'Background selection must refresh old desktop task time limits.'
 
+    . (Join-Path $root 'scripts\select-directory.ps1')
+    Initialize-CodeRDirectoryDialog -ConfigDirectory $temporary -PrepareOnly
+    $pickerCache = @(Get-ChildItem -LiteralPath $temporary -Filter 'desktop-picker-*.dll' -File)
+    Assert-DesktopCheck ($pickerCache.Count -eq 1) 'Interactive and scheduled requests must share one compiled picker.'
+    $pickerCacheStamp = $pickerCache[0].LastWriteTimeUtc
+    $cacheProbe = Join-Path $temporary 'reuse-picker.ps1'
+    [IO.File]::WriteAllText($cacheProbe, @'
+param([string]$Helper, [string]$Directory)
+$ErrorActionPreference = 'Stop'
+. $Helper
+
+function Add-Type { throw 'A prepared picker must not start the compiler again.' }
+Initialize-CodeRDirectoryDialog -ConfigDirectory $Directory -PrepareOnly
+$picker = Get-ChildItem -LiteralPath $Directory -Filter 'desktop-picker-*.dll' -File
+[void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes($picker.FullName))
+if (-not ('CodeR.NativeDirectoryDialog' -as [type])) {
+    throw 'The cached picker type could not be loaded.'
+}
+'@)
+    $nativePowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    & $nativePowerShell -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File $cacheProbe -Helper (Join-Path $root 'scripts\select-directory.ps1') -Directory $temporary
+    Assert-DesktopCheck ($LASTEXITCODE -eq 0) 'A fresh desktop process must load the picker without running the compiler.'
+    Assert-DesktopCheck ((Get-Item -LiteralPath $pickerCache[0].FullName).LastWriteTimeUtc -eq $pickerCacheStamp) 'Reopening the picker must reuse the cached binary.'
+
     # Construct the real COM dialog without showing a window, checking Windows PowerShell 5.1 interop.
     $nativeDialog = Microsoft.PowerShell.Utility\New-Object -TypeName CodeR.NativeDirectoryDialog
 

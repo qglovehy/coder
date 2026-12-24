@@ -108,9 +108,9 @@ function fixture(
         render: () => h('switcher'),
       },
       '../components/composer/ContextUsageIcon.vue': {
-        props: { rim: Boolean },
-        setup: (props: { rim: boolean }) => () =>
-          h('context', { rim: props.rim }),
+        props: { arc: Boolean },
+        setup: (props: { arc: boolean }) => () =>
+          h('context', { arc: props.arc }),
       },
       '@/composables/useOutsideDismiss': { useOutsideDismiss: () => {} },
       '@/composables/usePopoverPosition': {
@@ -791,7 +791,7 @@ test('收起按钮只接替已收起功能的运行数、用量边缘线和档�
   assert.equal(dots?.length, 3)
 
   assert.equal(
-    find(overflow(), (item) => item.type === 'context')?.props.rim,
+    find(overflow(), (item) => item.type === 'context')?.props.arc,
     true,
   )
 

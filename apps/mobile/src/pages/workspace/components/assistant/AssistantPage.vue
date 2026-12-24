@@ -55,6 +55,7 @@ const props = defineProps<{
   screenshot?: ReturnType<typeof useScreenshotSuggestion>
   captureDisabled?: boolean
   switchingDirectory?: boolean
+  accessHint?: string
 }>()
 
 defineEmits<{
@@ -66,6 +67,7 @@ defineEmits<{
   changeModel: []
   layoutChange: []
   dismissDetails: []
+  access: []
 }>()
 const {
   state,
@@ -306,7 +308,9 @@ const turns = computed(
 )
 const turnKnowledgeDisabled = computed(
   () =>
-    !props.knowledgeTurnSupported || !props.connected || !!props.switchingDirectory,
+    !props.knowledgeTurnSupported ||
+    !props.connected ||
+    !!props.switchingDirectory,
 )
 const {
   saved: savedKnowledge,
@@ -480,7 +484,9 @@ const format = formatLocalDateTime
         </OmniGreeting>
         <view v-else-if="!turns.length" class="empty">
           <AssistantMark class="hero" :avatar="avatarImage" animated />
-          <text class="hello">你好，我是{{ displayName }}，今天想做点什么？</text>
+          <text class="hello"
+            >你好，我是{{ displayName }}，今天想做点什么？</text
+          >
           <view class="choices">
             <button
               v-for="example in examples"
@@ -650,7 +656,9 @@ const format = formatLocalDateTime
                   更换模型
                 </button>
                 <view
-                  v-if="knowledgeTurnSupported && assistantKnowledgeAnswer(turn)"
+                  v-if="
+                    knowledgeTurnSupported && assistantKnowledgeAnswer(turn)
+                  "
                   class="turn-knowledge-actions"
                 >
                   <TurnKnowledgeButton
@@ -658,7 +666,11 @@ const format = formatLocalDateTime
                     :saving="savingKnowledge === turn.id"
                     :reading="readingKnowledge"
                     :disabled="
-                      Boolean(turnKnowledgeDisabled || readingKnowledge || savingKnowledge)
+                      Boolean(
+                        turnKnowledgeDisabled ||
+                        readingKnowledge ||
+                        savingKnowledge,
+                      )
                     "
                     @toggle="toggleTurnKnowledge(turn)"
                   />
@@ -691,6 +703,9 @@ const format = formatLocalDateTime
         >
           <AppIcon name="shield-alert" :size="16" />
           <text>{{ activeError }}</text>
+          <button v-if="accessHint" hover-class="none" @click="$emit('access')">
+            模型与接入
+          </button>
           <button
             aria-label="关闭提示"
             hover-class="none"
@@ -707,6 +722,7 @@ const format = formatLocalDateTime
           ref="composer"
           v-model="draft"
           :single-screen="singleScreen"
+          :access-hint="accessHint"
           :liquid-glass="preferences.glassEnabled"
           :show-single-screen-details="showSingleScreenDetails"
           :screenshot="screenshot"
@@ -714,7 +730,11 @@ const format = formatLocalDateTime
           :text-only="!state?.attachmentsSupported"
           keep-long-text
           hide-attachment-menu
-          :placeholder="'和' + displayName + '聊聊，或交代一件事…'"
+          :placeholder="
+            accessHint
+              ? '可以先写下想做的事…'
+              : '和' + displayName + '聊聊，或交代一件事…'
+          "
           :attachments="attachments.files.value"
           :attachment-error="attachments.error.value"
           :attachment-loading="
@@ -793,6 +813,7 @@ const format = formatLocalDateTime
           @dismiss-details="$emit('dismissDetails')"
           @effort="updateModel({ id: active.id, effort: $event })"
           @send="canSteer ? steer() : send()"
+          @access="$emit('access')"
         >
           <template #single-screen-permission>
             <PermissionControl

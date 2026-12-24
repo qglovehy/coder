@@ -14,7 +14,6 @@ function run() {
   const application = $.NSApplication.sharedApplication
 
   application.setActivationPolicy($.NSApplicationActivationPolicyAccessory)
-  application.activateIgnoringOtherApps(true)
   const panel = $.NSOpenPanel.openPanel
 
   panel.title = '选择项目目录'
@@ -24,6 +23,18 @@ function run() {
   panel.allowsMultipleSelection = false
   panel.canCreateDirectories = true
   panel.treatsFilePackagesAsDirectories = true
+  panel.hidesOnDeactivate = false
+  panel.level = $.NSModalPanelWindowLevel
+
+  if (application.respondsToSelector('activate')) {
+    void application.activate
+  } else {
+    application.activateIgnoringOtherApps(true)
+  }
+
+  // The request may come from a background process. Raise the panel even when
+  // macOS does not grant application activation.
+  void panel.orderFrontRegardless
 
   if (panel.runModal !== $.NSModalResponseOK) {
     return ''

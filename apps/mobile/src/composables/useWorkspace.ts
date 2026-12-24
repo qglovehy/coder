@@ -2584,6 +2584,8 @@ export function useWorkspace(
           (available.indexOf(preferences.cliProvider) + 1) % available.length
         ]
 
+      cliProviders.value = available
+
       if (
         !provider ||
         !available.includes(provider) ||
@@ -2637,6 +2639,31 @@ export function useWorkspace(
           void synchronize(!switched, true)
         }
       }
+    }
+  }
+
+  /** 移除代理刚拒绝的入口，并同步当前连接的可用列表。
+   * @param provider 代理已拒绝切换的入口。
+   */
+  async function refreshCliProvidersAfterRejection(provider: CliProvider) {
+    const ticket = connectionRevision
+    const remaining = cliProviders.value.filter((item) => item !== provider)
+
+    cliProviders.value = remaining
+
+    const snapshot = cliProviders.value
+    const status = await transport
+      .request<CliDeviceStatus>('device.status')
+      .catch(() => undefined)
+
+    if (
+      ticket === connectionRevision &&
+      cliProviders.value === snapshot &&
+      Array.isArray(status?.cliProviders)
+    ) {
+      cliProviders.value = [
+        ...new Set(status.cliProviders.filter(isCliProvider)),
+      ]
     }
   }
 
@@ -4549,6 +4576,7 @@ export function useWorkspace(
     cliSwitchLabel,
     supports,
     refreshCliActivity,
+    refreshCliProvidersAfterRejection,
     switchCli,
     sidebarVisible,
     sidebarLoading,

@@ -217,6 +217,7 @@ uni-button.liquid-glass,
     .app-segmented-control,
     .app-input,
     .composer-glass,
+    .mixed-answer .workspace-surface-control,
     .mixed-table-scroll,
     .select-panel,
     uni-textarea:not(.composer-input, .plugin-editor *),
@@ -650,12 +651,18 @@ uni-button.liquid-glass,
   );
 }
 
-.omni-effects .mixed-answer .answer-code .markdown-code-block pre {
-  background-color: color-mix(
-    in srgb,
-    var(--surface-input) 95%,
-    var(--control-accent)
-  );
+.mixed-answer .answer-code {
+  --markdown-code-border-width: 0px;
+}
+
+.omni-effects .mixed-answer .answer-code {
+  --markdown-code-background: transparent;
+  border-radius: var(--radius-10);
+  margin-block: 1em;
+}
+
+.omni-effects .mixed-answer .answer-code .markdown-code-block {
+  margin: 0;
 }
 
 .omni-effects .mixed-answer .markdown-html :is(td, th) {

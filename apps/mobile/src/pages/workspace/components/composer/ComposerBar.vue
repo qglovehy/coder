@@ -25,7 +25,10 @@ import type { AttachmentDraft } from '@/composables/useAttachments'
 import { useSpeechInput } from '@/composables/useSpeechInput'
 import PromptQueue from './PromptQueue.vue'
 import QueueSteerAllButton from './QueueSteerAllButton.vue'
-import { canSteerQueuedPrompt, type QueuedPrompt } from '@/composables/usePromptQueue'
+import {
+  canSteerQueuedPrompt,
+  type QueuedPrompt,
+} from '@/composables/usePromptQueue'
 import { usePopoverPosition } from '@/composables/usePopoverPosition'
 import type { useScreenshotSuggestion } from '@/composables/useScreenshotSuggestion'
 import ScreenshotSuggestion from './ScreenshotSuggestion.vue'
@@ -80,7 +83,7 @@ interface ComposerProps {
   stopAvailable?: boolean
   stopping: boolean
   sending: boolean
-  awaitingReply?: boolean
+  accessHint?: string
   modelDisabled?: boolean
   modelSaving?: boolean
   modelDefault?: { modelId: string; effort: string; name: string }
@@ -124,6 +127,7 @@ interface ComposerProps {
 
 const props = withDefaults(defineProps<ComposerProps>(), {
   stopAvailable: false,
+  accessHint: '',
   captureDisabled: undefined,
   modelDisabled: undefined,
   speechDisabled: undefined,
@@ -146,6 +150,7 @@ const emit = defineEmits<{
   fast: [enabled: boolean]
   resetModelSettings: []
   send: []
+  access: []
   steer: []
   stop: []
   loadSkills: [forceReload?: boolean]
@@ -228,7 +233,8 @@ const showSteerAll = computed(
   () =>
     queueEntries.value.length > 1 &&
     props.busy &&
-    (props.steeringAll || (props.canSteer && queueEntries.value.some(canSteerQueuedPrompt))),
+    (props.steeringAll ||
+      (props.canSteer && queueEntries.value.some(canSteerQueuedPrompt))),
 )
 const steerAllDisabled = computed(
   () =>
@@ -666,14 +672,14 @@ const input = useComposerInput({
   history: () => props.history,
   skills: () => props.skills,
   disabled: () =>
-    props.disabled ||
+    (props.disabled && !props.accessHint) ||
     props.sending ||
     attachmentBusy.value ||
     sendAfterSpeech.value,
   update: updateText,
-  send: () => emit('send'),
+  send: requestSend,
   busy: () => props.busy || props.submittingGuidance === true,
-  steer: () => emit('steer'),
+  steer: () => (props.accessHint ? emit('access') : emit('steer')),
   canCompact: () => props.canCompact,
   compactAvailable: () => props.compactAvailable !== false,
   skillsAvailable: () => props.skillsAvailable !== false,
@@ -736,25 +742,22 @@ const submitDisabled = computed(
   () =>
     submitUnavailable.value || sendAfterSpeech.value || !hasSubmitContent.value,
 )
-const submitLoading = computed(
-  () =>
-    sendAfterSpeech.value ||
-    (props.awaitingReply === true && (props.sending || !hasSubmitContent.value)),
-)
+const submitLoading = computed(() => sendAfterSpeech.value || props.sending)
 const showStop = computed(
   () =>
     !sendAfterSpeech.value &&
-    (props.awaitingReply && submitLoading.value
-      ? props.stopAvailable
-      : (props.busy && !hasSubmitContent.value) ||
-        (props.stopAvailable &&
-          (!hasSubmitContent.value ||
-            (props.disabled && !props.submittingGuidance)))),
+    !props.sending &&
+    ((props.busy && !hasSubmitContent.value) ||
+      (props.stopAvailable &&
+        (!hasSubmitContent.value ||
+          (props.disabled && !props.submittingGuidance)))),
 )
 const actionDisabled = computed(() =>
   showStop.value
-    ? props.stopping || (props.sending && !props.awaitingReply)
-    : submitDisabled.value || submitLoading.value,
+    ? props.stopping
+    : props.accessHint
+      ? props.sending || attachmentBusy.value
+      : submitDisabled.value || submitLoading.value,
 )
 const actionLabel = computed(() => {
   if (showStop.value) {
@@ -763,6 +766,10 @@ const actionLabel = computed(() => {
 
   if (submitLoading.value) {
     return '正在发送任务'
+  }
+
+  if (props.accessHint) {
+    return props.accessHint + '，打开模型与接入'
   }
 
   if (props.submittingGuidance) {
@@ -822,6 +829,12 @@ function toggleSpeech() {
 
 /** 发送识别中的内容时，先结束本轮识别，再提交最终草稿。 */
 function requestSend() {
+  if (props.accessHint) {
+    emit('access')
+
+    return
+  }
+
   if (submitDisabled.value) {
     return
   }
@@ -1051,9 +1064,13 @@ function onInput(event: Event) {
     class="composer-wrap"
     :class="{
       'single-screen-composer': singleScreen,
-      'single-screen-composer-more-open': singleScreen && showSingleScreenDetails,
+      'single-screen-composer-more-open':
+        singleScreen && showSingleScreenDetails,
     }"
   >
+    <text v-if="accessHint" class="composer-access-notice" role="status">
+      {{ accessHint }}
+    </text>
     <AttachmentStrip
       v-if="singleScreen"
       class="single-screen-attachments"
@@ -1416,6 +1433,7 @@ function onInput(event: Event) {
                     (provider, id) => emit('catalogModel', provider, id)
                   "
                   @refresh-catalog="emit('refreshModelCatalog')"
+                  @configure-models="emit('access')"
                   @select-prompt="emit('selectPrompt', $event)"
                   @manage-prompts="emit('managePrompts')"
                   @dismiss-backdrop="singleScreen && emit('dismissDetails')"
@@ -1451,7 +1469,7 @@ function onInput(event: Event) {
             :class="{ 'liquid-glass': singleScreen && liquidGlass }"
             :role="singleScreen ? 'button' : undefined"
             :data-omni-keyboard="singleScreen ? '' : undefined"
-            :data-tooltip="singleScreen ? '' : undefined"
+            :data-tooltip="accessHint || (singleScreen ? '' : undefined)"
             :tabindex="singleScreen && !actionDisabled ? 0 : undefined"
             :aria-disabled="singleScreen ? actionDisabled : undefined"
             :disabled="actionDisabled"
@@ -1471,7 +1489,7 @@ function onInput(event: Event) {
             />
             <AppIcon
               v-else-if="!submitLoading"
-              :name="singleScreen ? 'arrow-up' : 'arrow'"
+              :name="accessHint ? 'link' : singleScreen ? 'arrow-up' : 'arrow'"
               :size="singleScreen ? 15 : 21"
             />
           </button>
@@ -1499,6 +1517,12 @@ function onInput(event: Event) {
 </template>
 
 <style scoped lang="scss">
+.composer-access-notice {
+  padding-inline: 12px;
+  color: var(--omni-muted, var(--neutral-cc));
+  font-size: 12px;
+  line-height: 1.5;
+}
 .composer-wrap {
   --composer-queue-inset: var(--omni-queue-inset, 12px);
   flex-shrink: 0;

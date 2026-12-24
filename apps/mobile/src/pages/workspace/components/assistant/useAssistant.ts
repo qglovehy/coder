@@ -27,6 +27,10 @@ import {
 export const identifier = () =>
   Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
 
+const modelAccessError = new RegExp(
+  '没有可用的所选模型|无法使用所选模型|请先选择可用的资料处理模型|当前模型已不可用|暂无可用模型',
+)
+
 export interface AssistantCompletionNotice {
   session: string
   revision: number
@@ -111,7 +115,9 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
   const models = ref<Option[]>([])
   const pickerModels = computed(() => taskPickerModels(models.value))
   const modelCatalogError = ref('')
+  const modelCatalogLoaded = ref(false)
   let refreshCatalogAgain = false
+  let catalogSequence = 0
   let nextCatalogAt = 0
   const error = ref('')
   const sessionErrors = ref(new Map<string, string>())
@@ -339,6 +345,19 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
   const active = computed(() =>
     selectedModel.value?.id ? selectedModel.value : fallback.value,
   )
+  const modelAccessHint = computed(() => {
+    if (!modelCatalogLoaded.value) {
+      return ''
+    }
+
+    if (!pickerModels.value.length) {
+      return '暂无可用模型，请先登录或配置接入'
+    }
+
+    return pickerModels.value.some(({ id }) => id === active.value.id)
+      ? ''
+      : '当前模型已不可用，请重新登录或选择其他模型'
+  })
   const label = computed(() =>
     [
       models.value.find((m) => m.id === active.value.id)?.label ||
@@ -558,6 +577,8 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
 
     if (invalidate) {
       nextCatalogAt = 0
+
+      catalogSequence++
     }
 
     if (loading.value) {
@@ -570,6 +591,7 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
       return
     }
     const seq = epoch
+    const catalogTicket = catalogSequence
 
     loading.value = true
 
@@ -578,8 +600,10 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
     try {
       const list = await transport.request<Option[]>('assistant.models')
 
-      if (seq === epoch) {
+      if (seq === epoch && catalogTicket === catalogSequence) {
         models.value = list
+
+        modelCatalogLoaded.value = true
 
         if (!list.length) {
           modelCatalogError.value = '暂无可用模型，请检查模型接入后重试'
@@ -677,6 +701,13 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
 
       if (viewSession === session.value) {
         accept(next, seq, viewSession)
+
+        if (
+          input.kind === 'model' &&
+          modelAccessError.test(sessionError.value)
+        ) {
+          setSessionError(viewSession, '')
+        }
       } else if (seq === epoch) {
         void refresh(session.value, true)
       }
@@ -692,7 +723,14 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
       return seq === epoch
     } catch (cause) {
       if (seq === epoch) {
-        report(cause instanceof Error ? cause.message : '请求未完成，请重试')
+        const detail =
+          cause instanceof Error ? cause.message : '请求未完成，请重试'
+
+        report(detail)
+
+        if (modelAccessError.test(detail)) {
+          void catalog(true)
+        }
 
         pendingModel.value = undefined
 
@@ -731,6 +769,12 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
     const current = session.value
     const seq = epoch
     const files = [...attachments.files.value]
+
+    if (modelAccessHint.value) {
+      setSessionError(current, modelAccessHint.value)
+
+      return
+    }
 
     if (uploading.value || saving.value || (!text.trim() && !files.length)) {
       return
@@ -894,6 +938,8 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
 
       modelCatalogError.value = ''
 
+      modelCatalogLoaded.value = false
+
       refreshCatalogAgain = false
 
       nextCatalogAt = 0
@@ -1032,6 +1078,7 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
     models,
     pickerModels,
     modelCatalogError,
+    modelAccessHint,
     loading,
     saving,
     draft,

@@ -13,5 +13,8 @@ const source = computed(() => mixedBlockMarkdown(props.block))
 </script>
 
 <template>
-  <MarkdownContent class="answer-code" :source="source" />
+  <MarkdownContent
+    class="answer-code workspace-surface-control"
+    :source="source"
+  />
 </template>

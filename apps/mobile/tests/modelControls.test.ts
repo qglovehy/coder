@@ -13,6 +13,7 @@ import {
 } from './helpers/componentRenderer'
 import type { RemoteModelCatalogEntry } from '../src/types/protocol'
 import type { CliProvider } from '../src/services/cliProfiles'
+import type { ApiConnection } from '@coder/protocol/apiConnections'
 import { defaultModelSettings } from '../src/services/modelSettings'
 import {
   taskPickerModels,
@@ -209,6 +210,8 @@ function mountControls(
     catalogLoading: false,
     catalogError: '',
     catalog: [] as RemoteModelCatalogEntry[],
+    connections: [] as ApiConnection[],
+    selectionOnly: false,
   })
   const emitted: string[] = []
   const selectedProviders: [CliProvider, string | undefined][] = []
@@ -272,6 +275,94 @@ function mountControls(
 
   return { root, state, emitted, selectedProviders, app }
 }
+
+test('模型菜单按接入类型展示当前与其他来源，任务选择器沿用同样分组', async () => {
+  const { root, state, selectedProviders, app } = mountControls()
+  const local = 'api-0123456789abcdef0123456789abcdef'
+  const api = 'api-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const localModel = {
+    ...state.models[0],
+    id: 'local-qwen',
+    name: 'Qwen 本地模型',
+    source: local,
+  } as const
+  const apiModel = {
+    ...state.models[0],
+    id: 'api-qwen',
+    name: 'Qwen API 模型',
+    source: api,
+  } as const
+
+  try {
+    state.connections = [
+      {
+        id: local,
+        name: '本地 Qwen',
+        type: 'codex',
+        kind: 'local',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        model: localModel.id,
+        keyConfigured: false,
+      },
+      {
+        id: api,
+        name: '远程 Qwen',
+        type: 'codex',
+        baseUrl: 'https://example.com',
+        model: apiModel.id,
+        keyConfigured: true,
+      },
+    ]
+
+    state.provider = local
+
+    state.models = [localModel]
+
+    state.catalog = [
+      { provider: api, authentication: 'authenticated', models: [apiModel] },
+    ]
+
+    await nextTick()
+
+    await fire(find(root, 'button')!)
+    const localGroup = find(
+      root,
+      (element) => element.props['aria-label'] === '本地模型',
+    )!
+    const apiGroup = find(
+      root,
+      (element) => element.props['aria-label'] === 'API 接入',
+    )!
+
+    assert.ok(find(localGroup, (element) => element.text === localModel.name))
+
+    assert.ok(find(apiGroup, (element) => element.text === apiModel.name))
+
+    await fire(find(apiGroup, 'button')!)
+
+    assert.deepEqual(selectedProviders, [[api, apiModel.id]])
+
+    state.selectionOnly = true
+
+    state.models = [localModel, apiModel]
+
+    state.catalog = []
+
+    await nextTick()
+
+    await fire(find(root, 'button')!)
+    const taskGroup = find(
+      root,
+      (element) => element.props['aria-label'] === '本地模型',
+    )!
+
+    await fire(find(taskGroup, 'button')!)
+
+    assert.equal(state.model, localModel.id)
+  } finally {
+    app.unmount()
+  }
+})
 
 test('模型菜单将会话选择和管理入口统一称为智能体', async () => {
   const { root, state, app } = mountControls()
@@ -449,7 +540,7 @@ test('共用模型菜单将任务模型名称和接入分开显示，选择时�
 for (const platform of ['h5', 'app'] as const) {
   test(
     platform +
-      ' 模型目录加载或失败时显示已选标识，恢复后使用目录名称和真实能力',
+      ' 模型目录加载时提示检查，失败时显示未选择，恢复后使用真实名称和能力',
     async () => {
       const { root, state, app } = mountControls(platform)
       const catalog = [...state.models]
@@ -462,9 +553,9 @@ for (const platform of ['h5', 'app'] as const) {
         await nextTick()
         const trigger = find(root, 'button')!
 
-        assert.ok(find(trigger, (element) => element.text === state.model))
+        assert.ok(find(trigger, (element) => element.text === '正在检查模型…'))
 
-        assert.equal(trigger.props['aria-label'], '模型设置 · gpt-6.1-sol')
+        assert.equal(trigger.props['aria-label'], '模型设置 · 正在检查模型…')
 
         await fire(trigger)
 
@@ -478,7 +569,7 @@ for (const platform of ['h5', 'app'] as const) {
 
         await nextTick()
 
-        assert.ok(find(trigger, (element) => element.text === state.model))
+        assert.ok(find(trigger, (element) => element.text === '未选择模型'))
 
         assert.ok(find(root, (element) => element.text === '模型读取失败'))
 
@@ -507,7 +598,7 @@ for (const platform of ['h5', 'app'] as const) {
   )
 
   test(
-    platform + ' 目录未匹配已选模型时保留标识，未选择时才显示选择模型',
+    platform + ' 模型退出或删除后显示未选择，保留原值直到用户明确选择',
     async () => {
       const { root, state, app } = mountControls(platform)
 
@@ -517,9 +608,14 @@ for (const platform of ['h5', 'app'] as const) {
         await nextTick()
         const trigger = find(root, 'button')!
 
-        assert.ok(find(trigger, (element) => element.text === 'gpt-custom'))
+        assert.ok(find(trigger, (element) => element.text === '未选择模型'))
 
-        assert.equal(trigger.props['aria-label'], '模型设置 · gpt-custom')
+        assert.equal(trigger.props['aria-label'], '模型设置 · 未选择模型')
+
+        assert.equal(
+          find(root, (element) => element.text === 'gpt-custom'),
+          undefined,
+        )
 
         await fire(trigger)
 
@@ -533,11 +629,36 @@ for (const platform of ['h5', 'app'] as const) {
 
         await nextTick()
 
-        assert.ok(find(trigger, (element) => element.text === '选择模型'))
+        assert.ok(find(trigger, (element) => element.text === '未选择模型'))
 
-        assert.equal(trigger.props['aria-label'], '模型设置 · 选择模型')
+        assert.equal(trigger.props['aria-label'], '模型设置 · 未选择模型')
 
         assert.equal(find(root, 'slider'), undefined)
+
+        state.models = [
+          {
+            id: 'local',
+            name: '本地模型',
+            efforts: [],
+            defaultEffort: '',
+            isDefault: true,
+          },
+        ]
+
+        await nextTick()
+
+        await fire(
+          find(
+            root,
+            (element) =>
+              element.type === 'button' &&
+              Boolean(find(element, (child) => child.text === '本地模型')),
+          )!,
+        )
+
+        assert.equal(state.model, 'local')
+
+        assert.ok(find(trigger, (element) => element.text === '本地模型'))
       } finally {
         app.unmount()
       }

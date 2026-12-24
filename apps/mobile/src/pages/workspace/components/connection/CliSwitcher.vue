@@ -6,11 +6,15 @@ import { usePopoverPosition } from '@/composables/usePopoverPosition'
 import { useOutsideDismiss } from '@/composables/useOutsideDismiss'
 import {
   cliAccountLabel,
+  cliConnectionGroup,
+  cliConnectionGroupNames,
   cliConnectionIcon,
   cliLabel,
+  cliToolLabel,
   type CliProvider,
 } from '@/services/cliProfiles'
 import type { RemoteCliAuthentication } from '@/types/protocol'
+import type { CliUpdateStatus } from '@coder/protocol/cliUpdates'
 import {
   isApiProvider,
   type ApiConnection,
@@ -31,6 +35,10 @@ const props = defineProps<{
   authentication?: Partial<
     Record<CliProvider, RemoteCliAuthentication['state']>
   >
+  cliStates?: CliUpdateStatus[]
+  cliChecking?: boolean
+  cliError?: string
+  accessError?: string
 }>()
 const emit = defineEmits<{
   select: [provider: CliProvider]
@@ -39,6 +47,9 @@ const emit = defineEmits<{
   refreshActivity: []
   login: [provider: CliProvider]
   logout: [provider: CliProvider]
+  install: [state: CliUpdateStatus]
+  retryInstall: []
+  manageCli: []
 }>()
 const visible = defineModel<boolean>('open', { default: false })
 const brandScrolling = ref(false)
@@ -64,32 +75,23 @@ const visibleProviders = computed(() =>
       isApiProvider(provider),
   ),
 )
+const additionalTools = computed(() =>
+  (props.cliStates || []).filter(
+    ({ provider, installed, accessSupported }) =>
+      !props.providers.includes(provider) &&
+      (installed || accessSupported !== false),
+  ),
+)
 const providerGroups = computed(() =>
-  [
-    {
-      label: '内置登录',
+  cliConnectionGroupNames
+    .map((label) => ({
+      label,
       providers: visibleProviders.value.filter(
-        (value) => !isApiProvider(value),
+        (provider) =>
+          cliConnectionGroup(provider, props.connections ?? []) === label,
       ),
-    },
-    {
-      label: '自定义接入',
-      providers: visibleProviders.value.filter(
-        (value) =>
-          isApiProvider(value) &&
-          props.connections?.find((item) => item.id === value)?.kind !==
-            'local',
-      ),
-    },
-    {
-      label: '本地模型',
-      providers: visibleProviders.value.filter(
-        (value) =>
-          props.connections?.find((item) => item.id === value)?.kind ===
-          'local',
-      ),
-    },
-  ].filter((group) => group.providers.length),
+    }))
+    .filter((group) => group.providers.length),
 )
 const position = usePopoverPosition(
   computed(() => visible.value && !props.embedded),
@@ -204,11 +206,15 @@ watch(
  * @param provider 菜单中选中的 CLI。
  */
 function select(provider: CliProvider) {
-  visible.value = false
-
-  if (props.disabled || props.loggingOut) {
+  if (
+    props.disabled ||
+    props.loggingOut ||
+    !visibleProviders.value.includes(provider)
+  ) {
     return
   }
+
+  visible.value = false
 
   const state = authenticationState(provider)
 
@@ -241,7 +247,12 @@ function logout(provider: CliProvider) {
 
 <template>
   <view
-    v-if="visibleProviders.length || canConfigure"
+    v-if="
+      visibleProviders.length ||
+      canConfigure ||
+      additionalTools.length ||
+      accessError
+    "
     class="cli-switcher"
     :class="{
       'cli-switcher--compact': compact,
@@ -293,9 +304,13 @@ function logout(provider: CliProvider) {
       role="menu"
       aria-label="选择 CLI"
     >
+      <text v-if="accessError" class="cli-download-error" role="alert">{{
+        accessError
+      }}</text>
       <view class="cli-options">
         <template v-for="group in providerGroups" :key="group.label">
           <view class="cli-group" role="group" :aria-label="group.label">
+            <text class="cli-download-heading">{{ group.label }}</text>
             <view
               v-for="item in group.providers"
               :key="item"
@@ -419,6 +434,89 @@ function logout(provider: CliProvider) {
             </view>
           </view>
         </template>
+        <view
+          v-if="additionalTools.length"
+          class="cli-group"
+          role="group"
+          aria-label="CLI 工具"
+        >
+          <text class="cli-download-heading">CLI 工具</text>
+          <view
+            v-for="state in additionalTools"
+            :key="state.provider"
+            class="cli-row cli-tool"
+          >
+            <button
+              v-if="
+                state.accessSupported !== false &&
+                (!state.installed || state.restartRequired)
+              "
+              class="cli-option"
+              role="menuitem"
+              hover-class="none"
+              :data-omni-keyboard="embedded ? '' : undefined"
+              :tabindex="
+                embedded &&
+                (state.restartRequired || (!cliChecking && !state.updating))
+                  ? 0
+                  : undefined
+              "
+              :aria-label="
+                (state.restartRequired ? '查看重启方式 ' : '下载 ') +
+                cliToolLabel(state.provider)
+              "
+              :aria-busy="state.updating"
+              :aria-disabled="
+                !state.restartRequired && (cliChecking || state.updating)
+              "
+              :disabled="
+                !state.restartRequired && (cliChecking || state.updating)
+              "
+              @click="
+                state.restartRequired
+                  ? emit('manageCli')
+                  : emit('install', state)
+              "
+            >
+              <AppIcon :name="state.provider" :size="18" :svg="embedded" />
+              <text class="cli-name">{{ cliToolLabel(state.provider) }}</text>
+              <text class="cli-auth-status">{{
+                state.restartRequired
+                  ? '重启代理后可用'
+                  : state.updating
+                    ? state.progress === undefined
+                      ? '下载中…'
+                      : '下载中 ' + state.progress + '%'
+                    : state.error
+                      ? '重试下载'
+                      : '下载'
+              }}</text>
+            </button>
+            <view v-else class="cli-option">
+              <AppIcon :name="state.provider" :size="18" :svg="embedded" />
+              <text class="cli-name">{{ cliToolLabel(state.provider) }}</text>
+              <text class="cli-auth-status">{{
+                state.accessSupported === false
+                  ? '此代理未启用'
+                  : '代理未提供此接入'
+              }}</text>
+            </view>
+            <text v-if="state.error" class="cli-download-error" role="alert">{{
+              state.error
+            }}</text>
+          </view>
+        </view>
+      </view>
+
+      <view v-if="cliError" class="cli-download-error" role="alert">
+        <text>{{ cliError }}</text>
+        <button
+          class="text-button"
+          hover-class="none"
+          @click="emit('retryInstall')"
+        >
+          重新检查 CLI
+        </button>
       </view>
 
       <view
@@ -468,6 +566,11 @@ function logout(provider: CliProvider) {
 }
 .cli-switcher--compact {
   max-width: 135px;
+}
+.cli-switcher--embedded {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 .cli-switcher--compact .cli-trigger {
   min-height: 28px;
@@ -534,27 +637,40 @@ function logout(provider: CliProvider) {
   background: var(--attachment-background);
 }
 .cli-switcher--embedded .cli-menu {
-  max-height: min(380px, calc(var(--viewport-height, 100vh) - 145px));
+  min-height: 0;
+  max-height: none;
   padding: 0;
   border: 0;
   border-radius: var(--radius-none);
   background: var(--transparent);
 }
-.cli-switcher--embedded :is(.cli-options, .cli-group) {
+.cli-switcher--embedded .cli-group {
   display: grid;
-  gap: 4px;
+  gap: 3px;
 }
 .cli-switcher--embedded .cli-option {
   min-height: 34px;
   gap: 7px;
   padding: 5px 7px;
 }
+.cli-switcher--embedded .cli-options {
+  padding-left: 0;
+}
+.cli-switcher--embedded .cli-group {
+  min-width: 0;
+}
+.cli-switcher--embedded .cli-download-heading {
+  padding-left: 7px;
+}
 .cli-switcher--embedded .cli-logout {
   min-height: 34px;
 }
 .cli-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   min-height: 0;
-  padding-left: 6px;
+  padding: 3px 12px 4px 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -563,8 +679,19 @@ function logout(provider: CliProvider) {
   color: var(--neutral-aa);
   font-size: 12px;
 }
-.cli-group {
-  padding-right: 6px;
+.cli-download-heading {
+  display: block;
+  padding: 3px 10px 4px;
+  color: var(--neutral-aa);
+  font-size: 11px;
+  line-height: 16px;
+}
+.cli-download-error {
+  display: block;
+  padding: 6px 12px;
+  color: var(--neutral-aa);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .cli-row {
   display: flex;
@@ -582,6 +709,15 @@ function logout(provider: CliProvider) {
 .cli-row .cli-option,
 .cli-row .cli-logout {
   background: var(--transparent);
+}
+.cli-row.cli-tool {
+  flex-direction: column;
+  align-items: stretch;
+}
+.cli-row.cli-tool .cli-option {
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
 }
 .cli-logout {
   display: flex;
@@ -625,6 +761,11 @@ function logout(provider: CliProvider) {
 }
 .cli-option.cli-configure:hover {
   background: var(--hover-08);
+}
+.cli-switcher--embedded .cli-option.cli-configure {
+  width: calc(100% - 9px);
+  margin: 4px 0 0;
+  padding: 5px 7px;
 }
 .cli-configure + .cli-configure::before,
 .cli-switcher--embedded .cli-option.cli-configure::before {

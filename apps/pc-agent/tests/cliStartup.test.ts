@@ -10,6 +10,7 @@ import { CliStartup } from '../src/services/CliStartup'
 import { ProjectRegistry } from '../src/project/ProjectRegistry'
 import type { AgentClient } from '../src/websocket/AgentGateway'
 import { ProviderGateway } from '../src/websocket/ProviderGateway'
+import type { CliUpdateStatus } from '@coder/protocol/cliUpdates'
 
 test('Linux 默认启动 Codex 1，预启动名单至少保留一个 CLI', (context) => {
   const directory = mkdtempSync(join(tmpdir(), 'coder-cli-startup-'))
@@ -155,6 +156,18 @@ test('Linux 后台读取保持接入休眠，主动选择只启动目标并在�
   const status = (await request('device.status')) as { dormant?: boolean }
 
   assert.equal(status.dormant, true)
+
+  const tools = (await request('cli.updateStatus')) as CliUpdateStatus[]
+
+  assert.equal(
+    tools.find(({ provider }) => provider === 'codex')?.accessSupported,
+    true,
+  )
+
+  assert.equal(
+    tools.find(({ provider }) => provider === 'claude')?.accessSupported,
+    false,
+  )
 
   assert.deepEqual(
     await request('device.modelCatalog'),

@@ -504,8 +504,8 @@ onBeforeUnmount(() => {
   :deep(pre) {
     padding: 16px 52px 16px 16px;
     overflow-x: auto;
-    background: var(--surface-dialog);
-    border: 1px solid var(--neutral-33);
+    background: var(--markdown-code-background, var(--surface-dialog));
+    border: var(--markdown-code-border-width, 1px) solid var(--neutral-33);
     border-radius: var(--radius-10);
     font-size: 13px;
     font-weight: 400;

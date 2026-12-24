@@ -2,6 +2,7 @@ import type { ApiCliType } from './apiConnections'
 
 export interface CliUpdateStatus {
   provider: ApiCliType
+  accessSupported?: boolean
   progress?: number
   installed: boolean
   installable?: boolean

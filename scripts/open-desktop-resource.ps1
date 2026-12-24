@@ -44,7 +44,7 @@ if ($Kind -eq 'codexLogin') {
 if ((Get-Process -Id $PID).SessionId -gt 0) {
     if ($Kind -eq 'directoryPicker') {
         . (Join-Path $PSScriptRoot 'select-directory.ps1')
-        $selectedPath = Select-CodeRDirectory
+        $selectedPath = Select-CodeRDirectory -ConfigDirectory $ConfigDirectory
         [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
         Write-Output (@{ path = $selectedPath } | ConvertTo-Json -Compress)
     } elseif ($Kind -eq 'chatFileSelect') {

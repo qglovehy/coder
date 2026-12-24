@@ -17,6 +17,7 @@ import type {
 import { AgentGateway, type AgentClient } from './AgentGateway'
 import { RemoteCliConnection } from './RemoteCliConnection'
 import { CliUpdates } from '../services/CliUpdates'
+import type { CliUpdateStatus } from '@coder/protocol/cliUpdates'
 import type { CliStartup } from '../services/CliStartup'
 import type { CliRunningStatus } from '@coder/protocol/cliStartup'
 import { ResourceMonitor } from '../services/ResourceMonitor'
@@ -503,6 +504,16 @@ export class ProviderGateway extends AgentGateway {
         this.cliUpdates.hasProgram(provider)
       )
     })
+  }
+
+  /** 标明此连接有代理入口的工具，让下载菜单只提供可接入的工具。
+   * @param states CLI 安装状态。
+   */
+  private cliUpdateAccess(states: CliUpdateStatus[]) {
+    return states.map((state) => ({
+      ...state,
+      accessSupported: this.configuredProviders.includes(state.provider),
+    }))
   }
 
   /** 创建统一入口，本地运行时与远端 CLI 使用相同业务协议。
@@ -2522,20 +2533,26 @@ export class ProviderGateway extends AgentGateway {
     }
 
     if (message.action === 'cli.checkUpdates') {
-      return this.cliUpdates.check(
-        (message.payload as { provider?: unknown } | null)?.provider,
+      return this.cliUpdateAccess(
+        await this.cliUpdates.check(
+          (message.payload as { provider?: unknown } | null)?.provider,
+        ),
       )
     }
 
     if (message.action === 'cli.updateStatus') {
-      return this.cliUpdates.status()
+      return this.cliUpdateAccess(this.cliUpdates.status())
     }
 
     if (message.action === 'cli.update') {
-      return this.cliUpdates.update(
-        (message.payload as { provider?: unknown } | null)?.provider,
-        () =>
-          super.broadcast('cli.catalogChanged', { providers: this.providers }),
+      return this.cliUpdateAccess(
+        this.cliUpdates.update(
+          (message.payload as { provider?: unknown } | null)?.provider,
+          () =>
+            super.broadcast('cli.catalogChanged', {
+              providers: this.providers,
+            }),
+        ),
       )
     }
 

@@ -9,12 +9,13 @@ import { modelEfforts, defaultModelSettings } from '@/services/modelSettings'
 import type { ModelPickerOption } from '@/services/taskModelPicker'
 import {
   cliAccountLabel,
+  cliConnectionGroup,
+  cliConnectionGroupNames,
+  cliConnectionIcon,
   cliConnectionLabel,
-  cliIcon,
   type CliProvider,
 } from '@/services/cliProfiles'
 import {
-  isApiProvider,
   isCodexProvider,
   type ApiConnection,
 } from '@coder/protocol/apiConnections'
@@ -92,9 +93,9 @@ const backdropId = position.anchorId + '-backdrop'
 const workspaceOverlay = ref<Element>()
 
 onMounted(() => {
-  workspaceOverlay.value = document
-    .getElementById(position.anchorId)
-    ?.closest('.workspace') ?? undefined
+  workspaceOverlay.value =
+    document.getElementById(position.anchorId)?.closest('.workspace') ??
+    undefined
 })
 
 const overlayTarget = computed(() =>
@@ -122,19 +123,19 @@ const modelOptions = computed(() =>
 
     return {
       ...item,
+      group: source ? cliConnectionGroup(source, props.connections) : '',
       icon: source && providerIcon(source),
       sourceLabel: item.sourceLabel || (source && providerLabel(source)),
     }
   }),
 )
-// 目录刷新或暂未包含当前模型时，仍显示已保存的选择。
+// 失效的选择不再显示内部接入标识，由用户明确选择下一次使用的模型。
 const selectedName = computed(
   () =>
     selected.value?.displayName ||
     selected.value?.name ||
-    props.model ||
-    props.followDefaultLabel ||
-    '选择模型',
+    (!props.model && props.followDefaultLabel) ||
+    (props.catalogLoading ? '正在检查模型…' : '未选择模型'),
 )
 const selectedLabel = computed(() =>
   selectedName.value.replace(
@@ -156,6 +157,18 @@ const otherCatalogs = computed(() =>
       (entry.provider !== props.provider &&
         (!entry.authentication || entry.authentication === 'authenticated')),
   ),
+)
+const modelGroups = computed(() =>
+  [...cliConnectionGroupNames, '']
+    .map((label) => ({
+      label,
+      options: modelOptions.value.filter(({ group }) => group === label),
+      catalogs: otherCatalogs.value.filter(
+        ({ provider }) =>
+          cliConnectionGroup(provider, props.connections) === label,
+      ),
+    }))
+    .filter(({ options, catalogs }) => options.length || catalogs.length),
 )
 const unavailableCatalogs = computed(() =>
   props.catalog.filter(
@@ -299,10 +312,7 @@ function providerLabel(provider: CliProvider) {
  * @param provider 模型所属接入。
  */
 function providerIcon(provider: CliProvider) {
-  return (
-    props.connections?.find((connection) => connection.id === provider)?.type ||
-    (isApiProvider(provider) ? 'link' : cliIcon(provider))
-  )
+  return cliConnectionIcon(provider, props.connections)
 }
 
 /** 跨接入直接选中模型后收起下拉，等待电脑确认。
@@ -457,13 +467,17 @@ function onKeydown(event: KeyboardEvent) {
         (selectionOnly && selectedPromptLabel
           ? ' · ' + selectedPromptLabel
           : '') +
-        (fast ? ' · Fast' : '')
+        (fast && selected ? ' · Fast' : '')
       "
       @click="toggle"
       @keydown.enter.prevent="toggle"
       @keydown.space.prevent="toggle"
     >
-      <view v-if="fast" class="fast-icon fast-icon-active" aria-hidden="true" />
+      <view
+        v-if="fast && selected"
+        class="fast-icon fast-icon-active"
+        aria-hidden="true"
+      />
 
       <text class="trigger-model-name ellipsis">{{ selectedLabel }}</text>
 
@@ -557,10 +571,16 @@ function onKeydown(event: KeyboardEvent) {
                 "
                 @click="emit('fast', !fast)"
               >
-                <view class="fast-icon" :class="{ 'fast-icon-active': fast }" aria-hidden="true" />
+                <view
+                  class="fast-icon"
+                  :class="{ 'fast-icon-active': fast }"
+                  aria-hidden="true"
+                />
               </button>
 
-              <view class="current-model model-control-button workspace-surface-control">
+              <view
+                class="current-model model-control-button workspace-surface-control"
+              >
                 <view class="current-model-name">
                   <text class="ellipsis">{{ selectedLabel }}</text>
                 </view>
@@ -610,7 +630,10 @@ function onKeydown(event: KeyboardEvent) {
               :aria-valuetext="effortLabel(previewEffort)"
               @keydown="onKeydown"
             >
-              <view class="effort-track workspace-surface-control" aria-hidden="true">
+              <view
+                class="effort-track workspace-surface-control"
+                aria-hidden="true"
+              >
                 <view
                   class="effort-progress"
                   :style="{
@@ -674,27 +697,36 @@ function onKeydown(event: KeyboardEvent) {
               <text>{{ followDefaultLabel }}</text>
               <AppIcon v-if="!model" name="check" :size="15" />
             </button>
-            <template v-if="models.length">
+            <button
+              v-if="models.length && !selectionOnly"
+              hover-class="none"
+              class="model-option default-option model-control-button workspace-surface-control"
+              :class="{ 'workspace-selection-surface': isDefault }"
+              :disabled="!defaultAvailable || disabled"
+              :aria-pressed="isDefault"
+              @click="reset"
+            >
+              <view class="default-copy">
+                <text>默认</text>
+
+                <text class="model-note">{{ defaultDescription }}</text>
+              </view>
+
+              <AppIcon v-if="isDefault" name="check" :size="15" />
+            </button>
+
+            <view
+              v-for="group in modelGroups"
+              :key="group.label"
+              class="model-group"
+              :role="group.label ? 'group' : undefined"
+              :aria-label="group.label || undefined"
+            >
+              <text v-if="group.label" class="model-group-label">{{
+                group.label
+              }}</text>
               <button
-                v-if="!selectionOnly"
-                hover-class="none"
-                class="model-option default-option model-control-button workspace-surface-control"
-                :class="{ 'workspace-selection-surface': isDefault }"
-                :disabled="!defaultAvailable || disabled"
-                :aria-pressed="isDefault"
-                @click="reset"
-              >
-                <view class="default-copy">
-                  <text>默认</text>
-
-                  <text class="model-note">{{ defaultDescription }}</text>
-                </view>
-
-                <AppIcon v-if="isDefault" name="check" :size="15" />
-              </button>
-
-              <button
-                v-for="item in modelOptions"
+                v-for="item in group.options"
                 :key="item.id"
                 hover-class="none"
                 class="model-option model-control-button"
@@ -725,53 +757,54 @@ function onKeydown(event: KeyboardEvent) {
                   <AppIcon v-if="model === item.id" name="check" :size="15" />
                 </view>
               </button>
-            </template>
+              <template v-for="entry in group.catalogs" :key="entry.provider">
+                <button
+                  v-if="entry.dormant"
+                  hover-class="none"
+                  class="model-option model-control-button"
+                  :disabled="disabled"
+                  @click="selectCatalogModel(entry.provider)"
+                >
+                  <AppIcon :name="providerIcon(entry.provider)" :size="16" />
 
-            <template v-for="entry in otherCatalogs" :key="entry.provider">
-              <button
-                v-if="entry.dormant"
-                hover-class="none"
-                class="model-option model-control-button"
-                :disabled="disabled"
-                @click="selectCatalogModel(entry.provider)"
-              >
-                <AppIcon :name="providerIcon(entry.provider)" :size="16" />
+                  <text class="model-option-name">{{
+                    entry.provider === 'codex'
+                      ? 'Codex 1'
+                      : isCodexProvider(entry.provider)
+                        ? cliAccountLabel(entry.provider)
+                        : providerLabel(entry.provider)
+                  }}</text>
 
-                <text class="model-option-name">{{
-                  entry.provider === 'codex'
-                    ? 'Codex 1'
-                    : isCodexProvider(entry.provider)
-                      ? cliAccountLabel(entry.provider)
-                      : providerLabel(entry.provider)
+                  <text class="model-source">启动并加载模型</text>
+                </button>
+
+                <button
+                  v-for="item in entry.models"
+                  :key="item.id"
+                  hover-class="none"
+                  class="model-option model-control-button"
+                  :disabled="disabled"
+                  :aria-label="
+                    item.name + ' · ' + providerLabel(entry.provider)
+                  "
+                  @click="selectCatalogModel(entry.provider, item.id)"
+                >
+                  <AppIcon :name="providerIcon(entry.provider)" :size="16" />
+
+                  <text class="model-option-name">{{ item.name }}</text>
+
+                  <text class="model-source">{{
+                    providerLabel(entry.provider)
+                  }}</text>
+
+                  <view class="model-option-check" />
+                </button>
+
+                <text v-if="entry.error" class="model-catalog-error">{{
+                  providerLabel(entry.provider) + '：' + entry.error
                 }}</text>
-
-                <text class="model-source">启动并加载模型</text>
-              </button>
-
-              <button
-                v-for="item in entry.models"
-                :key="item.id"
-                hover-class="none"
-                class="model-option model-control-button"
-                :disabled="disabled"
-                :aria-label="item.name + ' · ' + providerLabel(entry.provider)"
-                @click="selectCatalogModel(entry.provider, item.id)"
-              >
-                <AppIcon :name="providerIcon(entry.provider)" :size="16" />
-
-                <text class="model-option-name">{{ item.name }}</text>
-
-                <text class="model-source">{{
-                  providerLabel(entry.provider)
-                }}</text>
-
-                <view class="model-option-check" />
-              </button>
-
-              <text v-if="entry.error" class="model-catalog-error">{{
-                providerLabel(entry.provider) + '：' + entry.error
-              }}</text>
-            </template>
+              </template>
+            </view>
 
             <text v-if="catalogLoading" class="model-note" role="status"
               >正在获取模型…</text
@@ -795,12 +828,26 @@ function onKeydown(event: KeyboardEvent) {
                 重试
               </button>
             </view>
-            <text
-              v-else-if="selectionOnly && !models.length && !catalogLoading"
-              class="model-note"
+            <view
+              v-else-if="!selected && !catalogLoading"
+              class="model-selection-empty model-note"
               role="status"
-              >暂无可用文本模型</text
             >
+              <text>{{
+                models.length
+                  ? '请重新选择一个可用模型。'
+                  : '暂无可用模型，请先登录或配置接入。'
+              }}</text>
+              <button
+                v-if="showModelManagement"
+                class="prompt-manage text-button"
+                hover-class="none"
+                :disabled="disabled"
+                @click="configureModels"
+              >
+                模型与接入
+              </button>
+            </view>
           </view>
         </view>
 
@@ -986,6 +1033,9 @@ function onKeydown(event: KeyboardEvent) {
 
 .model-settings-modal :is(.model-list, .prompt-choice-list) {
   flex: 1;
+}
+
+:is(.model-list, .prompt-choice-list) {
   scrollbar-gutter: stable;
 }
 
@@ -1133,7 +1183,11 @@ function onKeydown(event: KeyboardEvent) {
 }
 .effort-progress {
   height: 100%;
-  background: color-mix(in srgb, var(--control-accent) 60%, var(--effect-white));
+  background: color-mix(
+    in srgb,
+    var(--control-accent) 60%,
+    var(--effect-white)
+  );
   transition: width 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .effort-stops {
@@ -1183,6 +1237,16 @@ function onKeydown(event: KeyboardEvent) {
   font-size: 14px;
   color: var(--neutral-ee);
   text-align: left;
+}
+.model-group-label {
+  display: block;
+  padding: 4px 8px;
+  color: var(--neutral-aa);
+  font-size: 11px;
+  line-height: 16px;
+}
+.model-group + .model-group {
+  margin-top: 8px;
 }
 .model-option:focus-visible {
   outline-offset: -2px;
@@ -1252,6 +1316,12 @@ function onKeydown(event: KeyboardEvent) {
 .model-note {
   color: var(--neutral-bb);
   font-size: 12px;
+}
+.model-selection-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 @media (max-width: 699px) {
   .prompt-choice-pane {

@@ -49,6 +49,7 @@ const options = computed(() => taskPickerModels(props.models))
     :label="label"
     :follow-default-label="defaultLabel"
     :models="options"
+    :connections="actions?.connections?.()"
     :model="model"
     :effort="effort"
     :fast="false"

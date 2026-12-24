@@ -109,6 +109,34 @@ export function cliConnectionIcon(
   return isApiProvider(provider) ? (fallback?.() ?? 'link') : cliIcon(provider)
 }
 
+export const cliConnectionGroupNames = [
+  'CLI 账号',
+  'API 接入',
+  '本地模型',
+  '自定义接入',
+] as const
+
+/** 返回接入菜单与模型选择器共用的分组名称。
+ * @param provider 模型所属接入。
+ * @param connections 电脑返回的接入配置。
+ */
+export function cliConnectionGroup(
+  provider: CliProvider,
+  connections: readonly Pick<ApiConnection, 'id' | 'kind'>[],
+) {
+  if (!isApiProvider(provider)) {
+    return 'CLI 账号'
+  }
+
+  const connection = connections.find(({ id }) => id === provider)
+
+  return connection?.kind === 'local'
+    ? '本地模型'
+    : connection
+      ? 'API 接入'
+      : '自定义接入'
+}
+
 /** 创建 CLI 的独立模型默认值，连接地址和口令由电脑统一管理。
  * @param provider 配置所属的 CLI。
  */

@@ -28,6 +28,7 @@ import ComputerMemory from './components/memory/ComputerMemory.vue'
 import ComputerResourceDetails from './components/memory/ComputerResourceDetails.vue'
 import { useComputerTemperature } from '@/composables/useComputerTemperature'
 import { useComputerMemory } from '@/composables/useComputerMemory'
+import { useCliUpdates } from '@/composables/useCliUpdates'
 import { useSpeechConfiguration } from '@/composables/useSpeechConfiguration'
 import { useSidebarLayout } from '@/composables/useSidebarLayout'
 import { usePresence } from '@/composables/usePresence'
@@ -364,6 +365,9 @@ const omniModelStatus = computed(() => {
   const selected = catalog.find(({ id }) => id === modelId)
 
   return {
+    provider: personalSession
+      ? selected?.source || preferences.cliProvider
+      : preferences.cliProvider,
     levels: modelEfforts(selected),
     effort: personalSession ? assistant.active.value.effort : effort.value,
     fast: !personalSession && !!selected?.fastServiceTier && fast.value,
@@ -779,6 +783,8 @@ const speechConfigurationDialog = ref<InstanceType<
 const mailConfigurationDialog = ref<InstanceType<
   typeof MailConfigurationDialog
 > | null>(null)
+const cliSwitchOpen = ref(false)
+const cliAccessError = ref('')
 const cliSwitchVisible = computed(
   () =>
     workspace.cliProviders.value.filter(
@@ -804,16 +810,45 @@ const pluginOutlet = ref<InstanceType<typeof PluginOutlet> | null>(null)
  * @param provider 左侧品牌菜单选中的 CLI。
  */
 async function switchCli(provider: CliProvider) {
+  cliAccessError.value = ''
+
   usageVisible.value = false
 
   settingsVisible.value = false
 
   webPage.close()
 
+  const context = preferences.agentContext
+
   await workspace.switchCli(provider)
 
   if (connectionError.value) {
-    message.error(connectionError.value)
+    const detail = connectionError.value
+
+    if (
+      context !== preferences.agentContext ||
+      !connected.value ||
+      (detail !== '请选择当前入口支持的 CLI' &&
+        detail !== '当前电脑入口没有其他可切换的 CLI')
+    ) {
+      message.error(detail)
+
+      return
+    }
+
+    void workspace.refreshCliProvidersAfterRejection(provider)
+
+    cliAccessError.value = apiConnections.supported.value
+      ? '此接入已不可用，请选择其他模型，或添加 API / 本地模型。'
+      : '此接入已不可用，请选择其他模型。'
+
+    connectionError.value = ''
+
+    if (omniActive.value) {
+      openOmniAccess()
+    } else {
+      cliSwitchOpen.value = true
+    }
   }
 }
 
@@ -821,9 +856,18 @@ async function switchCli(provider: CliProvider) {
  * @param provider 需要登录的接入。
  */
 async function openCliLogin(provider: CliProvider) {
+  const { agentUrl, agentToken } = preferences
+
   if (provider !== preferences.cliProvider) {
     await switchCli(provider)
-  } else {
+  }
+
+  if (
+    connected.value &&
+    agentUrl === preferences.agentUrl &&
+    agentToken === preferences.agentToken &&
+    provider === preferences.cliProvider
+  ) {
     await workspace.authentication.refresh()
   }
 }
@@ -962,8 +1006,9 @@ const assistantPromptDisabled = computed(
 )
 
 provide(taskModelPickerActions, {
-  configureModels: () => apiConnections.open(),
+  configureModels: openOmniAccess,
   manageAgents: () => openSettings('instructions'),
+  connections: () => apiConnections.chatConnections.value,
 })
 const soulMemory = useSoulMemory({
   connected: () => connected.value,
@@ -1011,33 +1056,6 @@ const composerSubmitting = computed(
 const composerSending = computed(
   () => composerSubmitting.value || attachments.uploading.value,
 )
-const composerAwaitingReply = computed(() => {
-  if (!connected.value) {
-    return false
-  }
-
-  if (!threads.activeTurnId) {
-    return workspace.submitting.value || threads.sending
-  }
-
-  const turn = threads.current?.turns.find(
-    ({ id }) => id === threads.activeTurnId,
-  )
-
-  return (
-    !threads.opening &&
-    !threads.compacting &&
-    !threads.questions.length &&
-    !approvals.queue.length &&
-    !turn?.items.some(({ type, text, presentation }) => {
-      if (type === 'agentMessage' || type === 'reasoning') {
-        return Boolean(text.trim() || presentation)
-      }
-
-      return type !== 'userMessage' && type !== 'retry'
-    })
-  )
-})
 const omniCaptureDisabled = computed(() =>
   omniAssistant.value
     ? !connected.value ||
@@ -1694,6 +1712,7 @@ watch(
           composer.getClientRects().length,
       )
       const bottom = (input || dock)?.getBoundingClientRect().top ?? 0
+      const dockTop = dock?.getBoundingClientRect().top
 
       element.style.setProperty('--omni-notice-top', top + 'px')
 
@@ -1701,6 +1720,13 @@ watch(
         '--omni-header-height',
         headerBounds.height + 'px',
       )
+
+      if (dockTop !== undefined) {
+        element.style.setProperty(
+          '--omni-model-menu-height',
+          Math.max(0, dockTop - headerBounds.bottom - 12) + 'px',
+        )
+      }
 
       element.style.setProperty(
         '--omni-notice-height',
@@ -1751,6 +1777,8 @@ watch(
 
       element.style.removeProperty('--omni-header-height')
 
+      element.style.removeProperty('--omni-model-menu-height')
+
       assistantLog?.style.removeProperty('--omni-log-overlap')
     })
   },
@@ -1792,9 +1820,11 @@ function measureAppOmniLayout() {
 
   query.select(logSelector).boundingClientRect()
 
+  query.select('.omni-dock').boundingClientRect()
+
   query.exec((results) => {
     omniLayoutPending = false
-    const [workspace, header, log] = (results ?? []) as ({
+    const [workspace, header, log, dock] = (results ?? []) as ({
       top: number
       bottom: number
       height: number
@@ -1812,6 +1842,10 @@ function measureAppOmniLayout() {
         '--omni-header-height': header.height + 'px',
         '--omni-notice-top': header.bottom - workspace.top + 12 + 'px',
         '--omni-log-overlap': overlap + 'px',
+        ...(dock && {
+          '--omni-model-menu-height':
+            Math.max(0, dock.top - header.bottom - 12) + 'px',
+        }),
       }
 
       if (
@@ -1880,11 +1914,57 @@ const omniThreadStatus = computed(() => {
 const omniNeedsAccess = computed(
   () => connected.value && workspace.authentication.visible.value,
 )
-const omniRequiresLogin = computed(() => {
-  const state = workspace.authentication.state.value?.state
+const omniAccessHint = computed(() => {
+  if (!omniActive.value || !connected.value || connecting.value) {
+    return ''
+  }
 
-  return state === 'required' || state === 'pending' || state === 'preparing'
+  if (omniAssistant.value) {
+    return (
+      assistant.modelAccessHint.value ||
+      (omniNeedsAccess.value && !assistant.pickerModels.value.length
+        ? '暂无可用模型，请先登录或配置接入'
+        : '')
+    )
+  }
+
+  return omniNeedsAccess.value ? '请先登录或配置接入' : ''
 })
+
+const omniCliDownloads = useCliUpdates(
+  {
+    visible: () =>
+      omniActive.value
+        ? omniPanel.value === 'models'
+        : cliSwitchOpen.value &&
+          (mode.value !== 'compact' || sidebarVisible.value),
+    connected: () =>
+      connected.value &&
+      !connecting.value &&
+      workspace.supports('api.connections'),
+    followCatalog: true,
+    checkOnOpen: false,
+  },
+  transport,
+)
+
+watch(
+  [cliSwitchOpen, () => omniPanel.value === 'models'],
+  ([brand, models]) => {
+    if (!brand && !models) {
+      cliAccessError.value = ''
+    }
+  },
+)
+
+watch(
+  () => workspace.authentication.state.value?.state,
+  (state) => {
+    if (state === 'authenticated' && assistantSupported.value) {
+      void assistant.catalog(true)
+    }
+  },
+)
 const omniFeatureDraftUnavailable = computed(
   () =>
     appLock.locked ||
@@ -2037,18 +2117,30 @@ watch(
   },
 )
 
+const guidedAccessContexts = new Set<string>()
+
 watch(
   [
     omniActive,
-    omniNeedsAccess,
-    omniRequiresLogin,
+    omniAccessHint,
+    () => assistant.loading.value,
+    () => Boolean(assistant.state.value),
     () => preferences.agentContext,
   ],
-  ([active, needsAccess, requiresLogin]) => {
-    if (!active || !needsAccess) {
+  ([active, accessHint, loading, assistantReady, context]) => {
+    if (!active || !workspace.authentication.visible.value) {
       omniLogin.value = false
-    } else if (requiresLogin) {
-      omniLogin.value = true
+    }
+
+    if (
+      active &&
+      accessHint &&
+      !guidedAccessContexts.has(context) &&
+      (!assistantSupported.value || (assistantReady && !loading))
+    ) {
+      guidedAccessContexts.add(context)
+
+      openOmniAccess()
     }
   },
   { immediate: true },
@@ -2304,17 +2396,74 @@ async function loginOmniProvider(provider: CliProvider) {
   ) {
     workspaceArea.value = 'chat'
 
+    omniPanel.value = null
+
     omniLogin.value = true
   }
 }
 
-/** 关闭登录页，或重新打开当前接入的登录页。 */
-function toggleOmniLogin() {
-  if (!omniLogin.value) {
-    workspaceArea.value = 'chat'
+/** 用户在接入菜单明确选择后，同步小R本次会话的模型选择。
+ * @param provider 用户点击的接入。
+ */
+async function selectOmniProvider(provider: CliProvider) {
+  if (!omniAssistant.value) {
+    await switchCli(provider)
+
+    return
+  }
+  const owner = assistant.owner.value
+  const session = assistant.session.value
+
+  await assistant.catalog(true)
+
+  if (
+    !omniAssistant.value ||
+    owner !== assistant.owner.value ||
+    session !== assistant.session.value
+  ) {
+    return
+  }
+  const choices = assistant.pickerModels.value.filter(
+    ({ source }) => source === provider,
+  )
+  const selected =
+    choices.find(({ id }) => id === assistant.fallback.value.id) || choices[0]
+
+  if (selected) {
+    assistant.updateModel({ id: selected.id, effort: selected.defaultEffort })
+  } else {
+    if (!isApiProvider(provider)) {
+      await loginOmniProvider(provider)
+    } else {
+      message.warning('该接入暂无可用模型，请先配置接入')
+
+      openOmniAccess()
+    }
+  }
+}
+
+/** 显示统一的接入选择，保留当前草稿和登录流程。 */
+function openOmniAccess() {
+  if (!omniActive.value) {
+    apiConnections.open()
+
+    return
   }
 
-  omniLogin.value = !omniLogin.value
+  dismissComposerMenus()
+
+  omniTemporaryPanel.value = null
+
+  omniPanel.value = 'models'
+}
+
+/** 关闭登录页；查看登录状态时统一打开模型与接入。 */
+function toggleOmniLogin() {
+  if (omniLogin.value) {
+    omniLogin.value = false
+  } else {
+    openOmniAccess()
+  }
 }
 
 /** 打开已有语音输入，尚未配置时使用正式设置弹窗。 */
@@ -2379,6 +2528,12 @@ function toggleSidebarProject(projectId: string) {
  * @param steer 是否立即引导当前任务。
  */
 async function sendMessage(steer = false) {
+  if (omniAccessHint.value) {
+    openOmniAccess()
+
+    return
+  }
+
   const threadId = await workspace.send(steer)
 
   await nextTick()
@@ -2981,6 +3136,15 @@ function openSettings(section: SettingsSection) {
   usageVisible.value = false
 }
 
+/** 进入已有的 CLI 设置，让用户按需确认重启代理。 */
+function openCliTools() {
+  cliSwitchOpen.value = false
+
+  omniPanel.value = null
+
+  openSettings('cli')
+}
+
 /** 关闭待处理会话列表并忽略尚未返回的查询结果。 */
 function closePendingConversations() {
   pendingRevision++
@@ -3407,6 +3571,11 @@ async function resetUsage() {
         <template #brand>
           <CliSwitcher
             v-if="cliSwitchVisible && (mode !== 'compact' || sidebarVisible)"
+            v-model:open="cliSwitchOpen"
+            :cli-states="omniCliDownloads.states.value"
+            :cli-checking="omniCliDownloads.checking.value"
+            :cli-error="omniCliDownloads.error.value"
+            :access-error="cliAccessError"
             :provider="preferences.cliProvider"
             :dormant="workspace.cliDormant.value"
             :providers="workspace.cliProviders.value"
@@ -3433,6 +3602,9 @@ async function resetUsage() {
             @configure="apiConnections.open"
             @configure-local="apiConnections.openLocal"
             @refresh-activity="workspace.refreshCliActivity"
+            @install="omniCliDownloads.update"
+            @retry-install="omniCliDownloads.read(true)"
+            @manage-cli="openCliTools"
           />
 
           <text v-else>CodeR</text>
@@ -3884,6 +4056,7 @@ async function resetUsage() {
         ref="assistantPage"
         :key="'assistant-' + assistant.owner.value"
         :single-screen="omniAssistant"
+        :access-hint="omniAccessHint"
         :show-single-screen-details="omniAssistant && showOmniMore"
         :screenshot="omniAssistant ? screenshot : undefined"
         :capture-disabled="omniAssistant ? omniCaptureDisabled : undefined"
@@ -3913,6 +4086,7 @@ async function resetUsage() {
         @change-model="openSettings('assistant')"
         @layout-change="syncAppChatLayout"
         @dismiss-details="dismissOmniMore"
+        @access="openOmniAccess"
       >
         <template #directory>
           <OmniDirectory
@@ -3925,7 +4099,7 @@ async function resetUsage() {
               projectSelectionAvailable && !workspace.submitting.value
             "
             :project-picking="projectPicker.nativePicking.value"
-            :needs-access="omniNeedsAccess"
+            :needs-access="Boolean(omniAccessHint)"
             @select-project="projectPicker.open(true)"
             @attach="assistant.attachments.pick('file')"
             @access="toggleOmniLogin"
@@ -4124,20 +4298,23 @@ async function resetUsage() {
         ref="composer"
         v-model="draft"
         :single-screen="omniActive"
+        :access-hint="omniAccessHint"
         :liquid-glass="preferences.glassEnabled"
         :show-single-screen-details="
           showOmniMore && !personal && workspaceArea === 'chat'
         "
         :placeholder="
-          omniActive
-            ? threads.current
-              ? '给这个任务补充要求…'
-              : currentProjectId === 'general-chat'
-                ? undefined
-                : assistantSupported && omniProjectChat
-                  ? '发条消息给项目会话…'
-                  : '和' + assistant.displayName.value + '聊聊，或交代一件事…'
-            : undefined
+          omniAccessHint
+            ? '可以先写下想做的事…'
+            : omniActive
+              ? threads.current
+                ? '给这个任务补充要求…'
+                : currentProjectId === 'general-chat'
+                  ? undefined
+                  : assistantSupported && omniProjectChat
+                    ? '发条消息给项目会话…'
+                    : '和' + assistant.displayName.value + '聊聊，或交代一件事…'
+              : undefined
         "
         :screenshot="screenshot"
         :queued-prompts="promptQueue.current.value"
@@ -4172,7 +4349,6 @@ async function resetUsage() {
           !threads.current?.archived
         "
         :sending="composerSending || workspace.submitting.value"
-        :awaiting-reply="composerAwaitingReply"
         :stop-available="Boolean(threads.activeTurnId)"
         :stopping="threads.interrupting"
         :models="models"
@@ -4261,6 +4437,7 @@ async function resetUsage() {
         @fast="fast = $event"
         @reset-model-settings="workspace.resetModelSettings"
         @send="sendMessage()"
+        @access="openOmniAccess"
         @steer="sendMessage(true)"
         @send-queued="promptQueue.dispatch"
         @steer-all-queued="workspace.steerAllQueuedPrompts"
@@ -4298,7 +4475,7 @@ async function resetUsage() {
           projectSelectionAvailable && !workspace.submitting.value
         "
         :project-picking="projectPicker.nativePicking.value"
-        :needs-access="omniNeedsAccess"
+        :needs-access="Boolean(omniAccessHint)"
         :login="omniLogin"
         @click="dismissOmniProgressOnContentClick"
         @select-project="projectPicker.open(true)"
@@ -4343,9 +4520,14 @@ async function resetUsage() {
         "
         :listening="omniComposer?.listening || false"
         :connected="connected && !connecting"
-        :provider="preferences.cliProvider"
+        :provider="omniModelStatus.provider"
         :effort="omniModelStatus.effort"
         :model-loading="workspace.cliLoading.value"
+        :access-required="Boolean(omniAccessHint)"
+        :cli-states="omniCliDownloads.states.value"
+        :cli-checking="omniCliDownloads.checking.value"
+        :cli-error="omniCliDownloads.error.value"
+        :access-error="cliAccessError"
         :effort-levels="omniModelStatus.levels"
         :fast="omniModelStatus.fast"
         :providers="workspace.cliProviders.value"
@@ -4395,8 +4577,11 @@ async function resetUsage() {
         @tools="pluginOutlet?.toggle()"
         @knowledge="toggleKnowledgeArea"
         @speech="openOmniSpeech"
-        @select="switchCli"
+        @select="selectOmniProvider"
         @login="loginOmniProvider"
+        @install-cli="omniCliDownloads.update"
+        @retry-cli="omniCliDownloads.read(true)"
+        @manage-cli="openCliTools"
         @logout="workspace.logoutCli"
         @refresh-activity="workspace.refreshCliActivity"
         @settings="openSettings('appearance')"

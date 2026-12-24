@@ -17,6 +17,111 @@ import {
 } from './helpers/componentRenderer'
 import type { AssistantState, AssistantTurn } from '@coder/protocol/assistant'
 
+test('退出所选账号后即使仍有本地模型也要引导，明确切换后才恢复发送', async (t) => {
+  setActivePinia(createPinia())
+  const previous = { id: 'cli:codex:old', label: '原账号模型' }
+  const local = {
+    id: 'api-0123456789abcdef0123456789abcdef:ready',
+    label: '本地模型',
+  }
+  const state = {
+    model: { id: previous.id, effort: '' },
+    revision: 1,
+    turns: [],
+  }
+  let choices = [previous, local]
+  const sends: string[] = []
+
+  t.mock.method(transport, 'subscribe', () => () => {})
+
+  t.mock.method(
+    transport,
+    'request',
+    async (
+      action: string,
+      input?: {
+        kind?: string
+        model?: { id: string; effort: string }
+        text?: string
+      },
+    ) => {
+      if (action === 'assistant.models') {
+        return structuredClone(choices)
+      }
+
+      if (action === 'assistant.apply' && input?.kind === 'model') {
+        state.model = { ...input.model! }
+
+        state.revision++
+      }
+
+      if (action === 'assistant.apply' && input?.kind === 'send') {
+        sends.push(input.text!)
+      }
+
+      return structuredClone(state)
+    },
+  )
+  let client!: AssistantClient
+  const app = renderer().createApp({
+    setup: () => {
+      client = useAssistant(
+        () => true,
+        () => true,
+      )
+
+      return () => h('view')
+    },
+  })
+
+  app.mount(node('root'))
+
+  t.after(() => app.unmount())
+
+  await settle()
+
+  assert.equal(client.modelAccessHint.value, '')
+
+  choices = [local]
+
+  await client.catalog(true)
+
+  assert.equal(client.active.value.id, previous.id)
+
+  assert.match(
+    client.modelAccessHint.value,
+    new RegExp('重新登录或选择其他模型'),
+  )
+
+  client.draft.value = '保留这条消息'
+
+  await client.send()
+
+  assert.deepEqual(sends, [])
+
+  assert.equal(client.draft.value, '保留这条消息')
+
+  client.updateModel({ id: local.id, effort: '' })
+
+  await settle()
+
+  assert.equal(client.modelAccessHint.value, '')
+
+  assert.equal(client.active.value.id, local.id)
+
+  assert.equal(client.sessionError.value, '')
+
+  await client.send()
+
+  assert.deepEqual(sends, ['保留这条消息'])
+
+  choices = []
+
+  await client.catalog(true)
+
+  assert.match(client.modelAccessHint.value, new RegExp('暂无可用模型'))
+})
+
 test('连续切换小R显示不重读已同步状态，高频通知限频补读且保持最新修订', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
 

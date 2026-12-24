@@ -31,6 +31,7 @@ for (const platform of ['win32', 'darwin']) {
 
           assert.deepEqual(args.slice(0, 3), ['-l', 'JavaScript', '-e'])
 
+          const order: string[] = []
           const panel = {
             canChooseDirectories: false,
             canChooseFiles: true,
@@ -38,11 +39,21 @@ for (const platform of ['win32', 'darwin']) {
             canCreateDirectories: false,
             treatsFilePackagesAsDirectories: false,
             prompt: '',
-            runModal: 1,
+            hidesOnDeactivate: true,
+            level: 0,
+            get orderFrontRegardless() {
+              order.push('front')
+
+              return undefined
+            },
+            get runModal() {
+              order.push('modal')
+
+              return 1
+            },
             URL: { path },
           }
           const imported: string[] = []
-          let activated = false
           const selected = runInNewContext(args[3] + '\nrun()', {
             ObjC: {
               import: (name: string) => imported.push(name),
@@ -52,20 +63,31 @@ for (const platform of ['win32', 'darwin']) {
               NSApplication: {
                 sharedApplication: {
                   setActivationPolicy: () => {},
-                  activateIgnoringOtherApps: (value: boolean) => {
-                    activated = value
+                  respondsToSelector: (selector: string) =>
+                    selector === 'activate',
+                  get activate() {
+                    order.push('activate')
+
+                    return undefined
                   },
+                  activateIgnoringOtherApps: () =>
+                    assert.fail('新版 macOS 应使用 activate'),
                 },
               },
               NSOpenPanel: { openPanel: panel },
               NSModalResponseOK: 1,
+              NSModalPanelWindowLevel: 8,
               NSApplicationActivationPolicyAccessory: 1,
             },
           })
 
           assert.deepEqual(imported, ['AppKit'])
 
-          assert.equal(activated, true)
+          assert.deepEqual(order, ['activate', 'front', 'modal'])
+
+          assert.equal(panel.hidesOnDeactivate, false)
+
+          assert.equal(panel.level, 8)
 
           assert.equal(panel.canChooseDirectories, true)
 
@@ -115,8 +137,18 @@ test('Mac 目录窗口取消不读取所选路径，也不访问文件系统', a
   const result = await selectNativeDirectory({
     platform: 'darwin',
     command: async (_file, args) => {
+      const steps: string[] = []
       const panel = {
-        runModal: 0,
+        get orderFrontRegardless() {
+          steps.push('front')
+
+          return undefined
+        },
+        get runModal() {
+          steps.push('modal')
+
+          return 0
+        },
         /** 取消时系统没有选中 URL，不能读取它。 */
         get URL(): never {
           throw new Error('取消后不应读取 URL')
@@ -128,15 +160,23 @@ test('Mac 目录窗口取消不读取所选路径，也不访问文件系统', a
           NSApplication: {
             sharedApplication: {
               setActivationPolicy: () => {},
-              activateIgnoringOtherApps: () => {},
+              respondsToSelector: () => false,
+              activateIgnoringOtherApps: (flag: boolean) => {
+                assert.equal(flag, true)
+
+                steps.push('legacyActivate')
+              },
             },
           },
           NSOpenPanel: { openPanel: panel },
           NSModalResponseOK: 1,
+          NSModalPanelWindowLevel: 8,
         },
       })
 
       assert.equal(selected, '')
+
+      assert.deepEqual(steps, ['legacyActivate', 'front', 'modal'])
 
       return { stdout: selected + '\n' }
     },

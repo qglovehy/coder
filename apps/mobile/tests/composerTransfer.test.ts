@@ -148,6 +148,8 @@ async function mountComposer(
     canSteer: true,
     queueAvailable: true,
     sending: false,
+    stopAvailable: false,
+    accessHint: '',
     attachmentLoading: false,
     projectSelectionAvailable: false,
     projectPicking: false,
@@ -183,6 +185,8 @@ async function mountComposer(
     },
   }
   const sent: string[] = []
+  const accessRequests: string[] = []
+  const stops: string[] = []
   const picked: ('image' | 'file')[] = []
   const documentListeners = new Map<string, (event: unknown) => void>()
   const fakeDocument = {
@@ -262,6 +266,8 @@ async function mountComposer(
         onPickAttachment: (kind: 'image' | 'file') => picked.push(kind),
         onSelectProject: () => projectSelections++,
         onSend: () => sent.push(state.modelValue),
+        onAccess: () => accessRequests.push(state.modelValue),
+        onStop: () => stops.push(state.modelValue),
         onConvertText: convert,
         'onUpdate:modelValue': (text: string) => {
           state.modelValue = text
@@ -285,6 +291,8 @@ async function mountComposer(
     listeners,
     documentListeners,
     sent,
+    accessRequests,
+    stops,
     picked,
     projectSelections: () => projectSelections,
   }
@@ -928,6 +936,135 @@ test('uni-view 转换会丢失拖放文件，输入框通过原生 DOM 接收桌
 })
 
 for (const platform of ['h5', 'app'] as const) {
+  test(`${platform} 没有接入时发送按钮打开接入面板，保留草稿和附件`, async () => {
+    const f = await mountComposer(undefined, undefined, platform)
+
+    try {
+      f.state.singleScreen = true
+
+      f.state.accessHint = '请先登录或配置接入'
+
+      f.state.disabled = true
+
+      f.state.draftEditable = true
+
+      f.state.modelValue = ''
+
+      await nextTick()
+      const button = find(
+        f.root,
+        (item) => item.props.class === 'submit-button',
+      )!
+
+      assert.equal(button.props.disabled, false)
+
+      assert.match(
+        String(button.props['aria-label']),
+        new RegExp('打开模型与接入'),
+      )
+
+      ;(button.props.onClick as () => void)()
+
+      assert.deepEqual(f.accessRequests, [''])
+
+      f.state.modelValue = '登录后再发送'
+
+      f.attachments.value = [{ key: 'keep' } as AttachmentDraft]
+
+      await nextTick()
+
+      ;(button.props.onClick as () => void)()
+
+      assert.deepEqual(f.accessRequests, ['', '登录后再发送'])
+
+      assert.deepEqual(f.sent, [])
+
+      assert.equal(f.state.modelValue, '登录后再发送')
+
+      assert.equal(find(f.root, (item) => item.props.class === 'composer-access-notice')!.text.trim(), '请先登录或配置接入')
+
+      assert.equal(f.attachments.value[0].key, 'keep')
+
+      f.state.accessHint = ''
+
+      f.state.disabled = false
+
+      await nextTick()
+
+      assert.equal(button.props['aria-label'], '发送任务')
+
+      assert.equal(find(f.root, (item) => item.props.class === 'composer-access-notice'), undefined)
+
+      ;(button.props.onClick as () => void)()
+
+      assert.deepEqual(f.sent, ['登录后再发送'])
+    } finally {
+      f.app.unmount()
+    }
+  })
+
+  test(`${platform} 只在发送期间转圈，接收成功后等待回复时可停止或继续排队`, async () => {
+    const f = await mountComposer(undefined, undefined, platform)
+    const spinner = () =>
+      find(f.root, (item) =>
+        String(item.props.class).includes('submit-loading'),
+      )
+
+    try {
+      f.state.sending = true
+
+      await nextTick()
+
+      assert.ok(spinner())
+
+      assert.equal(
+        find(f.root, (item) => item.props['aria-label'] === '正在发送任务')!
+          .props.disabled,
+        true,
+      )
+
+      f.state.sending = false
+
+      f.state.busy = true
+
+      f.state.stopAvailable = true
+
+      f.state.modelValue = ''
+
+      await nextTick()
+
+      assert.equal(spinner(), undefined)
+      const stop = find(
+        f.root,
+        (item) => item.props['aria-label'] === '停止任务',
+      )!
+
+      assert.equal(stop.props.disabled, false)
+
+      ;(stop.props.onClick as () => void)()
+
+      assert.deepEqual(f.stops, [''])
+
+      f.state.modelValue = '补充要求'
+
+      await nextTick()
+
+      assert.equal(spinner(), undefined)
+      const queue = find(
+        f.root,
+        (item) => item.props['aria-label'] === '加入待发送列表',
+      )!
+
+      assert.equal(queue.props.disabled, false)
+
+      ;(queue.props.onClick as () => void)()
+
+      assert.deepEqual(f.sent, ['补充要求'])
+    } finally {
+      f.app.unmount()
+    }
+  })
+
   test(`${platform} 暂时只读时可继续编辑草稿，发送保持禁用，恢复后保留输入`, async () => {
     const { app, state, root } = await mountComposer(
       undefined,

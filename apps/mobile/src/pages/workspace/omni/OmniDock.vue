@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
+import type { CliUpdateStatus } from '@coder/protocol/cliUpdates'
 import { useOutsideDismiss } from '@/composables/useOutsideDismiss'
 import { usePopoverPosition } from '@/composables/usePopoverPosition'
 import { cliConnectionIcon, type CliProvider } from '@/services/cliProfiles'
@@ -45,6 +46,11 @@ interface DockProps {
   connected: boolean
   provider: CliProvider
   modelLoading?: boolean
+  accessRequired?: boolean
+  cliStates?: CliUpdateStatus[]
+  cliChecking?: boolean
+  cliError?: string
+  accessError?: string
   effort?: string
   effortLevels?: string[]
   fast?: boolean
@@ -75,6 +81,10 @@ const props = withDefaults(defineProps<DockProps>(), {
   effort: '',
   effortLevels: () => [],
   fast: false,
+  accessRequired: false,
+  cliStates: () => [],
+  cliError: '',
+  accessError: '',
   compactHint: '',
 })
 const chatSelected = computed(
@@ -98,6 +108,9 @@ const emit = defineEmits<{
   openFloatingPanel: [panel: OmniTemporaryPanel]
   pinFloatingPanel: [panel: OmniFloatingPanel]
   dismissFloatingPanel: []
+  installCli: [state: CliUpdateStatus]
+  retryCli: []
+  manageCli: []
 }>()
 const panel = defineModel<OmniDockPanel | null>({ required: true })
 const progressDescription = computed(() => {
@@ -600,9 +613,7 @@ watch(
         </view>
         <AppIcon name="check" :size="14" />
       </view>
-      <text v-if="!projects.length" class="omni-menu-note">
-        暂无可选项目
-      </text>
+      <text v-if="!projects.length" class="omni-menu-note"> 暂无可选项目 </text>
       <view v-else class="omni-directory-list">
         <button
           v-for="project in projects"
@@ -685,6 +696,13 @@ watch(
     >
       <view class="workspace-surface-layer" aria-hidden="true" />
       <text class="omni-menu-title">模型与接入</text>
+      <text v-if="connected && accessRequired" class="omni-menu-note">
+        {{
+          canConfigure
+            ? '登录账号或选择已有模型，也可添加 API / 本地模型。'
+            : '登录账号或选择已有模型，即可开始对话。'
+        }}
+      </text>
       <text v-if="!connected" class="omni-menu-note">连接电脑后可查看接入</text>
       <CliSwitcher
         v-else
@@ -695,6 +713,10 @@ watch(
         :connections="connections"
         :dormant="dormant"
         :authentication="authentication"
+        :cli-states="cliStates"
+        :cli-checking="cliChecking"
+        :cli-error="cliError"
+        :access-error="accessError"
         :busy-providers="busyProviders"
         :logout-providers="logoutProviders"
         :logging-out="loggingOut"
@@ -706,6 +728,9 @@ watch(
         @configure="emit('configure', false)"
         @configure-local="emit('configure', true)"
         @refresh-activity="emit('refreshActivity')"
+        @install="emit('installCli', $event)"
+        @retry-install="emit('retryCli')"
+        @manage-cli="emit('manageCli')"
       />
     </view>
     <view
@@ -960,7 +985,7 @@ watch(
           "
           :percentage="contextDetails.percentage"
           :compacting="compacting"
-          rim
+          arc
         />
         <view
           class="omni-dock-action-icon"

@@ -153,11 +153,11 @@ const tagStyle = computed(() => ({
   a: 'color:' + theme.value('--text-link') + ';text-decoration:underline',
   img: 'max-width:100%;height:auto',
   pre:
-    'padding:44px 16px 16px;border:1px solid ' +
+    'padding:44px 16px 16px;border:var(--markdown-code-border-width,1px) solid ' +
     theme.value('--neutral-33') +
-    ';border-radius:var(--radius-10);overflow-x:auto;background:' +
+    ';border-radius:var(--radius-10);overflow-x:auto;background:var(--markdown-code-background,' +
     theme.value('--surface-dialog') +
-    ';font-size:13px;font-weight:400;line-height:1.65;white-space:pre',
+    ');font-size:13px;font-weight:400;line-height:1.65;white-space:pre',
   code:
     'font-family:ui-monospace,Consolas,monospace;padding:2px 5px;background:' +
     theme.value('--neutral-27') +

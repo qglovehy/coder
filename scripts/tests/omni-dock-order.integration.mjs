@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { chromium } from 'playwright-core'
 
@@ -588,6 +587,75 @@ test('普通聊天和小R共用功能清单抽屉，选中条目仅追加提示�
     )
 
     await page.close()
+  }
+})
+
+test('底栏上下文用短弧显示，和底部档位上下对称', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 786 },
+    deviceScaleFactor: 2,
+    reducedMotion: 'reduce',
+    userAgent: 'Mozilla/5.0 CodeRDesktop/1',
+  })
+
+  await connectFixture(page, true, 'default', true, {
+    'assistant.state': ({ session }) => ({
+      turns: [],
+      sessions: [],
+      model: { id: 'cli:codex:dock-model', effort: 'medium' },
+      contexts: {
+        [session]: {
+          usedTokens: 58,
+          contextWindow: 100,
+          updatedAt: Date.now(),
+        },
+      },
+    }),
+  })
+
+  await page.goto(origin, { timeout: 90000 })
+  const dock = page.getByRole('group', { name: '小R全能模式功能' })
+  const sessionSettings = dock.locator('.omni-more-trigger')
+  const arc = sessionSettings.locator('.context-ring--arc')
+  const progress = arc.locator('path.context-progress')
+
+  await progress.waitFor()
+
+  await sessionSettings.locator('.omni-dock-effort-dot.is-current').waitFor()
+
+  assert.equal(await arc.locator('circle').count(), 0)
+
+  assert.equal(await arc.locator('path').count(), 2)
+  const geometry = await progress.evaluate((path) => {
+    const button = path.closest('.omni-more-trigger')
+    const buttonBounds = button.getBoundingClientRect()
+    const arcBounds = path.getBoundingClientRect()
+    const dots = button
+      .querySelector('.omni-dock-effort-dot.is-current')
+      .getBoundingClientRect()
+    const center = buttonBounds.top + buttonBounds.height / 2
+
+    return {
+      fraction:
+        1 -
+        Number(path.getAttribute('stroke-dashoffset')) /
+          Number(path.getAttribute('stroke-dasharray')),
+      top: center - arcBounds.top,
+      bottom: dots.top + dots.height / 2 - center,
+    }
+  })
+
+  assert.ok(Math.abs(geometry.fraction - 0.58) < 0.001)
+
+  assert.ok(Math.abs(geometry.top - geometry.bottom) <= 2)
+
+  if (process.env.CODER_CONTEXT_PREVIEW_PNG) {
+    await dock.screenshot({ path: process.env.CODER_CONTEXT_PREVIEW_PNG })
   }
 })
 
@@ -1552,6 +1620,166 @@ test('全能模式附件旁的加号复用电脑目录选择，取消保留会�
   assert.equal(directoryRequests, 2)
 })
 
+test('混排代码块跟随四档特效，切回默认恢复原样', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 786 },
+    reducedMotion: 'reduce',
+  })
+  const source = 'feat: 优化模型接入'
+  const blocks = [
+    { type: 'code', language: 'text', text: source },
+    { type: 'metric', value: 2, label: '测试项目', unit: null },
+  ]
+  const mixed = blocks
+    .map((block) =>
+      ['```coder-mixed-v1', JSON.stringify(block), '```'].join('\n'),
+    )
+    .join('\n\n')
+
+  await connectFixture(page, false, 'default', true, {
+    'thread.resume': {
+      thread: {
+        id: 'running',
+        projectId: 'fixture',
+        name: '混排特效测试',
+        turns: [
+          {
+            id: 'done',
+            status: 'completed',
+            items: [
+              { id: 'mixed', type: 'agentMessage', text: mixed },
+              {
+                id: 'plain',
+                type: 'agentMessage',
+                text: '```text\n普通代码\n```',
+              },
+            ],
+          },
+        ],
+      },
+      activeTurnId: '',
+      approvals: [],
+    },
+  })
+
+  await page.goto(origin, { timeout: 90000 })
+
+  await page.getByRole('button', { name: '会话进展', exact: true }).click()
+
+  await page.locator('.omni-task').first().click()
+
+  const code = page.locator('.mixed-answer .answer-code')
+  const metric = page.locator('.mixed-answer .answer-metric')
+  const plain = page
+    .locator('.agent-message pre')
+    .filter({ hasText: '普通代码' })
+  const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  const effects = settings.getByRole('group', { name: '特效效果' })
+  const openSettings = page.getByRole('button', {
+    name: '打开设置',
+    exact: true,
+  })
+  const surface = () =>
+    code.evaluate((element) => {
+      const card = getComputedStyle(element)
+      const pre = getComputedStyle(element.querySelector('pre'))
+
+      return {
+        filter: card.backdropFilter,
+        texture: card.backgroundImage,
+        codeBackground: pre.backgroundColor,
+        codeBorder: pre.borderTopWidth,
+      }
+    })
+
+  await code.getByText(source, { exact: true }).waitFor()
+
+  await metric.getByText('测试项目', { exact: true }).waitFor()
+
+  const baseline = await surface()
+  const plainSurface = () =>
+    plain.evaluate((element) => {
+      const style = getComputedStyle(element)
+
+      return { background: style.backgroundColor, border: style.borderTopWidth }
+    })
+  const plainBaseline = await plainSurface()
+
+  assert.equal(baseline.filter, 'none')
+
+  assert.equal(baseline.codeBorder, '0px')
+
+  assert.equal(plainBaseline.border, '1px')
+
+  assert.notEqual(baseline.codeBackground, 'rgba(0, 0, 0, 0)')
+
+  await code.screenshot({ path: join(tmpdir(), 'coder-mixed-default.png') })
+
+  let glassTexture
+  let glassMetricTexture
+
+  for (const [name, filter] of [
+    ['柔光磨砂', 'blur(8px) saturate(1.5)'],
+    ['玻璃质感', 'blur(16px) saturate(1.8)'],
+    ['晶莹玻璃', 'blur(16px) saturate(1.8)'],
+    ['默认', 'none'],
+  ]) {
+    await openSettings.click()
+
+    await effects.getByRole('button', { name, exact: true }).click()
+
+    await page.keyboard.press('Escape')
+
+    await settings.waitFor({ state: 'hidden' })
+
+    await page.waitForFunction((value) => {
+      const card = document.querySelector('.mixed-answer .answer-code')
+
+      return card && getComputedStyle(card).backdropFilter === value
+    }, filter)
+
+    const state = await surface()
+
+    assert.equal(state.filter, filter, name)
+    const metricStyle = await metric.evaluate((element) => {
+      const style = getComputedStyle(element)
+
+      return { filter: style.backdropFilter, texture: style.backgroundImage }
+    })
+
+    assert.equal(metricStyle.filter, filter, name)
+
+    assert.deepEqual(await plainSurface(), plainBaseline)
+
+    assert.equal(state.codeBorder, '0px', name)
+
+    assert.equal((await code.locator('pre code').innerText()).trimEnd(), source)
+
+    if (name === '默认') {
+      assert.deepEqual(state, baseline)
+    } else {
+      assert.equal(state.codeBackground, 'rgba(0, 0, 0, 0)')
+    }
+
+    if (name === '玻璃质感') {
+      glassTexture = state.texture
+
+      glassMetricTexture = metricStyle.texture
+    } else if (name === '晶莹玻璃') {
+      assert.notEqual(state.texture, glassTexture)
+
+      assert.notEqual(metricStyle.texture, glassMetricTexture)
+
+      await code.screenshot({ path: join(tmpdir(), 'coder-mixed-crystal.png') })
+    }
+  }
+})
+
 test('会话询问切换特效时更新卡片和按钮，文字输入保持透明并能提交', async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CODER_TEST_CHROME,
@@ -1703,7 +1931,619 @@ test('会话询问切换特效时更新卡片和按钮，文字输入保持透�
   ])
 })
 
-test('发送按钮持续加载到首段模型输出，等待时仍可停止', async (t) => {
+for (const assistant of [false, true]) {
+  test(`${assistant ? '小R首页' : '项目首页'}没有接入时关闭登录仍保留提示，发送统一打开模型与接入`, async (t) => {
+    const browser = await chromium.launch({
+      executablePath: process.env.CODER_TEST_CHROME,
+    })
+
+    t.after(() => browser.close())
+    const page = await browser.newPage({
+      viewport: { width: 1366, height: 786 },
+    })
+
+    page.setDefaultTimeout(20000)
+    const authentication = {
+      codex: 'required',
+      codex2: 'required',
+      codex3: 'required',
+    }
+    let authenticated = false
+    const project = {
+      id: 'assistant-workspace',
+      name: '小R工作目录',
+      path: 'D:/fixture',
+    }
+    const sent = []
+    const { actions } = await connectFixture(
+      page,
+      assistant,
+      'default',
+      false,
+      {
+        'device.status': {
+          cliProvider: 'codex',
+          cliProviders: ['codex', 'codex2', 'codex3'],
+          capabilities: [
+            'auth.status',
+            'device.cliActivity',
+            'api.connections',
+            ...(assistant ? ['assistant'] : []),
+          ],
+        },
+        'auth.status': () => ({
+          state: authenticated ? 'authenticated' : 'required',
+          loginTarget: 'browser',
+        }),
+        'model.list': [{ id: 'fixture-model', name: '测试模型' }],
+        'assistant.models': () =>
+          authenticated
+            ? [{ id: 'cli:codex:fixture-model', label: '测试模型' }]
+            : [],
+        'project.list': [project],
+        'project.chat': project,
+        'thread.start': {
+          id: 'login-chat',
+          projectId: project.id,
+          name: '登录后发送',
+          turns: [],
+        },
+        'turn.start': ({ text }) => {
+          sent.push(text)
+
+          return { id: 'login-turn', status: 'inProgress', items: [] }
+        },
+        'assistant.apply': ({ text }) => {
+          sent.push(text)
+
+          return { revision: 1, turns: [], sessions: [] }
+        },
+        'device.cliActivity': { running: [], authentication },
+        'api.connections': { revision: 1, connections: [] },
+      },
+    )
+
+    await page.goto(origin, { timeout: 90000 })
+
+    const initialMenu = page.getByRole('region', {
+      name: '模型与接入',
+      exact: true,
+    })
+
+    await initialMenu.waitFor()
+
+    await initialMenu
+      .getByText('登录账号或选择已有模型，也可添加 API / 本地模型。')
+      .waitFor()
+
+    await initialMenu.getByText('API 接入管理', { exact: true }).waitFor()
+
+    await initialMenu.getByText('本地模型管理', { exact: true }).waitFor()
+
+    assert.equal(actions.includes('auth.login'), false)
+
+    await initialMenu.getByRole('menuitemradio').first().click()
+
+    await page.locator('.cli-login:visible').waitFor()
+
+    await page
+      .getByRole('button', { name: '关闭登录面板', exact: true })
+      .click()
+    const input = page.locator('.single-screen-composer textarea:visible')
+    const button = page.locator(
+      '.single-screen-composer .submit-button:visible',
+    )
+    const access = page.getByRole('button', {
+      name: '查看登录状态',
+      exact: true,
+    })
+    const menu = page.getByRole('region', { name: '模型与接入', exact: true })
+
+    await access.waitFor()
+
+    await page.screenshot({
+      path: join(tmpdir(), 'coder-access-' + assistant + '.png'),
+    })
+
+    await access.click()
+
+    await menu.waitFor()
+
+    assert.equal(await menu.getByText('需登录', { exact: true }).count(), 3)
+
+    await page.keyboard.press('Escape')
+
+    await menu.waitFor({ state: 'hidden' })
+
+    await button.click()
+
+    await menu.waitFor()
+
+    await input.fill('登录以后再发送这条消息')
+
+    await input.press('Enter')
+
+    await menu.waitFor()
+
+    assert.equal(await input.inputValue(), '登录以后再发送这条消息')
+
+    await page.keyboard.press('Escape')
+
+    await input.press('Control+Enter')
+
+    await menu.waitFor()
+
+    await page.keyboard.press('Escape')
+
+    await button.click()
+
+    await menu.waitFor()
+
+    await menu.getByRole('menuitemradio').first().click()
+
+    await page.locator('.cli-login:visible').waitFor()
+
+    assert.equal(actions.includes('auth.login'), false)
+
+    await page
+      .getByRole('button', { name: '关闭登录面板', exact: true })
+      .click()
+
+    await access.waitFor()
+
+    await page.setViewportSize({ width: 390, height: 760 })
+
+    await button.click()
+
+    await menu.waitFor()
+    const bounds = await menu.boundingBox()
+
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 391)
+
+    assert.equal(
+      actions.some((action) =>
+        [
+          'turn.start',
+          'thread.start',
+          'assistant.apply',
+          'attachment.upload',
+        ].includes(action),
+      ),
+      false,
+    )
+
+    await page.screenshot({
+      path: join(tmpdir(), 'coder-access-narrow-' + assistant + '.png'),
+    })
+
+    authenticated = true
+
+    authentication.codex = 'authenticated'
+
+    await menu.getByRole('menuitemradio').first().click()
+
+    await access.waitFor({ state: 'hidden' })
+
+    await button
+      .and(page.getByRole('button', { name: '发送任务', exact: true }))
+      .waitFor()
+
+    assert.equal(await input.inputValue(), '登录以后再发送这条消息')
+
+    await button.click()
+
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.single-screen-composer textarea')?.value ===
+        '',
+    )
+
+    assert.deepEqual(sent, ['登录以后再发送这条消息'])
+  })
+}
+
+test('所选账号退出后保留本地模型，发送引导明确切换，确认后沿用原稿发送', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1366, height: 786 } })
+  const provider = 'api-0123456789abcdef0123456789abcdef'
+  const local = { id: provider + ':ready', label: '本地测试模型' }
+  const state = {
+    revision: 1,
+    model: { id: 'cli:codex:old', effort: '' },
+    turns: [],
+    sessions: [],
+  }
+  const operations = []
+  const { actions } = await connectFixture(page, true, 'default', false, {
+    'device.status': {
+      cliProvider: 'codex',
+      cliProviders: ['codex', 'codex2', 'codex3', provider],
+      capabilities: ['auth.status', 'assistant', 'api.connections'],
+    },
+    'api.connections': {
+      revision: 1,
+      connections: [
+        {
+          id: provider,
+          name: '本地测试模型',
+          kind: 'local',
+          model: 'ready',
+          type: 'codex',
+        },
+      ],
+    },
+    'auth.status': { state: 'required', loginTarget: 'browser' },
+    'assistant.models': [local],
+    'assistant.state': () => structuredClone(state),
+    'assistant.apply': (input) => {
+      operations.push(input)
+
+      if (input.kind === 'model') {
+        state.model = input.model
+      }
+
+      state.revision++
+
+      return structuredClone(state)
+    },
+  })
+
+  await page.goto(origin, { timeout: 90000 })
+  const menu = page.getByRole('region', { name: '模型与接入', exact: true })
+  const input = page.locator('.single-screen-composer textarea:visible')
+  const button = page.locator('.single-screen-composer .submit-button:visible')
+
+  await menu.waitFor()
+
+  await page.keyboard.press('Escape')
+
+  await input.fill('切到本地模型后再发送')
+
+  await button.click()
+
+  await menu.waitFor()
+
+  assert.equal(operations.length, 0)
+
+  await page
+    .locator('.composer-access-notice:visible')
+    .getByText('当前模型已不可用，请重新登录或选择其他模型')
+    .waitFor()
+
+  await menu
+    .getByRole('menuitemradio', { name: '本地测试模型', exact: true })
+    .click()
+
+  await button
+    .and(page.getByRole('button', { name: '发送任务', exact: true }))
+    .waitFor()
+
+  assert.equal(await input.inputValue(), '切到本地模型后再发送')
+
+  assert.equal(operations.length, 1)
+
+  assert.equal(operations[0].kind, 'model')
+
+  assert.equal(operations[0].model.id, local.id)
+
+  assert.equal(actions.includes('device.switchCli'), false)
+
+  await button.click()
+
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.single-screen-composer textarea')?.value === '',
+  )
+
+  assert.equal(operations[1].kind, 'send')
+
+  assert.equal(operations[1].text, '切到本地模型后再发送')
+})
+
+test('小R已有可用模型时不强制登录默认 Codex，也不显示未接入提示', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1366, height: 786 } })
+  const { actions } = await connectFixture(page, true, 'default', false, {
+    'device.status': {
+      cliProvider: 'codex',
+      cliProviders: ['codex', 'codex2', 'codex3'],
+      capabilities: ['auth.status', 'assistant'],
+    },
+    'auth.status': { state: 'required', loginTarget: 'browser' },
+    'assistant.models': [
+      {
+        id: 'api-0123456789abcdef0123456789abcdef:ready',
+        label: '可用 API 模型',
+      },
+    ],
+  })
+
+  await page.goto(origin, { timeout: 90000 })
+
+  await page
+    .locator('.single-screen-composer textarea:visible')
+    .fill('使用已有接入')
+
+  await page.getByRole('button', { name: '发送任务', exact: true }).waitFor()
+
+  assert.equal(await page.locator('.cli-login:visible').count(), 0)
+
+  assert.equal(await page.locator('.composer-access-notice').count(), 0)
+
+  assert.equal(
+    await page.getByRole('region', { name: '模型与接入', exact: true }).count(),
+    0,
+  )
+
+  assert.equal(actions.includes('auth.login'), false)
+})
+
+test('模型与接入的 CLI 状态左对齐，下载失败可重试，代理确认接入后可登录', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1366, height: 786 } })
+
+  page.setDefaultTimeout(15000)
+  const tool = (provider, overrides = {}) => ({
+    provider,
+    installed: false,
+    installable: false,
+    current: '',
+    latest: '',
+    available: false,
+    updating: false,
+    restartRequired: false,
+    error: '',
+    accessSupported: true,
+    ...overrides,
+  })
+  let grok = tool('grok')
+  let installs = 0
+  let provider = 'codex'
+  const api = 'api-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const local = 'api-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  const providers = ['codex', 'codex2', 'codex3', api, local]
+  const statuses = () => [
+    grok,
+    tool('claude', { installed: true, accessSupported: false }),
+    tool('deepseek', { installed: true, accessSupported: undefined }),
+    tool('gemini', { installed: true, restartRequired: true }),
+  ]
+  const status = () => ({
+    cliProvider: provider,
+    cliProviders: providers,
+    capabilities: [
+      'auth.status',
+      'assistant',
+      'api.connections',
+      'device.switchCli',
+      'device.cliActivity',
+    ],
+  })
+  const { actions, event } = await connectFixture(
+    page,
+    true,
+    'default',
+    false,
+    {
+      'device.status': status,
+      'device.switchCli': ({ cliProvider }) => {
+        assert.ok(providers.includes(cliProvider))
+
+        provider = cliProvider
+
+        return status()
+      },
+      'auth.status': { state: 'required', loginTarget: 'browser' },
+      'device.cliActivity': () => ({
+        running: [],
+        authentication: { codex: 'required', grok: 'required' },
+      }),
+      'api.connections': {
+        revision: 1,
+        connections: [
+          { id: api, name: '远程 Qwen', type: 'codex', model: 'qwen' },
+          {
+            id: local,
+            name: '本地 Qwen',
+            type: 'codex',
+            kind: 'local',
+            model: 'qwen',
+          },
+        ],
+      },
+      'cli.updateStatus': statuses,
+      'cli.checkUpdates': ({ provider: target } = {}) => {
+        if (target === 'grok') {
+          grok = tool('grok', { installable: true, latest: '1.2.3' })
+        }
+
+        return statuses()
+      },
+      'cli.update': ({ provider: target }) => {
+        assert.equal(target, 'grok')
+
+        installs++
+
+        grok = { ...grok, updating: true, progress: 35, error: '' }
+
+        return statuses()
+      },
+    },
+  )
+
+  await page.goto(origin, { timeout: 90000 })
+  const menu = page.getByRole('region', { name: '模型与接入', exact: true })
+  const download = menu.getByRole('menuitem', {
+    name: '下载 Grok',
+    exact: true,
+  })
+  const installed = menu.getByText('此代理未启用', { exact: true })
+
+  await installed.waitFor()
+
+  await menu.getByText('代理未提供此接入', { exact: true }).waitFor()
+
+  await menu
+    .getByRole('group', { name: 'API 接入', exact: true })
+    .getByText('远程 Qwen')
+    .waitFor()
+
+  await menu
+    .getByRole('group', { name: '本地模型', exact: true })
+    .getByText('本地 Qwen')
+    .waitFor()
+
+  assert.equal(
+    await menu
+      .getByRole('menuitemradio', { name: new RegExp('Claude|Deep') })
+      .count(),
+    0,
+  )
+
+  assert.equal(actions.includes('device.switchCli'), false)
+
+  const names = await menu
+    .locator('.cli-name')
+    .evaluateAll((elements) =>
+      elements.map((element) => element.getBoundingClientRect().left),
+    )
+
+  assert.ok(names.length >= 6)
+
+  assert.ok(Math.max(...names) - Math.min(...names) <= 1)
+  const layout = await menu.locator('.cli-options').evaluate((list) => ({
+    menuRight: list.closest('.omni-model-menu').getBoundingClientRect().right,
+    listRight: list.getBoundingClientRect().right,
+    rowRight: list.querySelector('.cli-row').getBoundingClientRect().right,
+    scrolls: list.scrollHeight > list.clientHeight,
+    gap: parseFloat(getComputedStyle(list).rowGap),
+  }))
+
+  assert.ok(layout.scrolls)
+
+  assert.ok(Math.abs(layout.menuRight - layout.listRight) <= 1)
+
+  assert.ok(layout.listRight - layout.rowRight >= 8)
+
+  assert.ok(layout.gap >= 8)
+
+  await menu.screenshot({ path: join(tmpdir(), 'coder-access-groups.png') })
+
+  await page.setViewportSize({ width: 1366, height: 441 })
+
+  await page.waitForFunction(() => {
+    const menu = document.querySelector('.omni-model-menu')
+    const header = document.querySelector('.omni-header')
+    const dock = document.querySelector('.omni-dock')
+
+    if (!menu || !header || !dock) {
+      return false
+    }
+    const bounds = menu.getBoundingClientRect()
+
+    return (
+      bounds.top >= header.getBoundingClientRect().bottom + 8 &&
+      bounds.bottom <= dock.getBoundingClientRect().top
+    )
+  })
+
+  await menu.getByText('API 接入管理', { exact: true }).waitFor()
+
+  assert.equal(
+    await menu
+      .locator('.cli-options')
+      .evaluate((list) => list.scrollHeight > list.clientHeight),
+    true,
+  )
+
+  await menu.screenshot({
+    path: join(tmpdir(), 'coder-access-short-window.png'),
+  })
+
+  const input = page.locator('.single-screen-composer textarea:visible')
+  const removedProvider = menu
+    .getByRole('group', { name: 'CLI 账号', exact: true })
+    .getByRole('menuitemradio')
+    .nth(1)
+  const removedLabel = await removedProvider.getAttribute('aria-label')
+
+  await input.fill('切换接入时保留草稿')
+
+  providers.splice(providers.indexOf('codex2'), 1)
+
+  await removedProvider.click()
+
+  await menu
+    .getByText('此接入已不可用，请选择其他模型，或添加 API / 本地模型。', {
+      exact: true,
+    })
+    .waitFor()
+
+  assert.ok(removedLabel)
+
+  assert.equal(
+    await menu
+      .getByRole('menuitemradio', { name: removedLabel, exact: true })
+      .count(),
+    0,
+  )
+
+  assert.equal(await input.inputValue(), '切换接入时保留草稿')
+
+  assert.equal(actions.includes('device.switchCli'), false)
+
+  await download.click()
+
+  await download.getByText('下载中 35%', { exact: true }).waitFor()
+
+  assert.equal(await download.isDisabled(), true)
+
+  grok = { ...grok, updating: false, error: '下载连接断开' }
+
+  await menu.getByText('下载连接断开', { exact: true }).waitFor()
+
+  await download.getByText('重试下载', { exact: true }).waitFor()
+
+  await download.click()
+
+  await download.getByText('下载中 35%', { exact: true }).waitFor()
+
+  assert.equal(installs, 2)
+
+  grok = tool('grok', { installed: true, current: '1.2.3' })
+
+  providers.push('grok')
+
+  event('cli.catalogChanged', { providers })
+
+  const login = menu.getByRole('menuitemradio', { name: new RegExp('Grok') })
+
+  await login.waitFor()
+
+  assert.equal(await download.count(), 0)
+
+  await login.click()
+
+  await page.locator('.cli-login:visible').waitFor()
+
+  assert.equal(provider, 'grok')
+
+  assert.equal(actions.includes('auth.login'), false)
+})
+
+test('发送确认后停止转圈，等待首段输出时仍可停止', async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CODER_TEST_CHROME,
   })
@@ -1770,16 +2610,7 @@ test('发送按钮持续加载到首段模型输出，等待时仍可停止', as
 
   await button.and(page.getByRole('button', { name: '停止任务' })).waitFor()
 
-  await spinner.waitFor()
-
-  await delay(5100)
-
-  assert.equal(await spinner.isVisible(), true)
-
-  assert.equal(
-    await spinner.evaluate((element) => getComputedStyle(element).animationName),
-    'spin',
-  )
+  await spinner.waitFor({ state: 'detached' })
 
   assert.equal(await button.isEnabled(), true)
 
@@ -1793,7 +2624,7 @@ test('发送按钮持续加载到首段模型输出，等待时仍可停止', as
 
   await chat.getByText('等候首段输出', { exact: true }).waitFor()
 
-  assert.equal(await spinner.isVisible(), true)
+  assert.equal(await spinner.count(), 0)
 
   event('turn.delta', {
     threadId: thread.id,
@@ -1820,7 +2651,7 @@ test('发送按钮持续加载到首段模型输出，等待时仍可停止', as
 
   await button.and(page.getByRole('button', { name: '停止任务' })).waitFor()
 
-  await spinner.waitFor()
+  assert.equal(await spinner.count(), 0)
 
   await button.click()
 
@@ -1832,7 +2663,9 @@ test('发送按钮持续加载到首段模型输出，等待时仍可停止', as
 
   await button.click()
 
-  await spinner.waitFor()
+  await button.and(page.getByRole('button', { name: '停止任务' })).waitFor()
+
+  assert.equal(await spinner.count(), 0)
 
   event('turn.completed', {
     threadId: thread.id,

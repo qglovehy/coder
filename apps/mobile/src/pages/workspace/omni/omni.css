@@ -786,7 +786,8 @@
     pointer-events: none;
   }
 
-  .omni-workspace .assistant .omni-directory-controls {
+  .omni-workspace .assistant .omni-directory-controls,
+  .omni-workspace .assistant .omni-access-link {
     pointer-events: auto;
   }
 }
@@ -1368,9 +1369,8 @@
 .omni-dock-fast-icon {
   position: absolute;
   z-index: 1;
-  bottom: calc(50% + 10px);
-  left: 50%;
-  transform: translateX(-50%);
+  top: 26%;
+  left: 63%;
   pointer-events: none;
 }
 
@@ -1588,9 +1588,31 @@
 
 .omni-model-menu {
   width: min(300px, 100%);
-  max-height: none;
-  overflow: visible;
+  box-sizing: border-box;
+  max-height: min(
+    460px,
+    var(
+      --omni-model-menu-height,
+      calc(var(--viewport-height, 100vh) - 112px - var(--omni-header-height))
+    )
+  );
+  overflow: hidden;
+  padding-right: 0;
   border: 0;
+}
+.omni-model-menu > :is(.omni-menu-title, .omni-menu-note) {
+  flex: none;
+}
+.omni-model-menu > .omni-menu-note {
+  padding-right: 15px;
+}
+@media (max-height: 340px) {
+  .omni-model-menu {
+    overflow-y: auto;
+  }
+  .omni-model-menu > .cli-switcher {
+    flex: none;
+  }
 }
 
 .omni-dock-popup {

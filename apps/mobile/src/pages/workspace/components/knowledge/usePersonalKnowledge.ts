@@ -8,9 +8,7 @@ import type {
 /** Maintain page data and refresh background jobs without overlapping requests.
  * @param connected Whether the current computer has been authenticated.
  */
-export function usePersonalKnowledge(
-  connected: () => boolean,
-) {
+export function usePersonalKnowledge(connected: () => boolean) {
   const snapshot = ref<KnowledgeSnapshot>()
   const busy = ref(false)
   const error = ref('')
@@ -24,6 +22,8 @@ export function usePersonalKnowledge(
     modelCatalog.value.map(({ id, label }) => ({ value: id, label })),
   )
   let alive = true
+  let modelRevision = 0
+  let modelRefreshAgain = false
 
   /** Fetch the current library metadata. */
   async function refresh() {
@@ -31,9 +31,8 @@ export function usePersonalKnowledge(
       return
     }
 
-    const result = await transport.request<KnowledgeSnapshot>(
-      'knowledge.status',
-    )
+    const result =
+      await transport.request<KnowledgeSnapshot>('knowledge.status')
 
     if (alive && connected()) {
       snapshot.value = result
@@ -47,18 +46,30 @@ export function usePersonalKnowledge(
     }
 
     modelsLoading.value = true
+    const ticket = modelRevision
 
     try {
       const result =
         await transport.request<KnowledgeModel[]>('knowledge.models')
 
-      if (alive && connected() && Array.isArray(result)) {
+      if (
+        alive &&
+        connected() &&
+        ticket === modelRevision &&
+        Array.isArray(result)
+      ) {
         catalog.value = result
       }
     } catch {
       // Older agents still provide the configured API models through knowledge.status.
     } finally {
       modelsLoading.value = false
+
+      if (modelRefreshAgain && alive && connected()) {
+        modelRefreshAgain = false
+
+        void refreshModels()
+      }
     }
   }
 
@@ -90,6 +101,10 @@ export function usePersonalKnowledge(
       if (value) {
         void perform(refresh)
       } else {
+        modelRevision++
+
+        modelRefreshAgain = false
+
         catalog.value = undefined
       }
     },
@@ -106,8 +121,29 @@ export function usePersonalKnowledge(
     }
   }, 1800)
 
+  const unsubscribe = transport.subscribe((event) => {
+    if (
+      connected() &&
+      [
+        'auth.changed',
+        'api.connections.changed',
+        'cli.catalogChanged',
+      ].includes(event.action)
+    ) {
+      modelRevision++
+
+      if (modelsLoading.value) {
+        modelRefreshAgain = true
+      } else {
+        void refreshModels()
+      }
+    }
+  })
+
   onBeforeUnmount(() => {
     alive = false
+
+    unsubscribe()
 
     clearInterval(timer)
   })

@@ -8,6 +8,7 @@ import AppInput from '@/components/AppInput.vue'
 import AppPagination from '@/components/AppPagination.vue'
 import AppRichTextEditor from '@/components/AppRichTextEditor.vue'
 import AppScrollView from '@/components/AppScrollView.vue'
+import AppLoadingState from '@/components/AppLoadingState.vue'
 import AppSegmentedControl from '@/components/AppSegmentedControl.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
@@ -1905,9 +1906,10 @@ async function deleteSource(source: KnowledgeSource) {
       <text v-if="notice" class="knowledge-muted" role="status">{{
         notice
       }}</text>
-      <text v-if="busy && !snapshot" class="knowledge-muted" role="status"
-        >正在读取个人知识库…</text
-      >
+      <AppLoadingState
+        v-if="busy && !snapshot"
+        message="正在读取个人知识库…"
+      />
       <template
         v-if="connected && ['overview', 'sources', 'profile'].includes(page)"
       >

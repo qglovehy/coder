@@ -3220,6 +3220,28 @@ test('历史会话在右侧浮动，可独立固定、恢复和关闭', async (t
 
   assert.ok((await historyPanel.boundingBox()).height > 404)
 
+  await page.setViewportSize({ width: 604, height: 803 })
+
+  // 通知区测量尚未更新时，两个面板仍应在顶栏和底栏之间。
+  await page.locator('.omni-side-panels').evaluate((panels) => {
+    panels.style.setProperty('--omni-notice-top', '8px')
+
+    panels.style.setProperty('--omni-notice-height', '0px')
+  })
+
+  for (const panel of [historyPanel, progressPanel]) {
+    const bounds = await panel.boundingBox()
+    const headerBounds = await page.locator('.omni-header').boundingBox()
+    const dockBounds = await page.locator('.omni-dock-rail').boundingBox()
+    const heading = await panel.locator('.omni-floating-title').boundingBox()
+
+    assert.ok(bounds.y >= headerBounds.y + headerBounds.height)
+
+    assert.ok(bounds.height > heading.height)
+
+    assert.ok(bounds.y + bounds.height <= dockBounds.y)
+  }
+
   await page.setViewportSize({ width: 320, height: 568 })
 
   await historyList.evaluate((list) => {
@@ -3407,6 +3429,186 @@ test('底栏按住拖动时左右让位，松手保存顺序并保留普通点�
   assert.deepEqual(await order(), movedRight)
 
   assert.equal(await dialog.isVisible(), false)
+})
+
+test('知识库、设置和工作目录在等待时显示加载提示', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+
+  const page = await browser.newPage({ reducedMotion: 'reduce' })
+  const folders = Promise.withResolvers()
+  const knowledgeCode = Promise.withResolvers()
+  const settingsCode = Promise.withResolvers()
+  const knowledgeData = Promise.withResolvers()
+
+  for (const [component, gate] of [
+    ['PersonalKnowledgePage', knowledgeCode],
+    ['UserSettingsPanel', settingsCode],
+  ]) {
+    await page.route('**/' + component + '.vue', async (route) => {
+      await gate.promise
+
+      await route.continue()
+    })
+  }
+
+  await connectFixture(page, false, 'default', false, {
+    'project.list': () => folders.promise,
+    'knowledge.status': () => knowledgeData.promise,
+  })
+
+  await page.goto(origin, { timeout: 90000 })
+
+  const dock = page.getByRole('group', { name: '小R全能模式功能' })
+
+  await dock.getByRole('button', { name: '工作目录', exact: true }).click()
+
+  const directory = page.getByRole('region', { name: '工作目录' })
+  const directoryLoading = directory.getByText('正在加载工作目录…')
+
+  await directoryLoading.waitFor()
+
+  folders.resolve([{ id: 'waited', name: '已读取的工作目录', path: 'D:/fixture' }])
+
+  await directory.getByText('已读取的工作目录').waitFor()
+
+  await directoryLoading.waitFor({ state: 'hidden' })
+
+  await page.keyboard.press('Escape')
+
+  await dock.getByRole('button', { name: '知识库', exact: true }).click()
+
+  const moduleLoading = page.getByRole('status').getByText('正在加载…', { exact: true })
+
+  await moduleLoading.waitFor()
+
+  knowledgeCode.resolve()
+
+  const libraryLoading = page.getByRole('status').getByText('正在读取个人知识库…')
+
+  await libraryLoading.waitFor()
+
+  knowledgeData.resolve({
+    sources: [],
+    documents: [],
+    models: [],
+    settings: { dailyEnabled: false, dailyTime: '21:00', modelId: '' },
+  })
+
+  await page.getByText('还没有资料', { exact: true }).waitFor()
+
+  await libraryLoading.waitFor({ state: 'hidden' })
+
+  await dock.getByRole('button', { name: '打开设置', exact: true }).click()
+
+  const settings = page.getByRole('dialog', { name: '设置', exact: true })
+
+  await settings.getByRole('status').getByText('正在加载…').waitFor()
+
+  settingsCode.resolve()
+
+  await settings.getByText('外观主题', { exact: true }).waitFor()
+
+  await settings.getByText('正在加载…', { exact: true }).waitFor({ state: 'hidden' })
+
+  await settings.getByLabel('关闭设置', { exact: true }).click()
+
+  await settings.waitFor({ state: 'hidden' })
+})
+
+test('顶部返回按钮悬停时不挤动工具栏', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 803 },
+    reducedMotion: 'reduce',
+  })
+
+  await connectFixture(page)
+
+  await page.goto(origin, { timeout: 90000 })
+  const header = page.locator('.omni-header')
+  const back = header.getByRole('button', { name: '返回基础模式', exact: true })
+  const label = back.locator('.omni-back-label')
+
+  await back.waitFor()
+
+  await header.getByRole('button', { name: '设备已连接，打开连接设置' }).waitFor()
+
+  await page.evaluate(() => document.fonts.ready)
+
+  for (const width of [1366, 609, 579, 320]) {
+    await page.setViewportSize({ width, height: 803 })
+
+    await page.waitForFunction(
+      (expected) => document.querySelector('.workspace')?.style.getPropertyValue('--viewport-width') === expected + 'px',
+      width,
+    )
+
+    await page.mouse.move(2, 200)
+
+    const buttonBounds = await back.boundingBox()
+    const headerBounds = await header.boundingBox()
+    const deviceBounds = await header.locator('.omni-device').boundingBox()
+
+    await back.hover()
+
+    assert.deepEqual(await back.boundingBox(), buttonBounds)
+
+    assert.deepEqual(await header.boundingBox(), headerBounds)
+
+    assert.deepEqual(
+      await header.locator('.omni-device').boundingBox(),
+      deviceBounds,
+    )
+
+    const expanded = await label.boundingBox()
+
+    assert.ok(expanded.width > 0 && expanded.x >= 0)
+
+    await page.mouse.move(expanded.x + expanded.width / 2, expanded.y + expanded.height / 2)
+
+    assert.deepEqual(await label.boundingBox(), expanded)
+
+    assert.equal(await label.textContent(), '返回基础模式')
+  }
+
+  await page.getByRole('button', { name: '知识库', exact: true }).click()
+
+  const returnToChat = header.getByRole('button', { name: '返回会话', exact: true })
+
+  await returnToChat.waitFor()
+
+  await page.mouse.move(2, 200)
+
+  await page.keyboard.press('Tab')
+
+  await returnToChat.focus()
+
+  const returnLabel = returnToChat.locator('.omni-back-label')
+
+  assert.ok((await returnLabel.boundingBox()).width > 0)
+
+  assert.equal(await returnLabel.textContent(), '返回会话')
+
+  await returnToChat.press('Enter')
+
+  await back.waitFor()
+
+  await page.setViewportSize({ width: 609, height: 803 })
+
+  await back.hover()
+
+  await label.click()
+
+  await page.getByRole('button', { name: '开启小R全能模式' }).waitFor()
 })
 
 test('桌面网速与资源面板共用读取间隔，有会话时在标题左侧分两行', async (t) => {

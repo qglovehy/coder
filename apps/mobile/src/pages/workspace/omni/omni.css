@@ -337,8 +337,51 @@
 }
 
 .omni-workspace .omni-back {
-  gap: 0;
+  position: relative;
+  overflow: visible;
   touch-action: manipulation;
+}
+
+.omni-back-surface {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 100%;
+  box-sizing: border-box;
+  padding-inline: 9px;
+  border-radius: inherit;
+}
+
+.omni-back-label {
+  overflow: hidden;
+  max-width: 0;
+  opacity: 0;
+  white-space: nowrap;
+  transition:
+    max-width 180ms ease,
+    margin-inline-end 180ms ease,
+    opacity 180ms ease;
+}
+
+.omni-back:hover .omni-back-surface,
+.omni-back:focus-visible .omni-back-surface {
+  background: var(--surface-raised);
+}
+
+.omni-back:hover .omni-back-label,
+.omni-back:focus-visible .omni-back-label {
+  max-width: 9em;
+  margin-inline-end: 4px;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .omni-back-label {
+    transition: none;
+  }
 }
 
 .omni-workspace .omni-header :is(.omni-back, .omni-device > *) {
@@ -401,23 +444,6 @@
 
 .omni-workspace .omni-quota-popover {
   z-index: 46;
-}
-
-.omni-back-label {
-  overflow: hidden;
-  max-width: 0;
-  opacity: 0;
-  white-space: nowrap;
-  transition:
-    max-width 180ms ease,
-    margin-inline-end 180ms ease,
-    opacity 180ms ease;
-}
-
-.omni-back:is(:hover, :focus-visible) .omni-back-label {
-  max-width: 9em;
-  margin-inline-end: 4px;
-  opacity: 1;
 }
 
 .omni-dock-dismiss {
@@ -1344,10 +1370,36 @@
 }
 
 @media (max-width: 1020px) {
-  .omni-progress-panel {
+  .omni-header {
+    order: -2;
+  }
+
+  .omni-overlays {
+    /* 让面板紧跟顶栏的实际高度，保留现有键盘顺序。 */
+    order: -1;
+    position: relative;
+    inset: auto;
+    flex: none;
+    height: 0;
+  }
+
+  .omni-side-panels {
+    inset-block: 8px auto;
+    height: var(
+      --omni-panel-available-height,
+      max(0px, calc(var(--viewport-height, 100vh) - 160px))
+    );
+  }
+
+  .omni-history {
+    top: 0;
+    bottom: 0;
+  }
+
+  .omni-workspace .omni-progress-panel {
     --omni-floating-y: 0px;
-    top: var(--omni-notice-top, 74px);
-    max-height: var(--omni-notice-height, 35%);
+    top: 0;
+    max-height: min(404px, 100%);
   }
 }
 
@@ -1649,7 +1701,7 @@
   max-height: min(
     460px,
     var(
-      --omni-model-menu-height,
+      --omni-panel-available-height,
       calc(var(--viewport-height, 100vh) - 112px - var(--omni-header-height))
     )
   );
@@ -1728,6 +1780,13 @@
 }
 
 .omni-directory-menu > .omni-menu-note {
+  padding-inline: 15px;
+}
+
+.omni-directory-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding-inline: 15px;
 }
 
@@ -2032,9 +2091,6 @@
   .omni-header-leading {
     align-self: stretch;
   }
-  .omni-back-label {
-    display: none;
-  }
   .omni-dock-button:first-child .omni-dock-tooltip {
     left: 0;
     transform: none;
@@ -2112,8 +2168,7 @@
   .omni-workspace .omni-floating-panel.motion-presence,
   .omni-completion,
   .omni-workspace .omni-task,
-  .omni-workspace .omni-task::before,
-  .omni-back-label {
+  .omni-workspace .omni-task::before {
     transition: none;
   }
 }

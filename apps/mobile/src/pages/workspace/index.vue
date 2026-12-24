@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /* global plus:readonly */
 import AppScrollView from '@/components/AppScrollView.vue'
+import AppLoadingState from '@/components/AppLoadingState.vue'
 import { assistantWorkProject } from '../../../../../packages/feature-catalog/src/workspace'
 import MotionPresence from '@/components/MotionPresence.vue'
 import {
@@ -169,6 +170,12 @@ import { copyDraftAttachment } from '@/services/draftFiles'
 let workspacePages
 
 // #ifndef APP-PLUS
+const workspacePageLoading = {
+  loadingComponent: AppLoadingState,
+  errorComponent: AppLoadingState,
+  delay: 0,
+}
+
 workspacePages = {
   AssistantPage: defineAsyncComponent(
     () => import('./components/assistant/AssistantPage.vue'),
@@ -179,15 +186,17 @@ workspacePages = {
   KnowledgeCitationDialog: defineAsyncComponent(
     () => import('./components/knowledge/KnowledgeCitationDialog.vue'),
   ),
-  PersonalKnowledgePage: defineAsyncComponent(
-    () => import('./components/knowledge/PersonalKnowledgePage.vue'),
-  ),
+  PersonalKnowledgePage: defineAsyncComponent({
+    ...workspacePageLoading,
+    loader: () => import('./components/knowledge/PersonalKnowledgePage.vue'),
+  }),
   SkillEditorDialog: defineAsyncComponent(
     () => import('./components/settings/SkillEditorDialog.vue'),
   ),
-  UserSettingsPanel: defineAsyncComponent(
-    () => import('./components/settings/UserSettingsPanel.vue'),
-  ),
+  UserSettingsPanel: defineAsyncComponent({
+    ...workspacePageLoading,
+    loader: () => import('./components/settings/UserSettingsPanel.vue'),
+  }),
   WebPageReader: defineAsyncComponent(
     () => import('@/components/WebPageReader.vue'),
   ),
@@ -1734,7 +1743,7 @@ watch(
 
       if (dockTop !== undefined) {
         element.style.setProperty(
-          '--omni-model-menu-height',
+          '--omni-panel-available-height',
           Math.max(0, dockTop - headerBounds.bottom - 12) + 'px',
         )
       }
@@ -1788,7 +1797,7 @@ watch(
 
       element.style.removeProperty('--omni-header-height')
 
-      element.style.removeProperty('--omni-model-menu-height')
+      element.style.removeProperty('--omni-panel-available-height')
 
       assistantLog?.style.removeProperty('--omni-log-overlap')
     })
@@ -1854,7 +1863,7 @@ function measureAppOmniLayout() {
         '--omni-notice-top': header.bottom - workspace.top + 12 + 'px',
         '--omni-log-overlap': overlap + 'px',
         ...(dock && {
-          '--omni-model-menu-height':
+          '--omni-panel-available-height':
             Math.max(0, dock.top - header.bottom - 12) + 'px',
         }),
       }
@@ -4558,6 +4567,8 @@ async function resetUsage() {
         :narrow="mode === 'compact'"
         :liquid-glass="preferences.glassEnabled"
         :projects="omniProjects"
+        :projects-loading="connecting || projects.refreshing"
+        :projects-error="connected ? projects.error : undefined"
         :assistant-name="assistant.displayName.value"
         :assistant-directory="omniAssistantDirectory"
         :project-id="omniProjectId"
@@ -4643,6 +4654,7 @@ async function resetUsage() {
         @new-chat="newOmniThread('chat')"
         @new-assistant="newOmniThread('assistant')"
         @project="chooseOmniProject"
+        @reload-projects="projects.refresh(false)"
         @tools="pluginOutlet?.toggle()"
         @knowledge="toggleKnowledgeArea"
         @speech="openOmniSpeech"

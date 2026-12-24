@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppLoadingState from '@/components/AppLoadingState.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import type { CliUpdateStatus } from '@coder/protocol/cliUpdates'
@@ -26,6 +27,8 @@ import type {
 
 interface DockProps {
   projects: RemoteProject[]
+  projectsLoading: boolean
+  projectsError?: string
   assistantName: string
   assistantDirectory: { id: string; avatar: string }
   projectId?: string
@@ -78,6 +81,7 @@ interface DockProps {
   compactHint?: string
 }
 const props = withDefaults(defineProps<DockProps>(), {
+  projectsError: '',
   effort: '',
   effortLevels: () => [],
   fast: false,
@@ -95,6 +99,7 @@ const emit = defineEmits<{
   newChat: []
   newAssistant: []
   project: [id: string]
+  reloadProjects: []
   tools: []
   knowledge: []
   speech: []
@@ -613,8 +618,31 @@ watch(
         </view>
         <AppIcon name="check" :size="14" />
       </view>
-      <text v-if="!projects.length" class="omni-menu-note"> 暂无可选项目 </text>
-      <view v-else class="omni-directory-list">
+      <AppLoadingState
+        v-if="projectsLoading"
+        compact
+        message="正在加载工作目录…"
+      />
+      <view v-else-if="projectsError" class="omni-directory-error">
+        <text class="omni-menu-note" role="alert">{{ projectsError }}</text>
+        <button
+          class="omni-menu-row"
+          role="button"
+          data-omni-keyboard
+          tabindex="0"
+          hover-class="none"
+          @click="emit('reloadProjects')"
+        >
+          重试
+        </button>
+      </view>
+      <text
+        v-if="!projects.length && !projectsLoading && !projectsError"
+        class="omni-menu-note"
+      >
+        暂无可选项目
+      </text>
+      <view v-if="projects.length" class="omni-directory-list">
         <button
           v-for="project in projects"
           :key="project.id"

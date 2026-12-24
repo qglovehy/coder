@@ -160,10 +160,12 @@ onBeforeUnmount(() => {
         :aria-label="inKnowledge ? '返回会话' : '返回基础模式'"
         @click.stop="emit('back')"
       >
-        <text class="omni-back-label">{{
-          inKnowledge ? '返回会话' : '返回基础模式'
-        }}</text>
-        <AppIcon name="arrow-left" :size="15" />
+        <view class="omni-back-surface" aria-hidden="true">
+          <text class="omni-back-label">{{
+            inKnowledge ? '返回会话' : '返回基础模式'
+          }}</text>
+          <AppIcon name="arrow-left" :size="15" />
+        </view>
       </button>
       <view class="omni-device" role="group" aria-label="设备状态">
         <slot name="device" />

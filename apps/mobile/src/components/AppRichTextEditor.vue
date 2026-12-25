@@ -408,7 +408,7 @@ defineExpose({ insertImages })
       aria-label="正文格式"
     >
       <button
-        class="rich-text-tool rich-text-ai"
+        class="rich-text-tool rich-text-ai workspace-surface-control"
         hover-class="none"
         role="button"
         :loading="formatting"
@@ -790,21 +790,25 @@ defineExpose({ insertImages })
 }
 .rich-text-tool.rich-text-ai {
   padding-inline: 9px;
+  border-radius: var(--radius-6);
   gap: 4px;
   white-space: nowrap;
 }
+.rich-text-tool.rich-text-ai.workspace-surface-control:is(:disabled, [disabled]) {
+  --button-disabled-background: var(--liquid-glass-texture, none)
+    var(--liquid-glass-fill, transparent);
+}
 .rich-text-tool.rich-text-ai-settings {
   margin-inline-end: 4px;
-}
-.rich-text-tool.rich-text-ai-settings.has-requirements {
-  color: var(--control-accent-foreground);
-  background: var(--control-accent);
 }
 .rich-text-settings-icon {
   width: 15px;
   height: 15px;
   background: currentColor;
   mask: url('/static/icons/settings.svg') center / contain no-repeat;
+}
+.rich-text-ai-settings.has-requirements .rich-text-settings-icon {
+  background-color: var(--control-accent);
 }
 .rich-text-tool.textColor text {
   font-weight: 600;

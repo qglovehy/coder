@@ -216,6 +216,7 @@ async function fixture() {
         import {createPinia} from 'pinia'
         import {createApplicationPinia} from './apps/mobile/src/store'
         import {usePreferencesStore} from './apps/mobile/src/store/preferences'
+        import {useThreadStore} from './apps/mobile/src/store/thread'
         import Outlet from './packages/plugin-ui/src/PluginOutlet.vue'
         import Icon from './apps/mobile/src/components/AppIcon.vue'
         import Temperature from './apps/mobile/src/pages/workspace/components/temperature/ComputerTemperature.vue'
@@ -533,6 +534,7 @@ async function fixture() {
           const mixed = ref(true)
           window.disableMixed = () => { mixed.value = false }
           const provider = 'api-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+          const liveThread = options.generated?.kind === 'imageView' ? useThreadStore(state) : undefined
           const thread = {
             id:'list-thread',projectId:'test',name:'列表测试',readOnly:false,
             turns:[{id:'turn-1',status:'completed',
@@ -556,15 +558,32 @@ async function fixture() {
               })),
               turn.items[0],
             ]
-            thread.turns = [presentConversationTurn(turn)]
+            const completed = presentConversationTurn(turn)
+            if (liveThread) {
+              thread.turns = [{
+                ...turn, status:'inProgress',
+                items:turn.items.map((item) => ({...item, attachments:undefined})),
+              }]
+              liveThread.current = thread
+              window.completeFixtureImageTurn = () => liveThread.applyEvent({
+                action:'turn.completed', payload:{ threadId:thread.id, turn:completed },
+              })
+            } else {
+              thread.turns = [completed]
+            }
             transport.request = async (action, payload) => {
+              if (action === 'image.prepare' && payload.threadId === thread.id &&
+                payload.projectId === thread.projectId) {
+                return files.find(({id}) => payload.itemId === 'tool-' + id)
+              }
               if (action !== 'attachment.read' || payload.projectId !== thread.projectId ||
                 !files.some(({ id }) => id === payload.id)) throw new Error('unexpected image request')
               return {data, offset:size}
             }
           }
           createApp({render:()=>h(ChatStream,{
-            thread,busy:false,opening:false,diff:options.diff || '',revision:0,mixedAnswerEnabled:mixed.value,
+            thread:liveThread?.current ?? thread,busy:false,opening:false,diff:options.diff || '',
+            revision:liveThread?.contentRevision ?? 0,mixedAnswerEnabled:mixed.value,
             singleScreen: options.singleScreen,
             connections:modelDetails && [{id:provider,name:modelDetails.source}],
           })}).use(state).mount(container)
@@ -1072,9 +1091,16 @@ async function openFixturePage(browser, width, theme, hasTouch = false, origin =
   return { page, errors, height }
 }
 
-test('全能模式顶栏宽屏由右侧定高，窄屏两侧分行', { timeout: 90000 }, async (context) => {
+test('全能模式顶栏留出标题、路径和内存间距，窄屏两侧分行', { timeout: 90000 }, async (context) => {
   const browser = await launchBrowser(context)
   const { page, errors } = await openFixturePage(browser, 1434, 'dark')
+
+  await page.route('https://api.github.com/repos/qglovehy/coder/releases/latest', (route) =>
+    route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { tag_name: 'v0.0.0', draft: false, prerelease: false },
+    }),
+  )
 
   await page.addStyleTag({
     path: resolve(mobile, 'src/pages/workspace/omni/omni.css'),
@@ -1109,13 +1135,13 @@ test('全能模式顶栏宽屏由右侧定高，窄屏两侧分行', { timeout: 
       const left = await leading.boundingBox()
       const right = await actions.boundingBox()
 
-      assert.equal(bounds.height, baseline.height)
+      if (!props.directory) {
+        assert.equal(bounds.height, baseline.height)
+      }
 
       assert.equal(right.y - bounds.y, 12)
 
-      assert.equal(bounds.y + bounds.height - right.y - right.height, 16)
-
-      assert.ok(left.height <= right.height)
+      assert.equal(bounds.height, 12 + Math.max(left.height, right.height) + 16)
 
       assert.ok(left.x + left.width <= right.x)
     }
@@ -1134,6 +1160,32 @@ test('全能模式顶栏宽屏由右侧定高，窄屏两侧分行', { timeout: 
   )
 
   assert.ok(narrowLeading.x + narrowLeading.width <= 390, JSON.stringify(narrowLeading))
+
+  for (const width of [320, 390, 768, 1835]) {
+    await page.setViewportSize({ width, height: 800 })
+    const title = await leading.locator('.omni-thread-title').boundingBox()
+    const path = await leading.locator('.omni-thread-path').boundingBox()
+    const memory = await leading.locator('.omni-session-memory').boundingBox()
+
+    assert.ok(
+      path.y - (title.y + title.height) >= 4,
+      `宽度 ${width} 的标题和路径间距`,
+    )
+
+    assert.ok(
+      memory.y - (title.y + title.height) >= 4,
+      `宽度 ${width} 的标题和内存间距`,
+    )
+
+    assert.ok(
+      memory.x - (path.x + path.width) >= 12,
+      `宽度 ${width} 的路径和内存间距`,
+    )
+
+    assert.ok(memory.x + memory.width <= width)
+  }
+
+  await page.setViewportSize({ width: 390, height: 800 })
 
   const network = leading.getByRole('button', { name: '查看上下行网速' })
 
@@ -1194,6 +1246,20 @@ test('全能模式顶栏宽屏由右侧定高，窄屏两侧分行', { timeout: 
   await network.click()
 
   assert.equal(await page.evaluate(() => window.fixtureNetworkOpened), true)
+
+  await page.setViewportSize({ width: 1366, height: 800 })
+
+  await page.evaluate(() => window.setFixtureOmniHeading({ liquidGlass: true }))
+
+  const singleLineDot = await network.locator('.desktop-network-indicator').boundingBox()
+  const downloadBox = await network.locator('.desktop-network-down').boundingBox()
+
+  assert.ok(
+    Math.abs(
+      singleLineDot.y + singleLineDot.height / 2 -
+      (downloadBox.y + downloadBox.height / 2),
+    ) < 0.5,
+  )
 
   assert.deepEqual(errors, [])
 })
@@ -1644,6 +1710,17 @@ test(
           window.showChatList('图片已画好', '', undefined, { generated }),
         { count, data: image.toString('base64'), size: image.length, kind },
       )
+
+      if (kind === 'imageView') {
+        const thumbnails = page.locator('.message-image')
+
+        await thumbnails.nth(count - 1).waitFor()
+
+        await page.evaluate(() => window.completeFixtureImageTurn())
+
+        await thumbnails.first().waitFor({ state: 'detached' })
+      }
+
       const reply = page
         .locator('.agent-reply')
         .filter({ hasText: '图片已画好' })
@@ -3991,7 +4068,7 @@ test(
 )
 
 test(
-  '新建笔记和资料的格式化特殊要求独立，齿轮随内容显示主题色',
+  '新建笔记和资料的格式化设置随内容显示主题色，格式化按钮跟随特效',
   { timeout: 90000 },
   async (context) => {
     const browser = await launchBrowser(context)
@@ -4002,17 +4079,29 @@ test(
     ]) {
       const { page, errors } = await openFixturePage(browser, width, theme)
 
+      await page.addStyleTag({
+        path: resolve(mobile, 'src/styles/liquid-glass.css'),
+      })
+
       await page.evaluate((kind) => window.showSourceLibrary(kind), kind)
       const create = page.getByRole('button', { name: title, exact: true })
       const dialog = page.getByRole('dialog', { name: title, exact: true })
       const settings = dialog.getByRole('button', { name: 'AI 格式化设置' })
       const requirements = dialog.getByRole('textbox', { name: '格式化特殊要求' })
+      const format = dialog.getByRole('button', {
+        name: 'AI 格式化',
+        exact: true,
+      })
+      const iconColor = () =>
+        settings.locator('.rich-text-settings-icon').evaluate(
+          (icon) => getComputedStyle(icon).backgroundColor,
+        )
       const background = () =>
         settings.evaluate((button) => getComputedStyle(button).backgroundColor)
 
       await create.click()
 
-      const initial = await background()
+      const initial = await iconColor()
       const accent = await settings.evaluate((button) => {
         const probe = document.createElement('span')
 
@@ -4033,17 +4122,78 @@ test(
 
       await requirements.fill('   ')
 
-      assert.equal(await background(), initial)
+      assert.equal(await iconColor(), initial)
 
       await requirements.fill('按主题整理')
 
-      assert.equal(await background(), accent)
+      assert.equal(await iconColor(), accent)
+
+      assert.equal(await background(), 'rgba(0, 0, 0, 0)')
 
       await settings.click()
 
       await requirements.waitFor({ state: 'hidden' })
 
-      assert.equal(await background(), accent)
+      assert.equal(await iconColor(), accent)
+
+      assert.equal(await background(), 'rgba(0, 0, 0, 0)')
+
+      let glassTexture
+
+      for (const [classes, filter] of [
+        [[], 'none'],
+        [['omni-effects'], 'blur(8px) saturate(1.5)'],
+        [['omni-effects', 'omni-effects-glass'], 'blur(16px) saturate(1.8)'],
+        [
+          ['omni-effects', 'omni-effects-glass', 'omni-effects-crystal'],
+          'blur(16px) saturate(1.8)',
+        ],
+      ]) {
+        await page.evaluate((effects) => {
+          document.documentElement.className = [
+            `theme-${document.documentElement.dataset.theme}`,
+            'workspace',
+            'omni-active',
+            ...effects,
+          ].join(' ')
+        }, classes)
+
+        assert.equal(await format.isDisabled(), true)
+
+        const { backdropFilter, backgroundImage, borderRadius } =
+          await format.evaluate((button) => {
+            const style = getComputedStyle(button)
+
+            return {
+              backdropFilter: style.backdropFilter,
+              backgroundImage: style.backgroundImage,
+              borderRadius: style.borderRadius,
+            }
+          })
+
+        assert.equal(backdropFilter, filter)
+
+        assert.equal(borderRadius, '6px')
+
+        assert.equal(backgroundImage === 'none', classes.length === 0, classes.join(' '))
+
+        assert.equal(await background(), 'rgba(0, 0, 0, 0)')
+
+        assert.equal(await iconColor(), accent)
+
+        if (classes.length === 2) {glassTexture = backgroundImage}
+
+        if (classes.length === 3) {assert.notEqual(backgroundImage, glassTexture)}
+      }
+
+      await dialog.locator('.tiptap').fill('待格式化的正文')
+
+      assert.equal(await format.isEnabled(), true)
+
+      assert.notEqual(
+        await format.evaluate((button) => getComputedStyle(button).backgroundImage),
+        'none',
+      )
 
       await settings.click()
 
@@ -4051,7 +4201,7 @@ test(
 
       await requirements.fill('')
 
-      assert.equal(await background(), initial)
+      assert.equal(await iconColor(), initial)
 
       await requirements.fill('只用于这份内容')
 
@@ -4061,7 +4211,7 @@ test(
 
       await create.click()
 
-      assert.equal(await background(), initial)
+      assert.equal(await iconColor(), initial)
 
       await settings.click()
 

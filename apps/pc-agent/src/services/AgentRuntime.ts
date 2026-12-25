@@ -62,6 +62,10 @@ export class AgentRuntime {
     string,
     { projectId: string; cwd: string; path: string }
   >()
+  private liveReplyItems = new Map<
+    string,
+    { turnId: string; items: Map<string, CodexItem> }
+  >()
   private soulMemory = new SoulTurnMemory((event) =>
     this.gateway.broadcast('soul.activity', event, event.threadId),
   )
@@ -227,6 +231,8 @@ export class AgentRuntime {
       this.compacting.clear()
 
       this.loaded.clear()
+
+      this.liveReplyItems.clear()
 
       this.instructions.clear()
 
@@ -807,6 +813,8 @@ export class AgentRuntime {
       this.archivedThreads.set(threadId, projectId)
 
       this.loaded.delete(threadId)
+
+      this.liveReplyItems.delete(threadId)
 
       this.recoveredTurns.delete(threadId)
 
@@ -2062,9 +2070,34 @@ export class AgentRuntime {
 
       this.compacting.delete(threadId)
 
+      const live = this.liveReplyItems.get(threadId)
+      const original = payload.turn
+      const originals = new Map(original.items?.map((item) => [item.id, item]))
+
+      if (live?.turnId === original.id) {
+        this.liveReplyItems.delete(threadId)
+
+        if (original.status === 'completed') {
+          for (const [id, item] of live.items) {
+            const snapshot = originals.get(id)
+
+            if (!snapshot) {
+              originals.set(id, item)
+            } else if (snapshot.type === item.type && item.type === 'imageView') {
+              originals.set(id, { ...snapshot, path: snapshot.path || item.path })
+            } else if (snapshot.type === item.type && !snapshot.text) {
+              originals.set(id, { ...snapshot, text: item.text })
+            }
+          }
+        }
+      }
+
       const completed = projectId
-        ? this.turnWithToolAttachments(projectId, threadId, payload.turn)
-        : this.adapter.turn(payload.turn)
+        ? this.turnWithToolAttachments(projectId, threadId, {
+            ...original,
+            items: [...originals.values()],
+          })
+        : this.adapter.turn(original)
 
       this.soulMemory.completed(threadId, completed)
 
@@ -2150,6 +2183,27 @@ export class AgentRuntime {
       payload.item
     ) {
       const projectId = this.loaded.get(threadId)
+      const { item: source, turnId } = payload
+
+      // 完成通知有时省略执行项，保留已经收到的图片来源和最终答复。
+      if (
+        projectId &&
+        turnId &&
+        ((source.type === 'imageView' && source.path) ||
+          (method === 'item/completed' &&
+            source.type === 'agentMessage' &&
+            source.phase !== 'commentary'))
+      ) {
+        const current = this.liveReplyItems.get(threadId)
+        const live =
+          current?.turnId === turnId
+            ? current
+            : { turnId, items: new Map<string, CodexItem>() }
+
+        live.items.set(source.id, source)
+
+        this.liveReplyItems.set(threadId, live)
+      }
 
       if (projectId && payload.item.type === 'imageView') {
         this.rememberImage(

@@ -46,13 +46,20 @@ export function presentConversationTurn(turn: RemoteTurn): RemoteTurn {
       ({ type, phase }) => type === 'agentMessage' && phase !== 'commentary',
     )
 
-  if (generated.length && reply) {
+  const replyImages =
+    reply?.attachments?.filter(
+      ({ kind, unavailableReason }) => kind === 'image' && !unavailableReason,
+    ) ?? []
+
+  if (reply && (replyImages.length || generated.length)) {
     const displayed = new Set(
       items.flatMap(({ presentation }) =>
         presentation ? [...mixedAnswerImageIds(presentation)] : [],
       ),
     )
-    const photos = new Map(generated.map((file) => [file.id, file]))
+    const photos = new Map(
+      [...replyImages, ...generated].map((file) => [file.id, file]),
+    )
 
     items[items.indexOf(reply)] = presentGeneratedImages(
       reply,

@@ -199,7 +199,8 @@
 .omni-thread-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
+  margin-block-start: 4px;
   min-width: 0;
 }
 
@@ -230,6 +231,11 @@
   position: absolute;
   inset-block-start: 8px;
   inset-inline-start: 8px;
+}
+
+.desktop-network:not(.desktop-network-stacked) .desktop-network-indicator {
+  inset-block: 0;
+  margin-block: auto;
 }
 
 .omni-header .omni-session-memory {

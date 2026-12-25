@@ -89,6 +89,11 @@ test(
     const source = join(root, 'outside.png')
     const joinedPath = source.replaceAll('\\', '/')
     const viewedLink = joinedPath.startsWith('/') ? joinedPath : '/' + joinedPath
+    const yesterday = join(project, '.pictures', 'yesterday.png')
+    const yesterdayLink = yesterday.replaceAll('\\', '/').replace(
+      new RegExp('^([a-z]:/)', 'i'),
+      '$1 ',
+    )
     const clipboard = join(root, 'codex-clipboard-import-test.png')
     const notes = join(project, 'notes.md')
     const secret = join(other, 'private.txt')
@@ -96,6 +101,10 @@ test(
     mkdirSync(project)
 
     mkdirSync(other)
+
+    mkdirSync(join(project, '.pictures'))
+
+    writeFileSync(yesterday, png)
 
     writeFileSync(source, png)
 
@@ -174,10 +183,12 @@ test(
               generation,
               { ...generation, id: 'invalid', result: 'not a picture' },
               { ...generation, id: 'failed', status: 'failed' },
+              { id: 'yesterday-view', type: 'imageView', path: yesterday },
+              { id: 'latest-view', type: 'imageView', path: source },
               {
                 id: 'reply',
                 type: 'agentMessage',
-                text: '图片已生成 [查看原图](' + viewedLink + ')',
+                text: `图片已生成 [昨天](${yesterdayLink}) · [过去](${viewedLink})`,
               },
             ],
           },
@@ -317,19 +328,32 @@ test(
       ({ id }) => id === generation.id,
     )!.attachments![0]
     const viewed = history.turns[0].items[0].attachments?.[0]
+    const yesterdayFile = history.turns[0].items.find(
+      ({ id }) => id === 'yesterday-view',
+    )?.attachments?.[0]
 
     assert.ok(viewed)
+
+    assert.ok(yesterdayFile)
+
+    const latestView = await request<RemoteAttachment>('image.prepare', {
+      ...scope,
+      itemId: 'latest-view',
+    })
+
+    assert.equal(viewed.id, latestView.id)
 
     const gallery = reply.presentation?.sections.at(-1)?.blocks[0]
 
     assert.equal(gallery?.type, 'imageGrid')
 
     assert.deepEqual(gallery.images.map(({ assetId }) => assetId), [
+      yesterdayFile.id,
       viewed.id,
       generated.id,
     ])
 
-    assert.equal(reply.attachments?.length, 2)
+    assert.equal(reply.attachments?.length, 3)
 
     assert.equal(
       history.turns[0].items.find(({ id }) => id === 'invalid')?.text,
@@ -564,34 +588,48 @@ test(
       item: generation,
     })
 
+    for (const item of [
+      { id: 'linked-view', type: 'imageView', path: source },
+      { id: 'unlinked-view', type: 'imageView', path: notes },
+      { id: 'yesterday-view', type: 'imageView', path: yesterday },
+      {
+        id: 'live-reply',
+        type: 'agentMessage',
+        phase: 'final_answer',
+        text: `图片已生成 [昨天](${yesterdayLink}) · [查看原图](${pathToFileURL(source).href})`,
+      },
+    ]) {
+      rpc.emit('notification', 'item/completed', {
+        threadId: 'live',
+        turnId: 'turn-live',
+        item,
+      })
+    }
+
     rpc.emit('notification', 'turn/completed', {
       threadId: 'live',
       turn: {
         id: 'turn-live',
         status: 'completed',
-        items: [
-          { ...generation, result: undefined },
-          { id: 'linked-view', type: 'imageView', path: source },
-          { id: 'unlinked-view', type: 'imageView', path: notes },
-          {
-            id: 'live-reply',
-            type: 'agentMessage',
-            text: '图片已生成 [查看原图](' + pathToFileURL(source).href + ')',
-          },
-        ],
+        items: [{ ...generation, result: undefined }],
       },
     })
 
     const liveTurn = await completion
     const liveReply = presentConversationTurn(liveTurn).items.at(-1)!
-    const liveGenerated = liveReply.attachments![0]
+    const liveGenerated = liveTurn.items.find(({ id }) => id === generation.id)!
+      .attachments![0]
 
     assert.equal(
       liveReply.presentation?.sections.at(-1)?.blocks[0]?.type,
       'imageGrid',
     )
 
-    assert.equal(liveReply.attachments?.length, 2)
+    assert.deepEqual(liveReply.attachments?.map(({ name }) => name), [
+      'yesterday.png',
+      'outside.png',
+      generated.name,
+    ])
 
     assert.equal(
       liveTurn.items.find(({ id }) => id === 'unlinked-view')?.attachments,

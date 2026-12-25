@@ -77,8 +77,12 @@ function localPath(cwd: string | undefined, target: unknown) {
  */
 function replyFilePaths(cwd: string, text: string) {
   const paths = new Set<string>()
+  const source = text.replace(
+    new RegExp('(\\]\\(<?/?[a-z]:/)[ \\t]+(?=[^/\\s])', 'gi'),
+    '$1',
+  )
 
-  for (const { children } of markdown.parse(text, {})) {
+  for (const { children } of markdown.parse(source, {})) {
     for (const token of children ?? []) {
       const href = token.type === 'link_open' && token.attrGet('href')
 
@@ -133,7 +137,8 @@ export function restoreReplyImageViews(
   const links = replyFilePaths(cwd, reply.text)
   const files = new Map<string, RemoteAttachment>()
 
-  for (const item of views) {
+  // 同一张图重画后会再次预览，优先使用该路径的最后一条记录。
+  for (const item of views.reverse()) {
     const source = originals.get(item.id)
 
     if (!source?.path || source.status === 'failed') {
@@ -161,6 +166,16 @@ export function restoreReplyImageViews(
     } catch {
       // 原图无法读取时保留原来的链接和查看图片入口。
     }
+  }
+
+  const displayed = [...links].flatMap((path) => {
+    const file = files.get(path)
+
+    return file ? [file] : []
+  })
+
+  if (displayed.length) {
+    reply.attachments = [...(reply.attachments ?? []), ...displayed]
   }
 }
 

@@ -98,6 +98,18 @@ export async function copyBrowserImage(source: string) {
     typeof ClipboardItem !== 'undefined' &&
     typeof navigator.clipboard?.write === 'function'
   ) {
+    const pngPrefix = 'data:image/png;base64,'
+
+    if (source.startsWith(pngPrefix)) {
+      const bytes = Uint8Array.from(atob(source.slice(pngPrefix.length)), (byte) =>
+        byte.charCodeAt(0),
+      )
+      const image = new Blob([bytes], { type: 'image/png' })
+
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': image })])
+
+      return
+    }
     const image = pngRepresentation(source)
 
     try {

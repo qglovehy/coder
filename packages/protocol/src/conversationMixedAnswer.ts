@@ -29,7 +29,8 @@ export function presentConversationTurn(turn: RemoteTurn): RemoteTurn {
   const generated = items
     .filter(
       ({ type, status }) =>
-        type === 'imageGeneration' && status === 'completed',
+        (type === 'imageGeneration' && status === 'completed') ||
+        type === 'imageView',
     )
     .flatMap(
       ({ attachments }) =>

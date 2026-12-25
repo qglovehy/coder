@@ -35,8 +35,19 @@ const activityTypes = [
 export function chatItemRows(turn: RemoteTurn): ChatItemRow[] {
   const rows: ChatItemRow[] = []
   const inProgress = ['starting', 'inProgress', 'running'].includes(turn.status)
+  const replyImages = new Set(
+    turn.items
+      .filter(({ type }) => type === 'agentMessage')
+      .flatMap(({ attachments }) => (attachments ?? []).map(({ id }) => id)),
+  )
 
   for (const item of turn.items) {
+    if (
+      item.type === 'imageView' &&
+      item.attachments?.some(({ id }) => replyImages.has(id))
+    ) {
+      continue
+    }
     const previous = rows[rows.length - 1]
 
     if (activityTypes.includes(item.type)) {

@@ -9,6 +9,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { WebSocket, type RawData } from 'ws'
 import type {
@@ -86,6 +87,8 @@ test(
     const project = join(root, 'project')
     const other = join(root, 'other')
     const source = join(root, 'outside.png')
+    const joinedPath = source.replaceAll('\\', '/')
+    const viewedLink = joinedPath.startsWith('/') ? joinedPath : '/' + joinedPath
     const clipboard = join(root, 'codex-clipboard-import-test.png')
     const notes = join(project, 'notes.md')
     const secret = join(other, 'private.txt')
@@ -171,7 +174,11 @@ test(
               generation,
               { ...generation, id: 'invalid', result: 'not a picture' },
               { ...generation, id: 'failed', status: 'failed' },
-              { id: 'reply', type: 'agentMessage', text: '图片已生成' },
+              {
+                id: 'reply',
+                type: 'agentMessage',
+                text: '图片已生成 [查看原图](' + viewedLink + ')',
+              },
             ],
           },
         ],
@@ -306,11 +313,23 @@ test(
     assert.equal(history.name, 'select得短一点')
 
     const reply = presentConversationTurn(history.turns[0]).items.at(-1)!
-    const generated = reply.attachments![0]
+    const generated = history.turns[0].items.find(
+      ({ id }) => id === generation.id,
+    )!.attachments![0]
+    const viewed = history.turns[0].items[0].attachments?.[0]
 
-    assert.equal(reply.presentation?.sections.at(-1)?.blocks[0]?.type, 'image')
+    assert.ok(viewed)
 
-    assert.equal(reply.attachments?.length, 1)
+    const gallery = reply.presentation?.sections.at(-1)?.blocks[0]
+
+    assert.equal(gallery?.type, 'imageGrid')
+
+    assert.deepEqual(gallery.images.map(({ assetId }) => assetId), [
+      viewed.id,
+      generated.id,
+    ])
+
+    assert.equal(reply.attachments?.length, 2)
 
     assert.equal(
       history.turns[0].items.find(({ id }) => id === 'invalid')?.text,
@@ -552,17 +571,31 @@ test(
         status: 'completed',
         items: [
           { ...generation, result: undefined },
-          { id: 'live-reply', type: 'agentMessage', text: '图片已生成' },
+          { id: 'linked-view', type: 'imageView', path: source },
+          { id: 'unlinked-view', type: 'imageView', path: notes },
+          {
+            id: 'live-reply',
+            type: 'agentMessage',
+            text: '图片已生成 [查看原图](' + pathToFileURL(source).href + ')',
+          },
         ],
       },
     })
 
-    const liveReply = presentConversationTurn(await completion).items.at(-1)!
+    const liveTurn = await completion
+    const liveReply = presentConversationTurn(liveTurn).items.at(-1)!
     const liveGenerated = liveReply.attachments![0]
 
     assert.equal(
       liveReply.presentation?.sections.at(-1)?.blocks[0]?.type,
-      'image',
+      'imageGrid',
+    )
+
+    assert.equal(liveReply.attachments?.length, 2)
+
+    assert.equal(
+      liveTurn.items.find(({ id }) => id === 'unlinked-view')?.attachments,
+      undefined,
     )
 
     assert.notEqual(liveGenerated.id, generated.id)

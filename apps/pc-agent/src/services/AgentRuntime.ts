@@ -36,7 +36,7 @@ import {
   openLocalConfiguration,
 } from './LocalConfiguration'
 import { latestHistorySnapshot } from './ThreadHistory'
-import { openChatFile } from './ChatFiles'
+import { openChatFile, restoreReplyImageViews } from './ChatFiles'
 import { conversationSnapshotLimit } from '@coder/protocol/thread'
 import { skillReferences } from '@coder/protocol/skillReferences'
 import { resolve } from 'node:path'
@@ -998,6 +998,15 @@ export class AgentRuntime {
             )
           }
         }
+
+        restoreReplyImageViews(
+          this.attachments,
+          projectId,
+          thread.id,
+          result.thread.cwd,
+          turn,
+          originalItems,
+        )
       }
 
       thread.readOnly = readOnly
@@ -2464,9 +2473,10 @@ export class AgentRuntime {
     original: NonNullable<CodexNotification['turn']>,
   ) {
     const turn = this.adapter.turn(original)
+    const originals = new Map(original.items?.map((item) => [item.id, item]))
 
     for (const item of turn.items) {
-      const source = original.items?.find((entry) => entry.id === item.id)
+      const source = originals.get(item.id)
 
       if (source) {
         this.restoreToolAttachments(
@@ -2479,6 +2489,15 @@ export class AgentRuntime {
         )
       }
     }
+
+    restoreReplyImageViews(
+      this.attachments,
+      projectId,
+      threadId,
+      this.registry.resolve(projectId, false),
+      turn,
+      originals,
+    )
 
     return turn
   }

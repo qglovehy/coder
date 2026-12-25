@@ -5,7 +5,8 @@ import { basename, isAbsolute, normalize, relative, resolve, sep } from 'node:pa
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import MarkdownIt from 'markdown-it'
-import type { RemoteTurn } from '@coder/protocol/remote'
+import type { RemoteAttachment, RemoteTurn } from '@coder/protocol/remote'
+import type { CodexItem } from '../codex/types'
 import { attachmentLimits } from '@coder/protocol/attachments'
 import {
   resourceFileType,
@@ -68,6 +69,99 @@ function localPath(cwd: string | undefined, target: unknown) {
   }
 
   return normalize(path)
+}
+
+/** 解析答复里实际可点击的本地文件链接。
+ * @param cwd 经过校验的会话目录。
+ * @param text 助手回复原文。
+ */
+function replyFilePaths(cwd: string, text: string) {
+  const paths = new Set<string>()
+
+  for (const { children } of markdown.parse(text, {})) {
+    for (const token of children ?? []) {
+      const href = token.type === 'link_open' && token.attrGet('href')
+
+      if (!href) {
+        continue
+      }
+
+      try {
+        paths.add(
+          localPath(
+            cwd,
+            new RegExp('^file:', 'i').test(href) ? href : decodeURIComponent(href),
+          ),
+        )
+      } catch {
+        // 网页链接和不能在当前电脑解析的路径不参与匹配。
+      }
+    }
+  }
+
+  return paths
+}
+
+/** 恢复最终答复明确引用的工具图片，使用与查看图片相同的附件副本。
+ * @param attachments 会话所属项目的附件存储。
+ * @param projectId 已校验的项目标识。
+ * @param threadId 原生会话标识。
+ * @param cwd 经过校验的会话目录。
+ * @param turn 准备发布的轮次。
+ * @param originals 原生执行项索引，图片来源只能取自当前轮次中的查看记录。
+ */
+export function restoreReplyImageViews(
+  attachments: AttachmentStore,
+  projectId: string,
+  threadId: string,
+  cwd: string,
+  turn: RemoteTurn,
+  originals: ReadonlyMap<string, CodexItem>,
+) {
+  if (turn.status !== 'completed') {
+    return
+  }
+  const views = turn.items.filter(({ type }) => type === 'imageView')
+  const reply = turn.items
+    .slice()
+    .reverse()
+    .find(({ type, phase }) => type === 'agentMessage' && phase !== 'commentary')
+
+  if (!views.length || !reply?.text) {
+    return
+  }
+  const links = replyFilePaths(cwd, reply.text)
+  const files = new Map<string, RemoteAttachment>()
+
+  for (const item of views) {
+    const source = originals.get(item.id)
+
+    if (!source?.path || source.status === 'failed') {
+      continue
+    }
+
+    try {
+      const path = localPath(cwd, source.path)
+
+      if (!links.has(path)) {
+        continue
+      }
+      const file =
+        files.get(path) ??
+        attachments.snapshotImage(
+          projectId,
+          cwd,
+          path,
+          JSON.stringify([threadId, item.id]),
+        )
+
+      files.set(path, file)
+
+      item.attachments = [file]
+    } catch {
+      // 原图无法读取时保留原来的链接和查看图片入口。
+    }
+  }
 }
 
 /** 只认可电脑保存的助手答复中的真实链接，排除用户输入、代码示例和图片。

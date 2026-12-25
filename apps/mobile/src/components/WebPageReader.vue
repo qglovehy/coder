@@ -149,7 +149,18 @@ function copyContext(event: MouseEvent) {
         :src="pdfPreview"
         :title="url"
       />
+      <img
+        v-else-if="image"
+        :key="image.source"
+        class="webpage-image"
+        :src="image.source"
+        :alt="image.name"
+        draggable="false"
+        @error="emit('imageError')"
+        @contextmenu="copyContext"
+      />
       <!-- #endif -->
+      <!-- #ifndef H5 -->
       <image
         v-if="!pdfPreview && image"
         :key="image.source"
@@ -158,8 +169,8 @@ function copyContext(event: MouseEvent) {
         :aria-label="image.name"
         mode="aspectFit"
         @error="emit('imageError')"
-        @contextmenu="copyContext"
       />
+      <!-- #endif -->
 
       <AppScrollView v-else-if="!pdfPreview" scroll-y class="webpage-content">
         <text v-if="loading" class="webpage-status" role="status">{{
@@ -283,6 +294,7 @@ function copyContext(event: MouseEvent) {
   width: 100%;
   min-height: 0;
   height: 0;
+  object-fit: contain;
 }
 .webpage-pdf {
   flex: 1;

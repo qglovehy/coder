@@ -544,14 +544,14 @@ async function fixture() {
             ]}],
           }
           if (options.generated) {
-            const { count, data, size } = options.generated
+            const { count, data, size, kind = 'imageGeneration' } = options.generated
             const files = Array.from({length:count}, (_, index) => ({
               id:'image-' + index, name:'生成图片.png', kind:'image', mime:'image/png', size,
             }))
             const [turn] = thread.turns
             turn.items = [
               ...files.map((file) => ({
-                id:'tool-' + file.id, type:'imageGeneration', status:'completed',
+                id:'tool-' + file.id, type:kind, status:'completed',
                 text:'生成图片', attachments:[file],
               })),
               turn.items[0],
@@ -1025,8 +1025,9 @@ async function launchBrowser(context) {
  * @param width 视口宽度。
  * @param theme 工作区配色。
  * @param hasTouch 是否模拟触摸设备。
+ * @param origin 测试页面来源，访问系统剪贴板时使用回环地址。
  */
-async function openFixturePage(browser, width, theme, hasTouch = false) {
+async function openFixturePage(browser, width, theme, hasTouch = false, origin = 'http://plugins.test') {
   const pageFixture = await (compiledFixture ??= fixture())
   const height = width === 900 ? 520 : 800
   const page = await browser.newPage({ viewport: { width, height }, hasTouch })
@@ -1044,7 +1045,7 @@ async function openFixturePage(browser, width, theme, hasTouch = false) {
     errors.push(error.message)
   })
 
-  await page.route('http://plugins.test/static/icons/**', async (route) => {
+  await page.route(origin + '/static/icons/**', async (route) => {
     const name = new URL(route.request().url()).pathname.split('/').at(-1)
 
     assert.match(name, new RegExp('^[a-z\\d-]+\\.svg$'))
@@ -1055,7 +1056,7 @@ async function openFixturePage(browser, width, theme, hasTouch = false) {
     })
   })
 
-  await page.route('http://plugins.test/', (route) =>
+  await page.route(origin + '/', (route) =>
     route.fulfill({
       contentType: 'text/html',
       body: `<!doctype html><html class="theme-${theme}" data-theme="${theme}"><meta charset="utf-8"><style>${pageFixture.css}
@@ -1064,7 +1065,7 @@ async function openFixturePage(browser, width, theme, hasTouch = false) {
     }),
   )
 
-  await page.goto('http://plugins.test/')
+  await page.goto(origin + '/')
 
   await page.addScriptTag({ content: pageFixture.script })
 
@@ -1631,16 +1632,17 @@ test(
       .png()
       .toBuffer()
 
-    for (const [width, count] of [
-      [360, 1],
-      [1024, 3],
+    for (const [width, count, kind] of [
+      [360, 1, 'imageGeneration'],
+      [1024, 3, 'imageGeneration'],
+      [1024, 3, 'imageView'],
     ]) {
       const { page, errors } = await openFixturePage(browser, width, 'dark')
 
       await page.evaluate(
         (generated) =>
           window.showChatList('图片已画好', '', undefined, { generated }),
-        { count, data: image.toString('base64'), size: image.length },
+        { count, data: image.toString('base64'), size: image.length, kind },
       )
       const reply = page
         .locator('.agent-reply')
@@ -1650,6 +1652,8 @@ test(
         await reply.getByRole('list', { name: '图片组' }).count(),
         count > 1 ? 1 : 0,
       )
+
+      assert.equal(await page.locator('.message-image').count(), 0)
 
       for (let index = 1; index <= count; index++) {
         const photo = reply.getByRole('button', {
@@ -3756,7 +3760,10 @@ test(
   { timeout: 90000 },
   async (context) => {
     const browser = await launchBrowser(context)
-    const { page, errors } = await openFixturePage(browser, 1024, 'dark')
+    const origin = 'http://127.0.0.1:9006'
+    const { page, errors } = await openFixturePage(browser, 1024, 'dark', false, origin)
+
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
     const image = await sharp({
       create: { width: 36, height: 24, channels: 3, background: '#36a796' },
     })
@@ -3765,35 +3772,6 @@ test(
 
     await page.evaluate(
       (source) => {
-        window.copiedPicture = []
-
-        window.ClipboardItem = class {
-          /** Store the browser clipboard item's MIME entries.
-           * @param values MIME entries supplied by the copy action.
-           */
-          constructor(values) {
-            this.values = values
-          }
-        }
-
-        Object.defineProperty(navigator, 'clipboard', {
-          configurable: true,
-          value: {
-            /** Verify the actual image data written by the browser action.
-             * @param entries Clipboard items prepared by the copy action.
-             */
-            async write(entries) {
-              const [item] = entries
-              const blob = await item.values['image/png']
-              const native = await createImageBitmap(blob)
-
-              window.copiedPicture.push([native.width, native.height])
-
-              native.close()
-            },
-          },
-        })
-
         window.uni.createSelectorQuery = () => {
           const query = {
             in: () => query,
@@ -3810,15 +3788,55 @@ test(
       'data:image/png;base64,' + image.toString('base64'),
     )
 
-    await page.locator('.webpage-image').click({ button: 'right' })
+    /** Copy from the right-click menu and verify the browser's actual clipboard.
+     * @param target Image in the active view.
+     */
+    async function copyOriginal(target) {
+      await page.evaluate(() => navigator.clipboard.writeText('未复制图片'))
 
-    await page.getByRole('button', { name: '复制图片', exact: true }).click()
+      await target.click({ button: 'right' })
 
-    await page.waitForFunction(() => window.copiedPicture.length === 1)
+      await page.getByRole('button', { name: '复制图片', exact: true }).click()
 
-    assert.deepEqual(await page.evaluate(() => window.copiedPicture), [
-      [36, 24],
-    ])
+      const deadline = Date.now() + 5000
+
+      while (Date.now() < deadline) {
+        const picture = await page.evaluate(async () => {
+          const [item] = await navigator.clipboard.read()
+
+          if (!item?.types.includes('image/png')) {
+            return
+          }
+
+          const image = await createImageBitmap(await item.getType('image/png'))
+          const size = [image.width, image.height]
+          const canvas = new OffscreenCanvas(image.width, image.height)
+          const context = canvas.getContext('2d')
+
+          context.drawImage(image, 0, 0)
+
+          image.close()
+
+          return { size, color: Array.from(context.getImageData(0, 0, 1, 1).data) }
+        })
+
+        if (picture) {
+          assert.deepEqual(picture, { size: [36, 24], color: [54, 167, 150, 255] })
+
+          return
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+
+      assert.fail('剪贴板中没有原图')
+    }
+
+    const filePreview = page.locator('img.webpage-image')
+
+    await filePreview.evaluate((image) => image.decode())
+
+    await copyOriginal(filePreview)
 
     await page.evaluate(
       (picture) =>
@@ -3831,22 +3849,11 @@ test(
     )
     const photo = page.getByRole('button', { name: '查看原图：图' })
 
-    await photo.click({ button: 'right' })
-
-    await page.getByRole('button', { name: '复制图片', exact: true }).click()
+    await copyOriginal(photo)
 
     await photo.click()
 
-    await page.locator('.attachment-full-image').click({ button: 'right' })
-
-    await page.getByRole('button', { name: '复制图片', exact: true }).click()
-
-    await page.waitForFunction(() => window.copiedPicture.length === 3)
-
-    assert.deepEqual(await page.evaluate(() => window.copiedPicture.slice(1)), [
-      [36, 24],
-      [36, 24],
-    ])
+    await copyOriginal(page.locator('.attachment-full-image'))
 
     assert.deepEqual(errors, [])
   },

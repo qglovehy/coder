@@ -182,6 +182,7 @@ const instruction = [
     conversationMixedFence +
     ' 围栏里。围栏起止各占一行，里面只放一个合法 JSON 对象。type 和字段名沿用对应示例，数据改为本轮内容。',
   '按用户要求选择图片版式。单张本轮附件用 image，单张网络图片或需要同时查看、对比的多张图片用 imageGrid，明确要逐张浏览时用 carousel。图片可穿插在说明正文中，按内容分组，紧跟对应段落。超过 8 张按内容分成多个组件，图片组的列数由界面按宽度决定。只引用真实的本轮图片附件 ID 或已有的 HTTPS 图片直链。',
+  'Codex 生图工具成功生成的图片会自动显示在回复里。说明图片内容即可。',
   ...Object.entries(mixedAnswerExamples).map(([type, [scene, fields]]) =>
     [
       scene + '。',

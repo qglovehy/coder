@@ -104,6 +104,11 @@ export interface AssistantTaskTool {
   needsAuthorization: boolean
 }
 export interface AssistantTurn {
+  programTask?: {
+    kind: AssistantProgramResult['kind']
+    fingerprint: string
+    result?: AssistantProgramResult
+  }
   cliWorkspace?: true
   attachments?: import('./remote').RemoteAttachment[]
   guidance?: string[]
@@ -176,6 +181,16 @@ export interface AssistantTurn {
   error?: string
   errorCode?: 'model-output-limit'
   proposal?: ReminderInput
+}
+
+export type AssistantProgramResult = import('./richText').RichTextImageTaskResult
+
+export interface AssistantProgramTask {
+  id: string
+  session: string
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+  error?: string
+  result?: AssistantProgramResult
 }
 export const assistantHistoryCapability = 'assistant.history'
 export const assistantKnowledgeTurnCapability = 'assistant.knowledge-turn'

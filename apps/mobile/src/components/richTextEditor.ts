@@ -8,6 +8,7 @@ export interface RichTextGeneratedImage {
   mime: string
   data: string
   size: number
+  savedId?: string
 }
 
 export interface RichTextImageJob {
@@ -23,6 +24,8 @@ export interface RichTextFormatPreview {
 }
 
 export interface RichTextImageStorage {
+  target?: () =>
+    import('@coder/protocol/richText').RichTextImageTarget | undefined
   lookup: (source: string) =>
     | (Omit<RichTextGeneratedImage, 'data'> & {
         read: () => Promise<string>

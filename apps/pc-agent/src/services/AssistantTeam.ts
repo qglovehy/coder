@@ -9,6 +9,7 @@ import type {
   AssistantTaskTool,
   AssistantTurn,
 } from '@coder/protocol/assistant'
+import { attachmentLimits } from '@coder/protocol/attachments'
 import type {
   RemoteAttachment,
   RemoteExecution,
@@ -373,6 +374,145 @@ export class AssistantTeam {
     const target = this.activeGuidance.get(taskId)
 
     return target?.available() ? target : undefined
+  }
+
+  /** Run the selected Codex model's image tool in a dedicated assistant conversation.
+   * @param execution The exact selected model and reasoning effort.
+   * @param text Image generation instructions.
+   * @param agentId The selected assistant persona.
+   * @param files Optional validated reference image.
+   * @param signal Cancellation for the parent task.
+   */
+  async generateImages(
+    execution: RemoteExecution & { provider: 'codex' | 'codex2' | 'codex3' },
+    text: string,
+    agentId: string | undefined,
+    files: RemoteAttachment[],
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted()
+    const project = this.workspace.registry.ensureAssistantWorkspace()
+    const client = {
+      socket: new EventEmitter() as unknown as WebSocket,
+      authenticated: true,
+      alive: true,
+      threads: new Set<string>(),
+    }
+    const thread = (await this.workspace.handle(
+      execution.provider,
+      'thread.start',
+      { projectId: project.id },
+      client,
+    )) as RemoteConversation
+    const interrupt = (turnId: string) =>
+      this.workspace.handle(
+        execution.provider,
+        'turn.interrupt',
+        { projectId: project.id, threadId: thread.id, turnId },
+        client,
+      )
+    const monitor = this.watchTurn(
+      thread.id,
+      '生图',
+      () => {},
+      () => false,
+      interrupt,
+      signal,
+    )
+    let turn: RemoteTurn | undefined
+
+    try {
+      signal.throwIfAborted()
+      const input = {
+        projectId: project.id,
+        threadId: thread.id,
+        model: execution.model,
+        effort: execution.effort,
+        settings: { agentId },
+        text,
+      }
+
+      turn = (await (files.length
+        ? this.workspace.sendWithAssistantAttachments(
+            execution.provider,
+            'turn.start',
+            input,
+            client,
+            files,
+            signal,
+          )
+        : this.workspace.handle(
+            execution.provider,
+            'turn.start',
+            input,
+            client,
+          ))) as RemoteTurn
+      const result = await monitor.wait(turn)
+
+      signal.throwIfAborted()
+
+      if (result.turn?.status !== 'completed') {
+        throw new Error(result.error || result.turn?.error || '生图任务未完成')
+      }
+      const images = new Map(
+        result.turn.items
+          .filter(
+            ({ type }) => type === 'agentMessage' || type === 'imageGeneration',
+          )
+          .flatMap(({ attachments }) => attachments ?? [])
+          .filter(
+            ({ kind, unavailableReason }) =>
+              kind === 'image' && !unavailableReason,
+          )
+          .map((file) => [file.id, file]),
+      )
+      const output: Buffer[] = []
+
+      for (const file of images.values()) {
+        if (!file.size || file.size > attachmentLimits.fileBytes) {
+          throw new Error('生成的图片超过附件大小上限')
+        }
+        const chunks: Buffer[] = []
+        let offset = 0
+
+        while (offset < file.size) {
+          signal.throwIfAborted()
+          const chunk = (await this.workspace.handle(
+            execution.provider,
+            'attachment.read',
+            {
+              projectId: project.id,
+              id: file.id,
+              offset,
+            },
+            client,
+          )) as { offset: number; data: string }
+          const bytes = Buffer.from(chunk.data, 'base64')
+
+          if (
+            !bytes.length ||
+            chunk.offset !== offset + bytes.length ||
+            chunk.offset > file.size
+          ) {
+            throw new Error('生成图片读取不完整')
+          }
+
+          chunks.push(bytes)
+
+          offset = chunk.offset
+        }
+
+        output.push(Buffer.concat(chunks))
+      }
+
+      return output
+    } finally {
+      monitor.close()
+
+      if (signal.aborted && turn) {
+        await interrupt(turn.id).catch(() => {})
+      }
+    }
   }
 
   /** 执行已经开始的创建操作，供直接创建和项目分工共用。

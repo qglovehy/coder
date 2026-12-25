@@ -980,7 +980,7 @@ export class AgentRuntime {
           const original = originalItems.get(item.id)
 
           if (original) {
-            this.restoreComputerImages(
+            this.restoreToolAttachments(
               projectId,
               thread.id,
               turn.id,
@@ -1994,7 +1994,7 @@ export class AgentRuntime {
 
     if (method === 'turn/started' && payload.turn) {
       const turn = projectId
-        ? this.computerTurn(projectId, threadId, payload.turn)
+        ? this.turnWithToolAttachments(projectId, threadId, payload.turn)
         : this.adapter.turn(payload.turn)
 
       this.soulMemory.started(threadId, turn)
@@ -2054,7 +2054,7 @@ export class AgentRuntime {
       this.compacting.delete(threadId)
 
       const completed = projectId
-        ? this.computerTurn(projectId, threadId, payload.turn)
+        ? this.turnWithToolAttachments(projectId, threadId, payload.turn)
         : this.adapter.turn(payload.turn)
 
       this.soulMemory.completed(threadId, completed)
@@ -2198,7 +2198,7 @@ export class AgentRuntime {
       if (projectId) {
         item.status ||= method === 'item/completed' ? 'completed' : 'inProgress'
 
-        this.restoreComputerImages(
+        this.restoreToolAttachments(
           projectId,
           threadId,
           payload.turnId || '',
@@ -2382,7 +2382,7 @@ export class AgentRuntime {
     })
   }
 
-  /** 将桌面工具结果保存为截图附件，并复用现有日志记录实际操作。
+  /** 保存生成的图片和桌面截图，并记录实际桌面操作。
    * @param projectId 已校验的项目。
    * @param threadId 原生会话。
    * @param turnId 当前执行轮次。
@@ -2390,7 +2390,7 @@ export class AgentRuntime {
    * @param item 即将展示的操作记录。
    * @param replay 是否只恢复历史，避免重复审计。
    */
-  private restoreComputerImages(
+  private restoreToolAttachments(
     projectId: string,
     threadId: string,
     turnId: string,
@@ -2398,12 +2398,36 @@ export class AgentRuntime {
     item: RemoteItem,
     replay = false,
   ) {
+    if (original.type === 'imageGeneration') {
+      if (item.status === 'completed') {
+        try {
+          item.attachments = [
+            this.attachments.snapshotGeneratedImage(
+              projectId,
+              threadId,
+              item.id,
+              typeof original.result === 'string' ? original.result : undefined,
+              original.savedPath,
+              process.env.CODEX_HOME,
+            ),
+          ]
+        } catch {
+          item.text = '生成的图片暂时无法读取'
+        }
+      }
+
+      return
+    }
+
     if (
       original.type !== 'mcpToolCall' ||
       original.server !== 'coder_computer'
     ) {
       return
     }
+
+    const result =
+      typeof original.result === 'object' ? original.result : undefined
 
     this.computerUse.record({
       projectId,
@@ -2412,11 +2436,11 @@ export class AgentRuntime {
       item,
       name: original.server,
       arguments: original.arguments,
-      content: original.result,
+      content: result,
       error:
         original.error?.message ||
-        (original.result?.isError
-          ? original.result.content
+        (result?.isError
+          ? result.content
               ?.filter(
                 (part) =>
                   part.type === 'text' &&
@@ -2429,12 +2453,12 @@ export class AgentRuntime {
     })
   }
 
-  /** 为完整轮次恢复截图，完成事件不得覆盖已经显示的操作图片。
+  /** 为完整轮次恢复工具图片，供完成事件和混排读取。
    * @param projectId 会话所属项目。
    * @param threadId 原生会话标识。
    * @param original CLI 原始轮次。
    */
-  private computerTurn(
+  private turnWithToolAttachments(
     projectId: string,
     threadId: string,
     original: NonNullable<CodexNotification['turn']>,
@@ -2445,7 +2469,7 @@ export class AgentRuntime {
       const source = original.items?.find((entry) => entry.id === item.id)
 
       if (source) {
-        this.restoreComputerImages(
+        this.restoreToolAttachments(
           projectId,
           threadId,
           turn.id,

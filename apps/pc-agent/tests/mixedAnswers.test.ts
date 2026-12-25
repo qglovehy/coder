@@ -1,7 +1,85 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { conversationAnswer } from '@coder/protocol/conversationMixedAnswer'
+import {
+  conversationAnswer,
+  presentConversationTurn,
+} from '@coder/protocol/conversationMixedAnswer'
+import type { RemoteAttachment, RemoteTurn } from '@coder/protocol/remote'
 import { conversationMixedInstruction } from '../src/services/MixedAnswers'
+
+test('生图成功时在最终答复中展示图片，重复处理也只展示一次', () => {
+  const images: RemoteAttachment[] = ['first', 'second'].map((id) => ({
+    id,
+    kind: 'image',
+    name: id + '.png',
+    mime: 'image/png',
+    size: 10,
+  }))
+  const turn: RemoteTurn = {
+    id: 'turn',
+    status: 'completed',
+    items: [
+      {
+        id: 'intro',
+        type: 'agentMessage',
+        text: '开始画图',
+        phase: 'commentary',
+      },
+      ...images.map((file) => ({
+        id: 'tool-' + file.id,
+        type: 'imageGeneration',
+        text: '生成图片',
+        status: 'completed',
+        attachments: [file],
+      })),
+      {
+        id: 'reply',
+        type: 'agentMessage',
+        text: '[保存第一张](/project/first.png)',
+        phase: 'final_answer',
+      },
+    ],
+  }
+  const result = presentConversationTurn(turn)
+  const reply = result.items.at(-1)!
+
+  assert.equal(reply.text, turn.items.at(-1)?.text)
+
+  assert.deepEqual(reply.attachments, images)
+
+  assert.deepEqual(reply.presentation?.sections.at(-1)?.blocks, [
+    {
+      type: 'imageGrid',
+      citations: [],
+      images: images.map(({ id }, index) => ({
+        assetId: id,
+        alt: '生成图片 ' + (index + 1),
+        caption: '生成图片 ' + (index + 1),
+      })),
+    },
+  ])
+
+  assert.equal(result.items[1].attachments, undefined)
+
+  assert.deepEqual(presentConversationTurn(result), result)
+
+  const single = {
+    ...turn,
+    items: turn.items.filter(({ id }) => id !== 'tool-second'),
+  }
+
+  assert.equal(
+    presentConversationTurn(single).items.at(-1)?.presentation?.sections.at(-1)
+      ?.blocks[0]?.type,
+    'image',
+  )
+
+  assert.equal(
+    presentConversationTurn({ ...turn, status: 'inProgress' }).items.at(-1)
+      ?.presentation,
+    undefined,
+  )
+})
 
 test('混排保留超过 40 行的表格及原有顺序', () => {
   const headers = ['发件人', '主题', '收件时间']

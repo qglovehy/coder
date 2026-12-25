@@ -98,6 +98,8 @@ import {
   assistantNameLimit,
   defaultAssistantName,
   type AssistantModel,
+  type AssistantProgramResult,
+  type AssistantProgramTask,
   type AssistantRequest,
   type AssistantSessionSummary,
   type AssistantState,
@@ -113,6 +115,8 @@ import {
   assistantFallbackModel,
   type KnowledgeModels,
 } from './KnowledgeModels'
+
+type ProgramCompletion = { reply: string; result: AssistantProgramResult }
 
 type Snapshot = AssistantState & {
   receipts: { id: string; hash: string }[]
@@ -617,6 +621,174 @@ export class PersonalAssistant {
     clearInterval(this.timer)
 
     this.controller.abort()
+  }
+
+  /** Keep knowledge storage in place until background tasks finish saving. */
+  get programTasksRunning() {
+    return this.data.turns.some((turn) => turn.programTask && pending(turn))
+  }
+
+  /** Read a program-created task without exposing the rest of its conversation.
+   * @param id Program request identifier.
+   */
+  programTask(id: unknown): AssistantProgramTask {
+    const turn = this.data.turns.find((entry) => entry.id === id)
+
+    if (!turn?.programTask) {
+      throw new Error('小R任务不存在')
+    }
+
+    return {
+      id: turn.id,
+      session: turn.session,
+      status: turn.error
+        ? 'failed'
+        : turn.programTask.result
+          ? 'completed'
+          : turn.completedAt
+            ? 'cancelled'
+            : 'running',
+      error: turn.error,
+      result: turn.programTask.result,
+    }
+  }
+
+  /** Return the result of an earlier identical dispatch, including a lost acknowledgement.
+   * @param id Stable request identifier.
+   * @param fingerprint Hash of the validated operation.
+   */
+  existingProgramTask(id: string, fingerprint: string) {
+    const previous = this.data.turns.find((entry) => entry.id === id)
+
+    if (!previous) {
+      return
+    }
+
+    if (previous.programTask?.fingerprint !== fingerprint) {
+      throw new Error('小R任务编号已被使用')
+    }
+
+    return this.programTask(id)
+  }
+
+  /** Record and start a trusted program action independently of the requesting client.
+   * @param request Stable request ID, visible title and optional model overrides.
+   * @param execute Server-owned task implementation.
+   */
+  startProgramTask(
+    request: {
+      id: string
+      kind: AssistantProgramResult['kind']
+      title: string
+      fingerprint: string
+      model?: AssistantModel
+    },
+    execute: (context: {
+      model: AssistantModel
+      instructions?: string
+      signal: AbortSignal
+    }) => Promise<ProgramCompletion>,
+  ) {
+    if (!validId(request.id)) {
+      throw new Error('小R任务编号无效')
+    }
+    const previous = this.existingProgramTask(request.id, request.fingerprint)
+
+    if (previous) {
+      return previous
+    }
+
+    this.controller.signal.throwIfAborted()
+    const selection = request.model ?? this.data.model
+    const agentId = selection.agentId ?? this.data.model.agentId
+    const model = { ...this.resolveExecution(selection), agentId }
+    const instructions = this.taskAgent?.(agentId ?? '')
+    const turn: AssistantTurn = {
+      id: request.id,
+      session: randomUUID(),
+      model,
+      text: request.title,
+      startedAt: Date.now(),
+      programTask: { kind: request.kind, fingerprint: request.fingerprint },
+    }
+    const next = structuredClone(this.data)
+
+    next.turns.push(turn)
+    const earlier = Math.max(0, next.turns.length - 100)
+
+    next.turns = next.turns.filter(
+      (entry, index) =>
+        index >= earlier ||
+        pending(entry) ||
+        entry.feature?.status === 'running',
+    )
+
+    this.save(next)
+    const planning: AssistantPlanning = {
+      controller: new AbortController(),
+      guiding: false,
+      runningTasks: [],
+    }
+
+    this.planning.set(turn.id, planning)
+    const signal = AbortSignal.any([
+      this.controller.signal,
+      planning.controller.signal,
+    ])
+
+    void Promise.resolve()
+      .then(() => execute({ model, instructions, signal }))
+      .then((result) => this.finishProgramTask(turn.id, signal, result))
+      .catch((error: unknown) => {
+        if (!signal.aborted) {
+          this.finishProgramTask(
+            turn.id,
+            signal,
+            undefined,
+            error instanceof Error ? error.message : '小R任务处理失败',
+          )
+        }
+      })
+      .catch(() => console.warn('小R任务结果无法保存，请检查存储空间'))
+      .finally(() => {
+        if (this.planning.get(turn.id) === planning) {
+          this.planning.delete(turn.id)
+        }
+      })
+
+    return this.programTask(turn.id)
+  }
+
+  /** Persist the finished result if the original task is still active.
+   * @param id Program request identifier.
+   * @param signal Cancellation for this task or the agent process.
+   * @param completion Result already written to its destination and the user-visible reply.
+   * @param error Failure that prevented completion.
+   */
+  private finishProgramTask(
+    id: string,
+    signal: AbortSignal,
+    completion?: ProgramCompletion,
+    error?: string,
+  ) {
+    const next = structuredClone(this.data)
+    const current = next.turns.find((entry) => entry.id === id)
+
+    if (!current?.programTask || !pending(current) || signal.aborted) {
+      return
+    }
+
+    current.completedAt = Date.now()
+
+    if (completion) {
+      current.programTask.result = completion.result
+
+      current.reply = completion.reply
+    } else {
+      current.error = error || '小R任务处理失败'
+    }
+
+    this.save(next, current)
   }
   /** 从指定小R会话取出要存入资料库的已完成问答。
    * @param session 该轮所属的小R会话标识。

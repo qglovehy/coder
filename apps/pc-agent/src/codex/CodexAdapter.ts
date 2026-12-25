@@ -289,7 +289,19 @@ export class CodexAdapter {
           itemsView,
         })
 
-        if (Buffer.byteLength(JSON.stringify(page.data)) <= 4 * 1024 * 1024) {
+        // 生图字节会单独转存为附件，不计入下发给客户端的会话正文大小。
+        const history = JSON.stringify(
+          page.data,
+          function (this: CodexItem, key, value: unknown) {
+            return this.type === 'imageGeneration' &&
+              key === 'result' &&
+              typeof value === 'string'
+              ? undefined
+              : value
+          },
+        )
+
+        if (Buffer.byteLength(history) <= 4 * 1024 * 1024) {
           result.thread.turns = page.data.reverse()
 
           result.historyCursor = page.nextCursor ?? null
@@ -1102,6 +1114,8 @@ export class CodexAdapter {
       text = '整理上下文，保留当前任务所需的信息。'
     } else if (item.type === 'imageView') {
       text = '查看图片'
+    } else if (item.type === 'imageGeneration') {
+      text = '生成图片'
     } else if (
       item.type === 'mcpToolCall' &&
       item.server === 'coder_computer'
@@ -1124,7 +1138,7 @@ export class CodexAdapter {
 
       if (item.error?.message) {
         text += '\n' + item.error.message
-      } else if (item.result?.isError) {
+      } else if (typeof item.result === 'object' && item.result?.isError) {
         text +=
           '\n' +
           (item.result.content || [])

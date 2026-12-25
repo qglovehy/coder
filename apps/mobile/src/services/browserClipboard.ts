@@ -45,21 +45,27 @@ function messageHtml(text: string, images: ClipboardImage[]) {
  * @param source Validated inline image data.
  */
 async function pngRepresentation(source: string): Promise<Blob> {
-  const blob = await (await fetch(source)).blob()
+  const response = await fetch(source)
+
+  if (!response.ok) {
+    throw new Error('图片读取失败，请重试')
+  }
+  const blob = await response.blob()
 
   if (blob.type === 'image/png') {
     return blob
   }
 
   const image = new Image()
+  const url = URL.createObjectURL(blob)
 
-  await new Promise<void>((resolve, reject) => {
-    image.onload = () => resolve()
+  try {
+    image.src = url
 
-    image.onerror = () => reject(new Error('图片解码失败，请重试'))
-
-    image.src = source
-  })
+    await image.decode()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
   const canvas = document.createElement('canvas')
 
   canvas.width = image.naturalWidth
@@ -82,6 +88,32 @@ async function pngRepresentation(source: string): Promise<Blob> {
       }
     }, 'image/png')
   })
+}
+
+/** Write the original picture as a native image from a user gesture.
+ * @param source The displayed picture's full-resolution source.
+ */
+export async function copyBrowserImage(source: string) {
+  if (
+    typeof ClipboardItem !== 'undefined' &&
+    typeof navigator.clipboard?.write === 'function'
+  ) {
+    const image = pngRepresentation(source)
+
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({ 'image/png': image }),
+      ])
+    } catch (cause) {
+      void image.catch(() => {})
+
+      throw cause
+    }
+
+    return
+  }
+
+  legacyCopy('', messageHtml('', [{ source, name: '' }]))
 }
 
 /** Copy rich HTML on browsers without the asynchronous clipboard API.

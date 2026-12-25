@@ -58,6 +58,7 @@ import {
 } from '../../../../packages/feature-catalog/src/workspace'
 import { KnowledgeModels } from '../services/KnowledgeModels'
 import { formatRichText } from '../services/RichTextFormat'
+import { startRichTextImageTask } from '../services/RichTextImageTasks'
 import {
   richTextFormatAction,
   richTextImageCountLimit,
@@ -2049,6 +2050,106 @@ export class ProviderGateway extends AgentGateway {
         return this.assistant.sessionSummaries()
       }
 
+      if (message.action === 'assistant.task.read') {
+        return this.assistant.programTask(
+          (message.payload as { id?: unknown } | null)?.id,
+        )
+      }
+
+      if (message.action === 'assistant.task.create') {
+        const input = message.payload as Record<string, unknown> | undefined
+
+        if (
+          !input ||
+          input.kind !== 'richText.images' ||
+          !this.knowledge ||
+          !this.workspace
+        ) {
+          throw new Error('小R不支持此任务')
+        }
+
+        if (
+          movingStorage ||
+          this.storageMove ||
+          this.checkingStorageMove ||
+          this.deletingStorageBackup
+        ) {
+          throw new Error('存储操作正在进行，请稍后提交生图任务')
+        }
+        const store = this.workspace.attachments
+
+        const requested = input.model as { id?: unknown } | undefined
+        const model =
+          requested && isApiProvider(requested.id) && this.api
+            ? {
+                ...requested,
+                id: requested.id + ':' + this.api.store.get(requested.id).model,
+              }
+            : input.model
+
+        return startRichTextImageTask(
+          this.assistant,
+          this.knowledge,
+          { ...input, model },
+          async (ids) =>
+            (
+              await prepareKnowledgeNoteImages(
+                store.resolve(client, knowledgeNoteAttachmentScope, ids),
+              )
+            ).images,
+          async ({ model, instructions, signal, job, reference }) => {
+            const cli = new RegExp('^cli:([^:]+):(.+)$').exec(model.id)
+
+            if (cli && isCodexProvider(cli[1]) && this.assistantTeam) {
+              const files = reference
+                ? [
+                    store.generatedImage(
+                      assistantAttachmentScope,
+                      reference.bytes,
+                    ),
+                  ]
+                : []
+
+              try {
+                return await this.assistantTeam.generateImages(
+                  { provider: cli[1], model: cli[2], effort: model.effort },
+                  '请调用生图工具生成 ' +
+                    job.count +
+                    ' 张图片。\n\n' +
+                    job.prompt,
+                  model.agentId,
+                  files,
+                  signal,
+                )
+              } finally {
+                store.discard(
+                  assistantAttachmentScope,
+                  files.map(({ id }) => id),
+                )
+              }
+            }
+
+            if (!this.api) {
+              throw new Error('当前模型没有可用的生图接入')
+            }
+            const fixedModel = isApiProvider(model.id)
+              ? model.id + ':' + this.api.store.get(model.id).model
+              : model.id
+            const prompt = [instructions, job.prompt.trim()]
+              .filter(Boolean)
+              .join('\n\n')
+
+            return this.api.generateEditorImages(
+              fixedModel,
+              prompt,
+              job.count,
+              reference,
+              signal,
+            )
+          },
+        )
+      }
+
       if (message.action !== 'assistant.apply') {
         throw new Error('助手操作无效')
       }
@@ -2410,7 +2511,10 @@ export class ProviderGateway extends AgentGateway {
           throw new Error('目标路径已变化，请重新选择迁移位置')
         }
 
-        if (moving && this.knowledge?.busy) {
+        if (
+          moving &&
+          (this.knowledge?.busy || this.assistant?.programTasksRunning)
+        ) {
           throw new Error('知识库正在处理其他操作，请等待完成后再迁移')
         }
 

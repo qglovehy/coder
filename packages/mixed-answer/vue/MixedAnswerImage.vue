@@ -2,7 +2,7 @@
 import { useMixedHost } from './host'
 import { ref, watch } from 'vue'
 
-const { AttachmentPreview } = useMixedHost()
+const { AttachmentPreview, imageContextMenu } = useMixedHost()
 
 const props = defineProps<{
   assetId?: string
@@ -85,6 +85,7 @@ function openPreview() {
       @click="openPreview"
       @keydown.enter.prevent="openPreview"
       @keydown.space.prevent="openPreview"
+      @contextmenu="imageContextMenu?.($event, source)"
       @error="failed = true"
     />
     <view

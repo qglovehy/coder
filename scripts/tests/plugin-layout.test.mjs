@@ -233,12 +233,14 @@ async function fixture() {
         import PersonalKnowledgePage from './apps/mobile/src/pages/workspace/components/knowledge/PersonalKnowledgePage.vue'
         import AppRichTextEditor from './apps/mobile/src/components/AppRichTextEditor.vue'
         import KnowledgeNoteEditor from './apps/mobile/src/pages/workspace/components/knowledge/KnowledgeNoteEditor.vue'
+        import WebPageReader from './apps/mobile/src/components/WebPageReader.vue'
+        import {openImageTaskKey} from './apps/mobile/src/composables/useRichTextFormat'
         import {taskModelPickerActions} from './apps/mobile/src/services/taskModelPicker'
         import H5MarkdownContent from './apps/mobile/src/components/H5MarkdownContent.vue'
         import MixedAnswerContent from './apps/mobile/src/components/MixedAnswerContent.vue'
         import MessageContent from './apps/mobile/src/pages/workspace/components/chat/MessageContent.vue'
         import ChatStream from './apps/mobile/src/pages/workspace/components/chat/ChatStream.vue'
-        import {conversationAnswer} from './packages/protocol/src/conversationMixedAnswer'
+        import {conversationAnswer,presentConversationTurn} from './packages/protocol/src/conversationMixedAnswer'
         import RightPanel from './apps/mobile/src/pages/workspace/components/sidebar/WorkspaceRightPanel.vue'
         import {startTurn} from './apps/mobile/src/services/turn'
         import {transport} from './apps/mobile/src/services/transport'
@@ -398,6 +400,9 @@ async function fixture() {
           const uploads = new Map()
           let sequence = 0
           window.imageRequests = []
+          let completed = false
+          let savedImages = []
+          window.finishFixtureImageTask = () => { completed = true }
           window.formattedNote = null
           transport.status.value = 'connected'
           transport.request = async (action, payload) => {
@@ -424,17 +429,25 @@ async function fixture() {
               uploads.delete(payload.id)
               return {}
             }
-            if (action === 'editor.imageEdit') {
-              const reference = uploads.get(payload.referenceId)
-              uploads.delete(payload.referenceId)
+            if (action === 'assistant.task.create') {
+              completed = false
+              const [job] = payload.jobs
+              const reference = uploads.get(job.referenceId)
               window.imageRequests.push({
-                prompt:payload.prompt,count:payload.count,...(reference && {reference:reference.data}),
+                prompt:job.prompt,count:job.count,model:payload.model.id,target:payload.target,
+                ...(reference && {reference:reference.data}),
               })
-              return Array.from({length:payload.count}, (_, index) => ({
-                id:'generated-' + index, name:'配图 ' + (index + 1) + '.png', kind:'image', mime:'image/png', size,
+              savedImages = Array.from({length:job.count}, (_, index) => ({
+                id:'597e18ce-c0c4-42cf-8e87-0922a2effc1' + index,
+                name:'配图 ' + (index + 1) + '.png', mime:'image/png', size,
               }))
+              window.imageIndex = job.index
+              return {id:payload.requestId,session:'image-session',status:'running'}
             }
-            if (action === 'attachment.read') return {data,offset:size}
+            if (action === 'assistant.task.read') {
+              return {id:payload.id,session:'image-session',status:completed ? 'completed' : 'running',
+                ...(completed && {result:{kind:'richText.images',images:{[window.imageIndex]:savedImages}}})}
+            }
             throw new Error(action)
           }
           createApp({render:()=>h('section',[
@@ -448,9 +461,14 @@ async function fixture() {
               const files = await draft.upload()
               window.formattedNote = {markdown:draft.markdown,keepImages:draft.keepImages,files}
             }},'保存测试笔记'),
-          ])}).use(createApplicationPinia()).mount(container)
+          ])}).use(createApplicationPinia()).provide(openImageTaskKey, (session) => { window.openedImageTask = session }).mount(container)
         }
-        window.showMixedAnswer = (source, files = []) => {
+        window.showFileImagePreview = (source) => {
+          const container = document.createElement('main')
+          document.getElementById('app').replaceChildren(container)
+          createApp({render:()=>h(WebPageReader,{visible:true,file:true,loading:false,error:'',url:'/project/image.png',page:null,image:{source,name:'预览图片'}})}).use(state).mount(container)
+        }
+        window.showMixedAnswer = (source, files = [], picture) => {
           const container = document.createElement('main')
           container.id = 'mixed-answer-test'
           container.style.cssText = 'max-width:880px;margin:auto;padding:12px;color:var(--neutral-dd);background:var(--surface-canvas)'
@@ -461,7 +479,7 @@ async function fixture() {
           }
           window.uni.showToast = () => {}
           const {presentation} = conversationAnswer(source, files)
-          const loadImage = async () => 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+          const loadImage = async () => picture || 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
           createApp({render:()=>h(MixedAnswerContent,{answer:presentation,loadImage,onLink:url=>{window.mixedLink=url}})}).use(state).mount(container)
         }
         const assistantReply = ref(null)
@@ -495,6 +513,26 @@ async function fixture() {
               {id:'structured',type:'agentMessage',text:structured},
               {id:'choice',type:'agentMessage',text:'你想选哪个？\\n\\n- 方案一\\n- 方案二'},
             ]}],
+          }
+          if (options.generated) {
+            const { count, data, size } = options.generated
+            const files = Array.from({length:count}, (_, index) => ({
+              id:'image-' + index, name:'生成图片.png', kind:'image', mime:'image/png', size,
+            }))
+            const [turn] = thread.turns
+            turn.items = [
+              ...files.map((file) => ({
+                id:'tool-' + file.id, type:'imageGeneration', status:'completed',
+                text:'生成图片', attachments:[file],
+              })),
+              turn.items[0],
+            ]
+            thread.turns = [presentConversationTurn(turn)]
+            transport.request = async (action, payload) => {
+              if (action !== 'attachment.read' || payload.projectId !== thread.projectId ||
+                !files.some(({ id }) => id === payload.id)) throw new Error('unexpected image request')
+              return {data, offset:size}
+            }
           }
           createApp({render:()=>h(ChatStream,{
             thread,busy:false,opening:false,diff:options.diff || '',revision:0,mixedAnswerEnabled:mixed.value,
@@ -1424,6 +1462,54 @@ test(
     )
 
     assert.deepEqual(errors, [])
+  },
+)
+
+test(
+  '聊天生成图片统一用混排图片组件展示',
+  { timeout: 90000 },
+  async (context) => {
+    const browser = await launchBrowser(context)
+    const image = await sharp({
+      create: { width: 48, height: 64, channels: 3, background: '#3968a3' },
+    })
+      .png()
+      .toBuffer()
+
+    for (const [width, count] of [
+      [360, 1],
+      [1024, 3],
+    ]) {
+      const { page, errors } = await openFixturePage(browser, width, 'dark')
+
+      await page.evaluate(
+        (generated) =>
+          window.showChatList('图片已画好', '', undefined, { generated }),
+        { count, data: image.toString('base64'), size: image.length },
+      )
+      const reply = page
+        .locator('.agent-reply')
+        .filter({ hasText: '图片已画好' })
+
+      assert.equal(
+        await reply.getByRole('list', { name: '图片组' }).count(),
+        count > 1 ? 1 : 0,
+      )
+
+      for (let index = 1; index <= count; index++) {
+        const photo = reply.getByRole('button', {
+          name: '查看原图：生成图片 ' + index,
+        })
+
+        await photo.evaluate((image) => image.decode())
+
+        assert.equal(await photo.count(), 1)
+      }
+
+      assert.deepEqual(errors, [])
+
+      await page.close()
+    }
   },
 )
 
@@ -3511,6 +3597,107 @@ test(
 )
 
 test(
+  '混排图片和打开后的预览都能右键复制原图',
+  { timeout: 90000 },
+  async (context) => {
+    const browser = await launchBrowser(context)
+    const { page, errors } = await openFixturePage(browser, 1024, 'dark')
+    const image = await sharp({
+      create: { width: 36, height: 24, channels: 3, background: '#36a796' },
+    })
+      .png()
+      .toBuffer()
+
+    await page.evaluate(
+      (source) => {
+        window.copiedPicture = []
+
+        window.ClipboardItem = class {
+          /** Store the browser clipboard item's MIME entries.
+           * @param values MIME entries supplied by the copy action.
+           */
+          constructor(values) {
+            this.values = values
+          }
+        }
+
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: {
+            /** Verify the actual image data written by the browser action.
+             * @param entries Clipboard items prepared by the copy action.
+             */
+            async write(entries) {
+              const [item] = entries
+              const blob = await item.values['image/png']
+              const native = await createImageBitmap(blob)
+
+              window.copiedPicture.push([native.width, native.height])
+
+              native.close()
+            },
+          },
+        })
+
+        window.uni.createSelectorQuery = () => {
+          const query = {
+            in: () => query,
+            select: () => query,
+            boundingClientRect: () => query,
+            exec: (callback) => callback([{ width: 600, height: 400 }]),
+          }
+
+          return query
+        }
+
+        window.showFileImagePreview(source)
+      },
+      'data:image/png;base64,' + image.toString('base64'),
+    )
+
+    await page.locator('.webpage-image').click({ button: 'right' })
+
+    await page.getByRole('button', { name: '复制图片', exact: true }).click()
+
+    await page.waitForFunction(() => window.copiedPicture.length === 1)
+
+    assert.deepEqual(await page.evaluate(() => window.copiedPicture), [
+      [36, 24],
+    ])
+
+    await page.evaluate(
+      (picture) =>
+        window.showMixedAnswer(
+          '\x60\x60\x60coder-mixed-v1\n{"type":"image","assetId":"first","alt":"图","caption":"生成结果"}\n\x60\x60\x60',
+          [{ id: 'first', kind: 'image' }],
+          picture,
+        ),
+      'data:image/png;base64,' + image.toString('base64'),
+    )
+    const photo = page.getByRole('button', { name: '查看原图：图' })
+
+    await photo.click({ button: 'right' })
+
+    await page.getByRole('button', { name: '复制图片', exact: true }).click()
+
+    await photo.click()
+
+    await page.locator('.attachment-full-image').click({ button: 'right' })
+
+    await page.getByRole('button', { name: '复制图片', exact: true }).click()
+
+    await page.waitForFunction(() => window.copiedPicture.length === 3)
+
+    assert.deepEqual(await page.evaluate(() => window.copiedPicture.slice(1)), [
+      [36, 24],
+      [36, 24],
+    ])
+
+    assert.deepEqual(errors, [])
+  },
+)
+
+test(
   'AI 格式化预览并保存参考图变体和文档配图',
   { timeout: 90000 },
   async (context) => {
@@ -3550,6 +3737,16 @@ test(
 
       await page.getByRole('button', { name: 'AI 格式化', exact: true }).click()
 
+      const task = page.getByRole('button', { name: '查看小R任务' })
+
+      await task.click()
+
+      assert.equal(
+        await page.evaluate(() => window.openedImageTask),
+        'image-session',
+      )
+
+      await page.evaluate(() => window.finishFixtureImageTask())
       const preview = page.getByRole('group', { name: '格式化预览' })
 
       await preview.waitFor()
@@ -3575,6 +3772,8 @@ test(
         {
           prompt: '根据正文画出示意图',
           count: 2,
+          model: 'format',
+          target: { kind: 'note', id: 'fixture-note' },
           ...(withReference && { reference: data }),
         },
       ])
@@ -3589,6 +3788,10 @@ test(
         await page
           .getByRole('button', { name: 'AI 格式化', exact: true })
           .click()
+
+        await task.waitFor()
+
+        await page.evaluate(() => window.finishFixtureImageTask())
       }
 
       await preview.getByRole('button', { name: '应用到正文' }).click()
@@ -3605,15 +3808,13 @@ test(
       await page.waitForFunction(() => window.formattedNote)
       const saved = await page.evaluate(() => window.formattedNote)
 
-      assert.equal(saved.files.length, 2)
+      assert.equal(saved.files.length, 0)
 
-      assert.ok(saved.files.every((file) => file.data === data))
+      assert.equal(saved.keepImages.length, expected)
 
-      assert.equal(saved.keepImages.length, withReference ? 1 : 0)
-
-      assert.match(saved.markdown, new RegExp('note-upload:0'))
-
-      assert.match(saved.markdown, new RegExp('note-upload:1'))
+      for (const id of saved.keepImages) {
+        assert.ok(saved.markdown.includes('./' + id))
+      }
 
       assert.deepEqual(errors, [])
 

@@ -218,7 +218,13 @@ const showMixed = computed(() => !!presentation.value && !original.value)
       aria-live="polite"
     >
       <view class="thinking-dot" aria-hidden="true" />
-      <text>{{ turn.steps ? '正在执行' : '正在思考' }}</text>
+      <text>{{
+        turn.programTask?.kind === 'richText.images'
+          ? '小R 正在处理生图任务'
+          : turn.steps
+            ? '正在执行'
+            : '正在思考'
+      }}</text>
     </view>
     <text
       v-else-if="

@@ -1,11 +1,21 @@
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import {
+  computed,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  watch,
+  type InjectionKey,
+} from 'vue'
+import type {
+  AssistantModel,
+  AssistantProgramTask,
+} from '@coder/protocol/assistant'
 import type { KnowledgeModel } from '@coder/protocol/personalKnowledge'
 import { knowledgeNoteAttachmentScope } from '@coder/protocol/attachments'
 import {
   richTextFormatAction,
   richTextFormatLimit,
   richTextFormatRequirementsLimit,
-  richTextImageEditAction,
   richTextModelsAction,
 } from '@coder/protocol/richText'
 import type {
@@ -16,12 +26,14 @@ import type {
   RichTextImageJob,
   RichTextImageStorage,
 } from '@/components/richTextEditor'
-import type { RemoteAttachment } from '@/types/protocol'
-import { readAttachmentBase64, uploadAttachment } from '@/services/attachments'
+import { uploadAttachment } from '@/services/attachments'
 import { transport } from '@/services/transport'
 import { resolveModelSettings } from '@/services/modelSettings'
 import { taskPickerModels } from '@/services/taskModelPicker'
 import { usePreferencesStore } from '@/store/preferences'
+
+export const openImageTaskKey: InjectionKey<(session: string) => void> =
+  Symbol('open-image-task')
 
 const modelCatalogLifetime = 5 * 60 * 1000
 const models = shallowRef<KnowledgeModel[]>([])
@@ -121,6 +133,7 @@ export function useRichTextFormat(
   const settingsOpen = ref(false)
   const formatting = ref(false)
   const processingImages = ref(false)
+  const taskSession = ref('')
   const preview = shallowRef<RichTextFormatPreview>()
   const error = ref('')
   const preferences = usePreferencesStore()
@@ -163,7 +176,7 @@ export function useRichTextFormat(
   })
   let alive = true
   let formatContext = ''
-  let imageModelId = ''
+  let formatModel: AssistantModel | undefined
   let attempt = 0
   let commitImages: (() => void) | undefined
 
@@ -217,7 +230,9 @@ export function useRichTextFormat(
 
     commitImages = undefined
 
-    imageModelId = ''
+    formatModel = undefined
+
+    taskSession.value = ''
 
     if (message) {
       dispatch('discardFormat')
@@ -296,39 +311,39 @@ export function useRichTextFormat(
     }
   }
 
-  /** 使用本次格式化选中的模型，分块传输参考图和生成结果。
-   * @param modelId 本次格式化使用的模型标识。
-   * @param job 经过编辑器校验的图片生成要求。
-   * @param active 当前编辑器与该电脑连接是否仍有效。
+  /** Dispatch one background task and show its saved images while this editor is open.
+   * @param jobs The image operations authorized by the editor's format plan.
+   * @param model The model and agent selected when formatting started.
+   * @param active Whether this editor is still following the request.
    */
   async function generateImages(
-    modelId: string,
-    job: RichTextImageJob,
+    jobs: RichTextImageJob[],
+    model: AssistantModel,
     active: () => boolean,
   ) {
+    const storage = imageStorage()
+    const target = storage?.target?.()
+
+    if (!target) {
+      throw new Error('请先保存这份笔记或资料，再交给小R生图')
+    }
     const scope = knowledgeNoteAttachmentScope
     const context = preferences.agentContext
-    const temporary: string[] = []
-
-    /** 仅在原来那台电脑上清除本次的临时文件。
-     * @param id 临时附件编号。
-     */
-    async function release(id: string) {
-      if (
-        preferences.agentContext === context &&
-        transport.status.value === 'connected'
-      ) {
-        await transport
-          .request('attachment.cancel', { projectId: scope, id })
-          .catch(() => {})
-      }
-    }
+    const references = new Map<string, string>()
+    const requestId =
+      globalThis.crypto?.randomUUID?.() ??
+      'images-' +
+        Date.now().toString(36) +
+        '-' +
+        Math.random().toString(36).slice(2)
+    let task: AssistantProgramTask
 
     try {
-      let referenceId: string | undefined
-
-      if (job.source) {
-        const reference = imageStorage()?.lookup(job.source)
+      for (const { source } of jobs) {
+        if (!source || references.has(source)) {
+          continue
+        }
+        const reference = storage.lookup(source)
 
         if (!reference) {
           throw new Error('无法读取参考图，请重新加载原图')
@@ -336,9 +351,9 @@ export function useRichTextFormat(
         const data = await reference.read()
 
         if (!active()) {
-          throw new Error('格式化已取消')
+          throw new Error('编辑器已关闭')
         }
-        const uploaded = await uploadAttachment(
+        const upload = await uploadAttachment(
           scope,
           reference,
           data,
@@ -346,57 +361,111 @@ export function useRichTextFormat(
           () => {},
         )
 
-        referenceId = uploaded.id
-
-        temporary.push(referenceId)
+        references.set(source, upload.id)
       }
 
       if (!active()) {
-        throw new Error('格式化已取消')
-      }
-      const output = await transport.request<RemoteAttachment[]>(
-        richTextImageEditAction,
-        {
-          modelId,
-          referenceId,
-          prompt: job.prompt,
-          count: job.count,
-        },
-      )
-
-      // The agent consumes its temporary copy of the reference before calling the provider.
-      if (referenceId) {
-        temporary.pop()
+        return
       }
 
-      if (!Array.isArray(output) || output.length !== job.count) {
-        throw new Error('图片服务未返回完整结果')
-      }
+      try {
+        task = await transport.request<AssistantProgramTask>(
+          'assistant.task.create',
+          {
+            kind: 'richText.images',
+            requestId,
+            target,
+            model,
+            jobs: jobs.map(({ index, count, prompt, source }) => ({
+              index,
+              count,
+              prompt,
+              referenceId: source ? references.get(source) : undefined,
+            })),
+          },
+        )
+      } catch (cause) {
+        const accepted =
+          active() &&
+          (await transport
+            .request<AssistantProgramTask>('assistant.task.read', {
+              id: requestId,
+            })
+            .catch(() => undefined))
 
-      temporary.push(...output.map(({ id }) => id))
-      const images: RichTextGeneratedImage[] = []
-
-      for (const file of output) {
-        if (
-          !active() ||
-          file.kind !== 'image' ||
-          !['image/png', 'image/jpeg', 'image/webp'].includes(file.mime)
-        ) {
-          throw new Error('图片服务返回无效结果，或本次格式化已取消')
+        if (!accepted) {
+          throw cause
         }
 
-        images.push({
-          name: file.name,
-          size: file.size,
-          mime: file.mime,
-          data: await readAttachmentBase64(scope, file),
-        })
+        task = accepted
+      }
+    } finally {
+      if (
+        context === preferences.agentContext &&
+        transport.status.value === 'connected'
+      ) {
+        await Promise.all(
+          [...references.values()].map((id) =>
+            transport
+              .request('attachment.cancel', { projectId: scope, id })
+              .catch(() => {}),
+          ),
+        )
+      }
+    }
+
+    if (!active()) {
+      return
+    }
+
+    taskSession.value = task.session
+
+    while (task.status === 'running' && active()) {
+      await new Promise((resolve) => setTimeout(resolve, 1200))
+
+      if (!active()) {
+        return
       }
 
-      return images
-    } finally {
-      await Promise.all(temporary.map(release))
+      task = await transport.request<AssistantProgramTask>(
+        'assistant.task.read',
+        { id: task.id },
+      )
     }
+
+    if (
+      task.status !== 'completed' ||
+      task.result?.kind !== 'richText.images'
+    ) {
+      throw new Error(task.error || '小R生图任务已停止')
+    }
+    const images: Record<number, RichTextGeneratedImage[]> = {}
+
+    for (const { index, count } of jobs) {
+      const saved = task.result.images[index]
+
+      if (!Array.isArray(saved) || saved.length !== count) {
+        throw new Error('生图结果未完整保存，请查看小R任务')
+      }
+
+      images[index] = []
+
+      for (const file of saved) {
+        if (!active()) {
+          return
+        }
+        const { data } = await transport.request<{ data: string }>(
+          target.kind === 'note'
+            ? 'knowledge.noteImage'
+            : 'knowledge.sourceImage',
+          { id: target.id, imageId: file.id },
+        )
+
+        images[index].push({ ...file, data, savedId: file.id })
+      }
+    }
+
+    return images
   }
 
   /** Send the live editor document and apply the validated result in the view.
@@ -439,20 +508,20 @@ export function useRichTextFormat(
 
     try {
       if ('jobs' in event) {
-        const modelId = imageModelId
+        if (event.jobs.length === 0) {
+          dispatch('previewFormat', {})
 
-        if (event.jobs.length && !modelId) {
-          throw new Error('请更新电脑代理后再生成图片')
+          return
+        }
+
+        if (!formatModel) {
+          throw new Error('未找到本次格式化选中的模型')
         }
 
         processingImages.value = true
-        const images: Record<number, RichTextGeneratedImage[]> = {}
+        const images = await generateImages(event.jobs, formatModel, active)
 
-        for (const job of event.jobs) {
-          images[job.index] = await generateImages(modelId, job, active)
-        }
-
-        if (active()) {
+        if (active() && images) {
           dispatch('previewFormat', images)
         }
 
@@ -488,6 +557,11 @@ export function useRichTextFormat(
         return
       }
 
+      formatModel = {
+        id: selected.value.id,
+        effort: effort.value,
+        agentId: agent.value || undefined,
+      }
       const result = await transport.request<{
         html: string
         imageModelId?: string
@@ -503,7 +577,9 @@ export function useRichTextFormat(
       })
 
       if (active()) {
-        imageModelId = result?.imageModelId || ''
+        if (result.imageModelId) {
+          formatModel.id = result.imageModelId
+        }
 
         dispatch('applyFormat', result?.html)
       }
@@ -519,6 +595,7 @@ export function useRichTextFormat(
     loadingModels,
     formatting,
     processingImages,
+    taskSession,
     preview,
     error,
     selected,

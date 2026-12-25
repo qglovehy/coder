@@ -293,6 +293,7 @@ function save(keepEditing = false) {
       ...(imageDraft && {
         images: {
           keepImages: imageDraft.keepImages,
+          knownImages: imageDraft.knownImages,
           upload: imageDraft.upload,
         },
       }),

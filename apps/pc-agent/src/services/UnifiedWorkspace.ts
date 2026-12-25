@@ -7,7 +7,10 @@ import {
 } from '@coder/protocol/thread'
 import { mixedAnswerVersion } from '@coder/protocol/mixedAnswer'
 import { turnKnowledgeContext } from './MixedAnswers'
-import { presentConversationTurn } from '@coder/protocol/conversationMixedAnswer'
+import {
+  presentConversationTurn,
+  presentGeneratedImages,
+} from '@coder/protocol/conversationMixedAnswer'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { open } from 'node:fs/promises'
@@ -3880,7 +3883,6 @@ export class UnifiedWorkspace {
           id: id + '-reply',
           type: 'agentMessage',
           text: '已生成 ' + images.length + ' 张图片',
-          attachments: files,
         },
       ],
     }
@@ -3891,6 +3893,8 @@ export class UnifiedWorkspace {
           this.attachments.generatedImage(record.projectId, bytes, index + 1),
         ),
       )
+
+      turn.items[1] = presentGeneratedImages(turn.items[1], files)
 
       record.turns.push(turn)
 

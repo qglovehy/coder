@@ -15,7 +15,9 @@ import type {
   RemoteAttachment,
   RemoteConversation,
   RemoteMessage,
+  RemoteTurn,
 } from '@coder/protocol/remote'
+import { presentConversationTurn } from '@coder/protocol/conversationMixedAnswer'
 import { AgentGateway } from '../src/websocket/AgentGateway'
 import { AgentRuntime } from '../src/services/AgentRuntime'
 import { AttachmentStore } from '../src/services/AttachmentStore'
@@ -104,6 +106,12 @@ test(
       join(project, 'fake.png'),
       'private text masquerading as image',
     )
+    const generation = {
+      id: 'generated',
+      type: 'imageGeneration',
+      status: 'completed',
+      result: png.toString('base64'),
+    }
     const rpc = new ImageRpc({
       history: {
         id: 'history',
@@ -160,6 +168,10 @@ test(
                 type: 'userMessage',
                 text: desktopMessage(join(project, 'fake.png')),
               },
+              generation,
+              { ...generation, id: 'invalid', result: 'not a picture' },
+              { ...generation, id: 'failed', status: 'failed' },
+              { id: 'reply', type: 'agentMessage', text: '图片已生成' },
             ],
           },
         ],
@@ -292,6 +304,37 @@ test(
     assert.equal(imported.text, 'select得短一点')
 
     assert.equal(history.name, 'select得短一点')
+
+    const reply = presentConversationTurn(history.turns[0]).items.at(-1)!
+    const generated = reply.attachments![0]
+
+    assert.equal(reply.presentation?.sections.at(-1)?.blocks[0]?.type, 'image')
+
+    assert.equal(reply.attachments?.length, 1)
+
+    assert.equal(
+      history.turns[0].items.find(({ id }) => id === 'invalid')?.text,
+      '生成的图片暂时无法读取',
+    )
+
+    assert.equal(JSON.stringify(history).includes(generation.result), false)
+
+    const image = await request<{ data: string }>('attachment.read', {
+      projectId: 'project',
+      id: generated.id,
+      offset: 0,
+    })
+
+    assert.deepEqual(Buffer.from(image.data, 'base64'), png)
+
+    await assert.rejects(
+      request('attachment.read', {
+        projectId: 'other',
+        id: generated.id,
+        offset: 0,
+      }),
+      new RegExp('附件不可用'),
+    )
 
     assert.equal(importedFile.kind, 'image')
 
@@ -479,6 +522,65 @@ test(
 
     assert.equal(liveItem.attachments[0].unavailableReason, undefined)
 
+    const completion = new Promise<RemoteTurn>((resolve) => {
+      /** 读取实时完成事件中的整轮结果。
+       * @param raw 网关返回的消息。
+       */
+      function receiveTurn(raw: RawData) {
+        const event = JSON.parse(raw.toString()) as RemoteMessage
+
+        if (event.action === 'turn.completed') {
+          socket.off('message', receiveTurn)
+
+          resolve((event.payload as { turn: RemoteTurn }).turn)
+        }
+      }
+
+      socket.on('message', receiveTurn)
+    })
+
+    rpc.emit('notification', 'item/completed', {
+      threadId: 'live',
+      turnId: 'turn-live',
+      item: generation,
+    })
+
+    rpc.emit('notification', 'turn/completed', {
+      threadId: 'live',
+      turn: {
+        id: 'turn-live',
+        status: 'completed',
+        items: [
+          { ...generation, result: undefined },
+          { id: 'live-reply', type: 'agentMessage', text: '图片已生成' },
+        ],
+      },
+    })
+
+    const liveReply = presentConversationTurn(await completion).items.at(-1)!
+    const liveGenerated = liveReply.attachments![0]
+
+    assert.equal(
+      liveReply.presentation?.sections.at(-1)?.blocks[0]?.type,
+      'image',
+    )
+
+    assert.notEqual(liveGenerated.id, generated.id)
+
+    assert.deepEqual(
+      Buffer.from(
+        (
+          await request<{ data: string }>('attachment.read', {
+            projectId: 'project',
+            id: liveGenerated.id,
+            offset: 0,
+          })
+        ).data,
+        'base64',
+      ),
+      png,
+    )
+
     rpc.emit('notification', 'item/started', {
       threadId: 'live',
       turnId: 'turn-live',
@@ -523,8 +625,34 @@ test('图片副本在仓库重新打开后继续复用，拒绝不支持的图�
 
   try {
     const path = join(root, 'image.png')
+    const threadId = '00000000-0000-0000-0000-000000000001'
+    const generatedDirectory = join(root, 'generated_images', threadId)
+    const generatedPath = join(generatedDirectory, 'generated.png')
 
     writeFileSync(path, png)
+
+    mkdirSync(generatedDirectory, { recursive: true })
+
+    writeFileSync(generatedPath, png)
+
+    assert.throws(() =>
+      first.snapshotGeneratedImage(
+        'project',
+        threadId,
+        'outside',
+        undefined,
+        path,
+        root,
+      ),
+    )
+    const generated = first.snapshotGeneratedImage(
+      'project',
+      threadId,
+      'item',
+      undefined,
+      generatedPath,
+      root,
+    )
     const image = first.snapshotImage('project', root, path, 'thread:item')
     const imported = first.snapshotImported(
       'project',
@@ -539,7 +667,14 @@ test('图片副本在仓库重新打开后继续复用，拒绝不支持的图�
 
     rmSync(path)
 
+    rmSync(generatedPath)
+
     second = new AttachmentStore(first.root)
+
+    assert.deepEqual(
+      second.snapshotGeneratedImage('project', threadId, 'item'),
+      generated,
+    )
 
     assert.equal(
       second.snapshotImage('project', root, path, 'thread:item').id,

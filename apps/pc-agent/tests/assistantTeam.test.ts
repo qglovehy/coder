@@ -574,6 +574,87 @@ function fixture(
   return { team, turns, confirm, library, path, messages, instructions, record }
 }
 
+test('小R使用配置的 Codex 轮次取回生图原件', async () => {
+  const calls: {
+    provider: string
+    action: string
+    payload: Record<string, unknown>
+  }[] = []
+  const path = join(process.env.CODER_CONFIG_DIR!, randomUUID())
+  const images = [
+    {
+      id: 'generated',
+      name: 'pic.png',
+      kind: 'image' as const,
+      mime: 'image/png',
+      size: 4,
+    },
+  ]
+  const workspace = {
+    registry: {
+      ensureAssistantWorkspace: () => ({ ...assistantWorkProject, path }),
+    },
+    handle: async (
+      provider: string,
+      action: string,
+      payload: Record<string, unknown>,
+    ) => {
+      calls.push({ provider, action, payload })
+
+      if (action === 'thread.start') {
+        return { id: 'image-thread' }
+      }
+
+      if (action === 'turn.start') {
+        return {
+          id: 'image-turn',
+          status: 'completed',
+          items: [
+            {
+              id: 'answer',
+              type: 'agentMessage',
+              text: '',
+              attachments: images,
+            },
+          ],
+        }
+      }
+
+      assert.equal(action, 'attachment.read')
+
+      assert.equal(payload.id, 'generated')
+
+      return { offset: 4, data: Buffer.from([1, 2, 3, 4]).toString('base64') }
+    },
+  }
+  const team = new AssistantTeam(
+    workspace as unknown as ConstructorParameters<typeof AssistantTeam>[0],
+    new PromptLibrary(path),
+    () => {},
+    () => true,
+  )
+  const result = await team.generateImages(
+    { provider: 'codex2', model: 'selected', effort: 'low' },
+    '用生图工具画一张图',
+    'agent',
+    [],
+    new AbortController().signal,
+  )
+
+  assert.deepEqual(result, [Buffer.from([1, 2, 3, 4])])
+
+  assert.ok(calls.every(({ provider }) => provider === 'codex2'))
+
+  assert.deepEqual(calls[1].payload, {
+    projectId: assistantWorkProject.id,
+    threadId: 'image-thread',
+    model: 'selected',
+    effort: 'low',
+    settings: { agentId: 'agent' },
+    text: '用生图工具画一张图',
+  })
+})
+
 test('项目耗时随任务保存，等待审批和失败后暂停，继续时保留已用时长', async (t) => {
   const { team, path } = fixture()
   const start = 1700000000000

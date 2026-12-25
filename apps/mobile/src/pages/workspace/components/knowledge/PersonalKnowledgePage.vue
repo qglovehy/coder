@@ -998,6 +998,7 @@ async function withSourceImages<T>(
   images: KnowledgeCapture['images'],
   persist: (fields: {
     keepImages?: string[]
+    knownImages?: string[]
     attachmentIds?: string[]
   }) => Promise<T>,
 ) {
@@ -1009,6 +1010,7 @@ async function withSourceImages<T>(
   try {
     return await persist({
       keepImages: images.keepImages,
+      knownImages: images.knownImages,
       ...(attachments.length && {
         attachmentIds: attachments.map(({ id }) => id),
       }),
@@ -1597,24 +1599,27 @@ async function saveNote(draft: KnowledgeNoteDraft, id?: string) {
   const attachments = await draft.upload()
 
   try {
-    const saved = await withOriginalUploads(draft.uploadOriginals, (originals) =>
-      transport.request<KnowledgeNoteSaveResult>(
-        id ? 'knowledge.editNote' : 'knowledge.createNote',
-        {
-          ...(id ? { id } : { category }),
-          ...originals,
-          removeOriginalAttachmentIds: draft.removeOriginalAttachmentIds,
-          title: draft.title,
-          section: draft.section,
-          markdown: draft.markdown,
-          formattedMarkdown: draft.formattedMarkdown,
-          keepImages: draft.keepImages,
-          returnImages: true,
-          ...(attachments.length && {
-            attachmentIds: attachments.map(({ id }) => id),
-          }),
-        },
-      ),
+    const saved = await withOriginalUploads(
+      draft.uploadOriginals,
+      (originals) =>
+        transport.request<KnowledgeNoteSaveResult>(
+          id ? 'knowledge.editNote' : 'knowledge.createNote',
+          {
+            ...(id ? { id } : { category }),
+            ...originals,
+            removeOriginalAttachmentIds: draft.removeOriginalAttachmentIds,
+            title: draft.title,
+            section: draft.section,
+            markdown: draft.markdown,
+            formattedMarkdown: draft.formattedMarkdown,
+            keepImages: draft.keepImages,
+            knownImages: draft.knownImages,
+            returnImages: true,
+            ...(attachments.length && {
+              attachmentIds: attachments.map(({ id }) => id),
+            }),
+          },
+        ),
     )
 
     await verifyRemovedOriginals(saved.id, 'document', draft.removeOriginalAttachmentIds, saved)

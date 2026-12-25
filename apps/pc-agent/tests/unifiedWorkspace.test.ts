@@ -1603,6 +1603,15 @@ test('生图答复保存多张图片到当前会话，重新打开后仍可读�
   const reply = turn.items.find(({ type }) => type === 'agentMessage')
 
   assert.equal(reply?.attachments?.length, 2)
+  const gallery = reply?.presentation?.sections.at(-1)?.blocks[0]
+
+  assert.equal(gallery?.type, 'imageGrid')
+
+  assert.deepEqual(
+    gallery?.type === 'imageGrid' &&
+      gallery.images.map(({ assetId }) => assetId),
+    reply?.attachments?.map(({ id }) => id),
+  )
 
   for (const file of reply!.attachments!) {
     const read = await f.request('attachment.read', {

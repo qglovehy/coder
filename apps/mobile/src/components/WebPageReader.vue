@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import type { RemoteWebPage } from '@/types/protocol'
 import AppIcon from './AppIcon.vue'
 import AppScrollView from './AppScrollView.vue'
@@ -6,6 +7,9 @@ import MotionPresence from './MotionPresence.vue'
 import { message } from '@/services/message'
 import MarkdownContent from './MarkdownContent.vue'
 import { openWebBrowser, openMessageResource } from '@/services/resourceLinks'
+// #ifdef H5
+import ImageCopyMenu from './ImageCopyMenu.vue'
+// #endif
 
 const props = defineProps<{
   visible: boolean
@@ -33,6 +37,7 @@ let originalAction = '打开附件副本'
 
 // #ifdef H5
 originalAction = '下载附件副本'
+const copyMenu = ref<InstanceType<typeof ImageCopyMenu>>()
 // #endif
 const webAddress = new RegExp('^https?://', 'i')
 
@@ -43,6 +48,17 @@ function copyUrl() {
     success: () => message.success(props.file ? '路径已复制' : '链接已复制'),
     fail: () => message.error('复制失败，请重试'),
   })
+}
+
+/** Copy the original file image from the preview's context menu.
+ * @param event Browser context-menu event.
+ */
+function copyContext(event: MouseEvent) {
+  // #ifdef H5
+  if (props.image) {
+    copyMenu.value?.open(event, props.image.source)
+  }
+  // #endif
 }
 </script>
 
@@ -142,6 +158,7 @@ function copyUrl() {
         :aria-label="image.name"
         mode="aspectFit"
         @error="emit('imageError')"
+        @contextmenu="copyContext"
       />
 
       <AppScrollView v-else-if="!pdfPreview" scroll-y class="webpage-content">
@@ -195,6 +212,9 @@ function copyUrl() {
       </AppScrollView>
     </view>
   </MotionPresence>
+  <!-- #ifdef H5 -->
+  <ImageCopyMenu v-if="visible && image" :key="image.source" ref="copyMenu" />
+  <!-- #endif -->
 </template>
 
 <style scoped lang="scss">

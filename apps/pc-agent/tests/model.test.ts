@@ -296,3 +296,42 @@ test('长会话优先缩小页大小，单轮仍超限时保留游标并返回�
 
   assert.equal(response.thread.turns?.[0].id, 'turn-1')
 })
+
+test('生成图片的字节不占会话正文分页的预算', async () => {
+  const rpc = new CodexRpcClient()
+  const item = {
+    id: 'generated',
+    type: 'imageGeneration',
+    status: 'completed',
+    result: 'A'.repeat(5 * 1024 * 1024),
+  }
+
+  rpc.notify = () => {}
+
+  rpc.request = async <T>(method: string, parameters?: unknown) => {
+    if (method === 'initialize') {
+      return {} as T
+    }
+
+    if (method === 'thread/read') {
+      return { thread: { id: 'thread-1', cwd: 'project' } } as T
+    }
+
+    assert.equal(method, 'thread/turns/list')
+
+    assert.equal((parameters as { itemsView: string }).itemsView, 'full')
+
+    return {
+      data: [{ id: 'turn-1', status: 'completed', items: [item] }],
+      nextCursor: null,
+    } as T
+  }
+  const adapter = new CodexAdapter(rpc)
+
+  await adapter.initialize()
+  const response = await adapter.readThread('thread-1', false, 1)
+
+  assert.equal(response.historyReduced, false)
+
+  assert.equal(response.thread.turns?.[0].items?.[0], item)
+})

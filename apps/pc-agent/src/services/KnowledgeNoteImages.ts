@@ -4,6 +4,7 @@ import type { KnowledgeNoteImage } from '@coder/protocol/personalKnowledge'
 import { isAttachmentImage, type StoredAttachment } from './AttachmentStore'
 
 export interface KnowledgeNoteImages {
+  generatedBy?: string
   images: { name: string; mime: string; bytes: Buffer }[]
 }
 
@@ -43,7 +44,43 @@ export function noteImages(files?: KnowledgeNoteImages) {
     size: bytes.length,
     mime,
     name: name || '截图',
+    ...(files?.generatedBy && { generatedBy: files.generatedBy }),
   }))
+}
+
+/** Keep background images the editor had not yet seen when it saved.
+ * @param markdown Editor's submitted body.
+ * @param images Current image metadata from disk.
+ * @param retained Image IDs the submission explicitly keeps.
+ * @param known Image IDs visible to the editor when it made the submission.
+ */
+export function keepBackgroundImages(
+  markdown: string,
+  images: readonly KnowledgeNoteImage[],
+  retained: unknown,
+  known: unknown,
+) {
+  const added = images.filter(
+    ({ id, generatedBy }) =>
+      generatedBy && !(Array.isArray(known) && known.includes(id)),
+  )
+  const absent = added.filter(
+    ({ id }) =>
+      !markdown.includes('](./' + id + ')') &&
+      !markdown.includes('](./' + id + ' '),
+  )
+
+  return {
+    markdown: absent.length
+      ? [
+          markdown.trimEnd(),
+          ...absent.map(({ id }) => '![生成图片](./' + id + ')'),
+        ].join('\n\n') + '\n'
+      : markdown,
+    retained: Array.isArray(retained)
+      ? [...new Set([...retained, ...added.map(({ id }) => id)])]
+      : retained,
+  }
 }
 
 /** 将正文中的上传占位符换成已保存的图片引用。

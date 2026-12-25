@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { provide } from 'vue'
+import { provide, ref } from 'vue'
 import { mixedHost } from '@coder/mixed-answer/vue/host'
 import AnswerRenderer from '@coder/mixed-answer/vue'
 import type { MixedAnswer } from '@coder/mixed-answer/source'
@@ -14,6 +14,11 @@ import AppProgress from './AppProgress.vue'
 import CollapsePanel from './CollapsePanel.vue'
 import AppIcon from './AppIcon.vue'
 import AppScrollView from './AppScrollView.vue'
+// #ifdef H5
+import ImageCopyMenu from './ImageCopyMenu.vue'
+
+const copyMenu = ref<InstanceType<typeof ImageCopyMenu>>()
+// #endif
 
 provide(mixedHost, {
   mixedAnswerForDisplay,
@@ -27,6 +32,9 @@ provide(mixedHost, {
   CollapsePanel,
   AppIcon,
   AppScrollView,
+  // #ifdef H5
+  imageContextMenu: (event, source) => copyMenu.value?.open(event, source),
+  // #endif
 })
 const props = defineProps<{
   answer: MixedAnswer
@@ -47,4 +55,7 @@ const emit = defineEmits<{
     @link="emit('link', $event)"
     @read-webpage="emit('read-webpage', $event)"
   />
+  <!-- #ifdef H5 -->
+  <ImageCopyMenu ref="copyMenu" />
+  <!-- #endif -->
 </template>

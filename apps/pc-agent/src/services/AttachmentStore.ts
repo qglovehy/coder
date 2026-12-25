@@ -403,6 +403,66 @@ export class AttachmentStore {
     return this.snapshotFile(projectId, source, id, true)
   }
 
+  /** 保存 Codex 本轮生成的图片。历史回放复用同一份项目附件。
+   * @param projectId 会话所属项目。
+   * @param threadId CLI 会话标识。
+   * @param itemId CLI 生图执行项标识。
+   * @param result 生图工具返回的 base64 图片。
+   * @param savedPath CLI 保存的图片路径，限于当前账号和会话的生图目录。
+   * @param codexHome 当前电脑代理使用的 Codex 数据目录。
+   */
+  snapshotGeneratedImage(
+    projectId: string,
+    threadId: string,
+    itemId: string,
+    result?: string,
+    savedPath?: string,
+    codexHome?: string,
+  ) {
+    const id = this.referenceId(
+      'generated-image',
+      projectId,
+      JSON.stringify([threadId, itemId]),
+    )
+
+    if (existsSync(join(this.root, id, 'metadata.json'))) {
+      return this.public(this.queued(projectId, [id])[0])
+    }
+
+    if (
+      result &&
+      result.length <= Math.ceil((attachmentLimits.fileBytes * 4) / 3) + 4 &&
+      new RegExp('^[A-Za-z0-9+/]+={0,2}$').test(result)
+    ) {
+      return this.generatedImage(
+        projectId,
+        Buffer.from(result, 'base64'),
+        undefined,
+        id,
+      )
+    }
+
+    if (
+      typeof savedPath === 'string' &&
+      isAbsolute(savedPath) &&
+      codexHome &&
+      new RegExp('^[a-f0-9-]{36}$', 'i').test(threadId)
+    ) {
+      const directory = join(
+        realpathSync(codexHome),
+        'generated_images',
+        threadId,
+      )
+      const source = realpathSync(savedPath)
+
+      if (relative(directory, source) === basename(source)) {
+        return this.snapshotFile(projectId, source, id, true)
+      }
+    }
+
+    throw new Error('生成的图片暂时无法读取')
+  }
+
   /** 为历史引用生成跨重连稳定且按项目隔离的附件标识。
    * @param kind 历史引用类型，避免不同来源碰撞。
    * @param projectId 已验证的项目标识。
@@ -486,8 +546,14 @@ export class AttachmentStore {
    * @param projectId 会话所属项目。
    * @param bytes 供应商返回的图片字节。
    * @param index 本轮图片编号。
+   * @param id 重放已有生成记录时使用的稳定附件标识。
    */
-  generatedImage(projectId: string, bytes: Buffer, index: number) {
+  generatedImage(
+    projectId: string,
+    bytes: Buffer,
+    index?: number,
+    id: string = randomUUID(),
+  ) {
     const extension = (['jpeg', 'png', 'webp', 'gif'] as const).find((format) =>
       isAttachmentImage(bytes, 'image/' + format),
     )
@@ -498,9 +564,9 @@ export class AttachmentStore {
 
     return this.storeBytes(
       projectId,
-      '生成图片 ' + index + '.' + extension,
+      '生成图片' + (index === undefined ? '' : ' ' + index) + '.' + extension,
       bytes,
-      randomUUID(),
+      id,
     )
   }
 

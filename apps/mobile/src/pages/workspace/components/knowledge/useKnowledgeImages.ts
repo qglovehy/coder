@@ -29,6 +29,8 @@ export function useKnowledgeImages(
   const attachments = useAttachments()
   const stored = ref<Record<string, RichTextImage>>({})
   const savedImages = ref(initialImages)
+  let documentId = ownerId
+  const knownImages = new Set(initialImages.map(({ id }) => id))
   const savedSources = new Map<string, string>()
   const restoredFiles = new Map<string, ReturnType<typeof attachmentDraft>>()
   const failed = ref(false)
@@ -47,6 +49,8 @@ export function useKnowledgeImages(
    * @param sources Local image references in upload order.
    */
   function markSaved(result: KnowledgeNoteSaveResult, sources: string[]) {
+    documentId = result.id
+
     if (!result.images) {
       return
     }
@@ -60,6 +64,8 @@ export function useKnowledgeImages(
 
     if (sources.length) {
       result.images.slice(-sources.length).forEach(({ id }, index) => {
+        knownImages.add(id)
+
         savedSources.set(sources[index], './' + id)
       })
     }
@@ -143,13 +149,15 @@ export function useKnowledgeImages(
   /** 从当前文档中找出需要保留或上传的图片。
    * @param markdown 当前正文。
    * @param staged 尚未应用的格式化图片。
+   * @param registeredImages 已由小R保存且即将在预览中使用的图片。
    */
   function collectImages(
     markdown: string,
     staged?: ReadonlyMap<string, ReturnType<typeof attachmentDraft>>,
+    registeredImages = savedImages.value,
   ) {
     const sources = new Set(noteImages(markdown).map(([, source]) => source))
-    const registered = new Set(savedImages.value.map(({ id }) => './' + id))
+    const registered = new Set(registeredImages.map(({ id }) => './' + id))
     const pendingFiles = new Map([
       ...attachments.files.value.map(
         (file) => ['note-draft:' + file.key, file] as const,
@@ -166,7 +174,7 @@ export function useKnowledgeImages(
     const storedSources = new Set(
       [...sources].map((source) => savedSources.get(source) ?? source),
     )
-    const keep = savedImages.value.filter(({ id }) =>
+    const keep = registeredImages.filter(({ id }) =>
       storedSources.has('./' + id),
     )
 
@@ -190,10 +198,30 @@ export function useKnowledgeImages(
         }),
       ]),
     )
-    const { keep, uploads } = collectImages(preview.markdown, staged)
+    const registered = new Map(savedImages.value.map((file) => [file.id, file]))
+
+    for (const image of Object.values(preview.images)) {
+      if (image.savedId) {
+        registered.set(image.savedId, {
+          id: image.savedId,
+          name: image.name,
+          mime: image.mime,
+          size: image.size,
+        })
+      }
+    }
+    const { keep, uploads } = collectImages(preview.markdown, staged, [
+      ...registered.values(),
+    ])
     const referencedUploads = new Set(uploads.map(([source]) => source))
 
-    if ([...staged.keys()].some((source) => !referencedUploads.has(source))) {
+    const kept = new Set(keep.map(({ id }) => './' + id))
+
+    if (
+      [...staged.keys()].some(
+        (source) => !referencedUploads.has(source) && !kept.has(source),
+      )
+    ) {
       throw new Error('格式化正文未完整引用新图片，请重试')
     }
 
@@ -208,7 +236,15 @@ export function useKnowledgeImages(
     }
 
     return () => {
+      savedImages.value = [...registered.values()]
+
       for (const [source, file] of staged) {
+        const id = preview.images[source]?.savedId
+
+        if (id) {
+          knownImages.add(id)
+        }
+
         restoredFiles.set(source, file)
 
         stored.value[source] = { src: file.preview, label: file.name }
@@ -217,6 +253,7 @@ export function useKnowledgeImages(
   }
 
   const formatImageStorage: RichTextImageStorage = {
+    target: () => (documentId ? { kind, id: documentId } : undefined),
     lookup: (source) =>
       restoredFiles.get(source)?.source ??
       attachments.files.value.find(({ key }) => 'note-draft:' + key === source)
@@ -241,6 +278,7 @@ export function useKnowledgeImages(
         return destination ? '![截图](' + destination + title + ')' : match
       }).trim(),
       keepImages: keep.map(({ id }) => id),
+      knownImages: [...knownImages],
       uploadedSources,
       upload: () =>
         uploads.length

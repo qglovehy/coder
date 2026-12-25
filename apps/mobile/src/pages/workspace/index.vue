@@ -17,6 +17,7 @@ import {
 import { defineAsyncComponent } from 'vue'
 // #endif
 import { taskModelPickerActions } from '@/services/taskModelPicker'
+import { openImageTaskKey } from '@/composables/useRichTextFormat'
 import { modelEfforts } from '@/services/modelSettings'
 import { useWebPage } from '@/composables/useWebPage'
 import { onBackPress } from '@dcloudio/uni-app'
@@ -1025,6 +1026,8 @@ const assistantPromptDisabled = computed(
     !assistant.state.value ||
     (assistant.saving.value && !assistant.modelSaving.value),
 )
+
+provide(openImageTaskKey, (session) => openAssistant(session))
 
 provide(taskModelPickerActions, {
   configureModels: openOmniAccess,

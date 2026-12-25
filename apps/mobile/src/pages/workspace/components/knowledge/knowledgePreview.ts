@@ -60,6 +60,7 @@ export interface KnowledgeNoteDraft {
   markdown: string
   formattedMarkdown?: string
   keepImages?: string[]
+  knownImages?: string[]
   uploadedSources: string[]
   upload: () => Promise<{ id: string }[]>
   uploadOriginals?: () => Promise<{ id: string }[]>

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
+import { setImmediate as settle } from 'node:timers/promises'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -22,6 +23,10 @@ import {
 import { mixedAnswerVersion } from '@coder/protocol/mixedAnswer'
 import { presentConversationTurn } from '@coder/protocol/conversationMixedAnswer'
 import type { RemoteConversation, RemoteTurn } from '@coder/protocol/remote'
+import type {
+  AssistantProgramTask,
+  AssistantState,
+} from '@coder/protocol/assistant'
 import { generateApiImages } from '../src/api/imageGeneration'
 
 const key = 'fixture-api-key-never-real'
@@ -217,15 +222,19 @@ test('富文本使用所选多模态接入生图，并校验参考图和结果�
   const html =
     '<p>正文</p><p><img data-note-generate="一张配图" data-note-count="1"></p>'
   let returnImage = true
+  let generationGate: Promise<void> | undefined
   const legacy = context.mock.method(api, 'generateImages', () =>
     assert.fail('富文本不应调用专用生图接入'),
   )
 
-  context.mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(
-      String(url),
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-image-fixture:generateContent',
-    )
+  context.mock.method(
+    globalThis,
+    'fetch',
+    async (url: Parameters<typeof fetch>[0], options?: RequestInit) => {
+      assert.equal(
+        String(url),
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-image-fixture:generateContent',
+      )
 
     assert.equal(new Headers(options?.headers).get('x-goog-api-key'), key)
     const body = JSON.parse(String(options?.body))
@@ -240,9 +249,11 @@ test('富文本使用所选多模态接入生图，并校验参考图和结果�
 
     requests.push(body)
 
-    const parts = returnImage
-      ? [{ inlineData: { mimeType: mime, data } }]
-      : [{ text: '没有图片' }]
+      await generationGate
+
+      const parts = returnImage
+        ? [{ inlineData: { mimeType: mime, data } }]
+        : [{ text: '没有图片' }]
 
     return Response.json({
       candidates: [{ content: { parts } }],
@@ -374,6 +385,137 @@ test('富文本使用所选多模态接入生图，并校验参考图和结果�
     assert.equal(result.offset, bytes.length)
 
     await call(owner, 'attachment.cancel', read)
+  }
+
+  for (const kind of ['note', 'source'] as const) {
+    const target = (await call(
+      owner,
+      kind === 'note' ? 'knowledge.createNote' : 'knowledge.import',
+      kind === 'note'
+        ? { category: 'knowledge', title: '背景生图笔记', markdown: '旧正文' }
+        : {
+            type: 'document',
+            title: '背景生图资料',
+            date: '2026-12-25',
+            text: '旧正文',
+            daily: false,
+          },
+    )) as { id: string }
+    let release!: () => void
+
+    generationGate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const request = {
+      requestId: 'generate-' + kind,
+      kind: 'richText.images',
+      target: { kind, id: target.id },
+      model: { id: modelId, effort: '' },
+      jobs: [{ index: 2, count: 1, prompt: '配图' }],
+    }
+    const create = (await call(
+      owner,
+      'assistant.task.create',
+      request,
+    )) as AssistantProgramTask
+
+    assert.equal(create.status, 'running')
+
+    assert.equal(
+      (
+        (await call(other, 'assistant.state', {
+          session: create.session,
+        })) as AssistantState
+      ).activeSessions?.some(({ id }) => id === create.session),
+      true,
+    )
+
+    assert.deepEqual(
+      await call(owner, 'assistant.task.create', request),
+      create,
+    )
+
+    await assert.rejects(
+      call(owner, 'assistant.task.create', {
+        ...request,
+        jobs: [{ index: 2, count: 1, prompt: '另一张图' }],
+      }),
+      new RegExp('编号已被使用'),
+    )
+
+    owner.socket.emit('close')
+
+    release()
+
+    let completed = create
+
+    for (let index = 0; index < 30 && completed.status === 'running'; index++) {
+      await settle()
+
+      completed = (await call(other, 'assistant.task.read', {
+        id: create.id,
+      })) as AssistantProgramTask
+    }
+
+    assert.equal(completed.status, 'completed', completed.error)
+    const generated = completed.result!.images[2][0]
+    const read = kind === 'note' ? 'knowledge.document' : 'knowledge.source'
+    const edit = kind === 'note' ? 'knowledge.editNote' : 'knowledge.editSource'
+    const stale =
+      kind === 'note'
+        ? { title: '同时修改的笔记', markdown: '后来更新的正文' }
+        : {
+            title: '同时修改的资料',
+            text: '后来更新的正文',
+            type: 'document',
+            date: '2026-12-25',
+            daily: false,
+          }
+
+    await call(other, edit, {
+      ...target,
+      ...stale,
+      keepImages: [],
+      knownImages: [],
+    })
+    const saved = (await call(other, read, target)) as {
+      text?: string
+      markdown?: string
+      images: { id: string }[]
+    }
+
+    assert.match(
+      saved.markdown ?? saved.text ?? '',
+      new RegExp('后来更新的正文'),
+    )
+
+    assert.ok((saved.markdown ?? saved.text)?.includes('./' + generated.id))
+
+    assert.deepEqual(
+      saved.images.map(({ id }) => id),
+      [generated.id],
+    )
+
+    assert.deepEqual(
+      await call(
+        other,
+        kind === 'note' ? 'knowledge.noteImage' : 'knowledge.sourceImage',
+        { ...target, imageId: generated.id },
+      ),
+      { data },
+    )
+
+    await call(other, edit, {
+      ...target,
+      ...stale,
+      keepImages: [],
+      knownImages: [generated.id],
+    })
+    const withoutImage = (await call(other, read, target)) as {
+      images?: unknown[]
+    }
+
+    assert.equal(withoutImage.images?.length ?? 0, 0)
   }
 })
 

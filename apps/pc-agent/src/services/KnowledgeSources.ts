@@ -35,6 +35,7 @@ import {
 import {
   inlineUploads,
   noteImages,
+  keepBackgroundImages,
   type KnowledgeNoteImages,
 } from './KnowledgeNoteImages'
 
@@ -486,7 +487,13 @@ export class KnowledgeSources {
     const bodyFile = 'text-' + randomUUID() + (format ? '.md' : '.txt')
     const body = join(directory, bodyFile)
     const existing = previous.images ?? []
-    const retained = input.keepImages
+    const preserved = keepBackgroundImages(
+      text,
+      existing,
+      input.keepImages,
+      input.knownImages,
+    )
+    const retained = preserved.retained
 
     if (
       retained !== undefined &&
@@ -509,7 +516,7 @@ export class KnowledgeSources {
       throw new Error('每份资料最多 8 张图片，总计不超过 50 MB')
     }
 
-    const markdown = inlineUploads(text, added)
+    const markdown = inlineUploads(preserved.markdown, added)
 
     if (Buffer.byteLength(markdown) > knowledgeFileBytes) {
       throw new Error('单份资料不能超过 100 KB，请按日期或主题拆分')

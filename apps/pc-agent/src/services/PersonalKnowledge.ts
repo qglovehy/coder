@@ -1348,6 +1348,7 @@ export class PersonalKnowledge {
         input.keepImages,
         files,
         formattedMarkdown,
+        input.knownImages,
       )
 
       return input.returnImages === true
@@ -1375,6 +1376,76 @@ export class PersonalKnowledge {
     return input.returnImages === true
       ? { id: documentId, images: this.reports.read(documentId).images }
       : { id: documentId }
+  }
+
+  /** Check that a background task has an existing editable article to save to.
+   * @param target The note or source selected by the editor.
+   */
+  imageTaskTarget(
+    target: import('@coder/protocol/richText').RichTextImageTarget,
+  ) {
+    if (target.kind === 'source') {
+      const source = this.sources.metadata(target.id)
+
+      return { title: source.title, count: source.images?.length ?? 0 }
+    }
+    const note = this.reports.read(target.id)
+
+    if (!isKnowledgeEntryCategory(note.category)) {
+      throw new Error('只能给可编辑的笔记生成图片')
+    }
+
+    return { title: note.title, count: note.images.length }
+  }
+
+  /** Append completed images to the latest saved body in a single article edit.
+   * @param target Saved note or source chosen at dispatch.
+   * @param files Validated images and their stable task identifier.
+   */
+  saveTaskImages(
+    target: import('@coder/protocol/richText').RichTextImageTarget,
+    files: KnowledgeNoteImages,
+  ) {
+    const pictures = files.images.map(
+      (_, index) => '![截图](note-upload:' + index + ')',
+    )
+
+    if (target.kind === 'source') {
+      const source = this.sources.read(target.id)
+      const knownImages = source.images?.map(({ id }) => id)
+      const result = this.sources.edit(
+        {
+          ...source,
+          text: [source.text.trimEnd(), ...pictures]
+            .filter(Boolean)
+            .join('\n\n'),
+          format: 'markdown',
+          knownImages,
+        },
+        files,
+      )
+
+      this.indexMutation(result, 'source')
+
+      return (
+        this.sources.metadata(result.id).images?.slice(-pictures.length) ?? []
+      )
+    }
+    const note = this.reports.read(target.id)
+    const result = this.reports.edit(
+      note.id,
+      note.title,
+      [note.markdown.trimEnd(), ...pictures].join('\n\n') + '\n',
+      note.section,
+      undefined,
+      files,
+      note.formattedMarkdown,
+      note.images.map(({ id }) => id),
+    )
+
+    this.indexMutation(result, 'document', true)
+
+    return this.reports.read(result.id).images.slice(-pictures.length)
   }
 
   /** Format only the supplied note text through the selected CodeR model.

@@ -333,8 +333,9 @@ export async function buildRichTextPreview(
       if (total > attachmentLimits.totalBytes) {
         throw new Error('处理后的图片总大小超过 50 MB')
       }
-      const src =
-        'note-draft:format-' + nonce + '-' + (Object.keys(images).length + 1)
+      const src = file.savedId
+        ? './' + file.savedId
+        : 'note-draft:format-' + nonce + '-' + (Object.keys(images).length + 1)
 
       images[src] = file
 

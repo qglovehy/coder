@@ -79,6 +79,7 @@ const timers = new Map<HTMLButtonElement, ReturnType<typeof setTimeout>>()
 const content = ref<HTMLElement>()
 const preview = shallowRef<{ source: string; trigger: HTMLButtonElement }>()
 const previewImage = ref('')
+const fullImage = ref<{ source: string; name: string }>()
 const previewDialog = ref<HTMLDialogElement>()
 let drag:
   | {
@@ -424,7 +425,10 @@ function openImage(event: Event) {
   ) {
     event.preventDefault()
 
-    uni.previewImage({ urls: [target.currentSrc || target.src] })
+    fullImage.value = {
+      source: target.currentSrc || target.src,
+      name: target.alt || '正文图片',
+    }
   }
 }
 
@@ -458,6 +462,13 @@ onBeforeUnmount(() => {
     @lostpointercapture="endDrag"
     v-html="html"
   ></div>
+
+  <AttachmentPreview
+    v-if="fullImage"
+    :source="fullImage.source"
+    :name="fullImage.name"
+    @close="fullImage = undefined"
+  />
 
   <Teleport v-if="preview" to="body">
     <dialog

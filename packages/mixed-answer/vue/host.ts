@@ -15,6 +15,7 @@ type Control =
   | 'AppScrollView'
 export type MixedHost = Record<Control, Component> & {
   mixedAnswerForDisplay: (answer: MixedAnswer) => MixedAnswer
+  imageContextMenu?: (event: MouseEvent, source: string) => void
 }
 export const mixedHost: InjectionKey<Partial<MixedHost>> =
   Symbol('mixed-answer-host')

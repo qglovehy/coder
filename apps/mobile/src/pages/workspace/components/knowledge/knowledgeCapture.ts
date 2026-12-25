@@ -20,7 +20,11 @@ export interface KnowledgeCapture {
   file?: PickedAttachment
   uploadOriginals?: () => Promise<{ id: string }[]>
   removeOriginalAttachmentIds?: string[]
-  images?: { keepImages: string[]; upload: () => Promise<{ id: string }[]> }
+  images?: {
+    keepImages: string[]
+    knownImages?: string[]
+    upload: () => Promise<{ id: string }[]>
+  }
 }
 
 const growthTypes = new Set(['experience', 'video', 'film'])

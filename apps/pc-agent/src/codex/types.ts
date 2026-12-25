@@ -10,22 +10,26 @@ export interface CodexItem {
   status?: string
   /** imageView 返回的实际电脑图片路径。 */
   path?: string
+  /** imageGeneration 保存的本轮图片路径。 */
+  savedPath?: string
   content?: { type: string; text?: string; path?: string }[]
   command?: string
   aggregatedOutput?: string
-  /** MCP 桌面工具原始结果；截图转存为有项目归属的附件后下发。 */
+  /** MCP 工具原始结果，或 imageGeneration 返回的 base64 图片。 */
   server?: string
   tool?: string
   arguments?: { action?: unknown; [key: string]: unknown }
-  result?: {
-    content?: {
-      type: string
-      text?: string
-      data?: string
-      mimeType?: string
-    }[]
-    isError?: boolean
-  }
+  result?:
+    | string
+    | {
+        content?: {
+          type: string
+          text?: string
+          data?: string
+          mimeType?: string
+        }[]
+        isError?: boolean
+      }
   error?: { message?: string }
   changes?: {
     path: string

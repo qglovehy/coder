@@ -10,6 +10,9 @@ import {
 import MotionPresence from './MotionPresence.vue'
 import AppIcon from './AppIcon.vue'
 import { useImageZoom } from '../composables/useImageZoom'
+// #ifdef H5
+import ImageCopyMenu from './ImageCopyMenu.vue'
+// #endif
 
 const props = defineProps<{
   source: string
@@ -23,6 +26,7 @@ const stage = ref<HTMLElement | { $el?: HTMLElement }>()
 const zoom = useImageZoom()
 // #ifdef H5
 const overlayTarget = ref<HTMLElement>()
+const copyMenu = ref<InstanceType<typeof ImageCopyMenu>>()
 // #endif
 let dimensions = { width: 0, height: 0 }
 let revision = 0
@@ -151,6 +155,15 @@ function closePreview() {
   }
 }
 
+/** Show the image clipboard action without closing the preview.
+ * @param event Browser context-menu event.
+ */
+function copyContext(event: MouseEvent) {
+  // #ifdef H5
+  copyMenu.value?.open(event, props.source)
+  // #endif
+}
+
 onMounted(() => {
   // #ifdef H5
   if (typeof document !== 'undefined') {
@@ -254,11 +267,13 @@ onBeforeUnmount(() => {
             @load="onImageLoad"
             @click.stop
             @dragstart.prevent
+            @contextmenu="copyContext"
           />
         </view>
       </view>
     </MotionPresence>
     <!-- #ifdef H5 -->
+    <ImageCopyMenu v-if="source" :key="source" ref="copyMenu" />
   </Teleport>
   <!-- #endif -->
 </template>

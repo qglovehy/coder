@@ -1,12 +1,30 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import {
+  computed,
+  inject,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+} from 'vue'
 import AppIcon from './AppIcon.vue'
 import AppInput from './AppInput.vue'
 import TaskModelPicker from './TaskModelPicker.vue'
 import TiptapSurface from './TiptapSurface.vue'
 import RichTextPreview from './RichTextPreview.vue'
 import colorPresets from './richTextColorPresets.json'
-import { useRichTextFormat } from '@/composables/useRichTextFormat'
+import {
+  openImageTaskKey,
+  useRichTextFormat,
+} from '@/composables/useRichTextFormat'
+// #ifdef H5
+import AttachmentPreview from './AttachmentPreview.vue'
+import ImageCopyMenu from './ImageCopyMenu.vue'
+
+const imagePreview = ref('')
+const copyMenu = ref<InstanceType<typeof ImageCopyMenu>>()
+// #endif
+const openImageTask = inject(openImageTaskKey)
 import { richTextFormatRequirementsLimit } from '@coder/protocol/richText'
 import type {
   RichTextAction,
@@ -166,6 +184,7 @@ const {
   loadingModels,
   formatting,
   processingImages,
+  taskSession,
   preview: formatPreview,
   error: formatError,
   selected: formatModel,
@@ -338,7 +357,28 @@ function insertImages(sources: string[]) {
  * @param src Resolved picture URL.
  */
 function previewImage(src: string) {
+  // #ifdef H5
+  if (typeof document !== 'undefined') {
+    imagePreview.value = src
+
+    return
+  }
+
+  // #endif
   uni.previewImage({ urls: [src] })
+}
+
+/** Open the clipboard action only for images inside the editor.
+ * @param event Browser context-menu event.
+ */
+function copyContext(event: MouseEvent) {
+  // #ifdef H5
+  const target = event.target
+
+  if (target instanceof HTMLImageElement && target.closest('.rich-text-body')) {
+    copyMenu.value?.open(event, target.currentSrc || target.src)
+  }
+  // #endif
 }
 
 defineExpose({ insertImages })
@@ -349,6 +389,7 @@ defineExpose({ insertImages })
     ref="editorRoot"
     class="app-rich-text-editor"
     :class="{ 'rich-text-editable workspace-surface': !showPreview }"
+    @contextmenu="copyContext"
   >
     <view
       v-if="!showPreview"
@@ -379,12 +420,20 @@ defineExpose({ insertImages })
         {{
           formatting
             ? processingImages
-              ? '正在处理图片…'
+              ? '小R 正在处理生图任务…'
               : '正在格式化…'
             : formatError
               ? '重试 AI 格式化'
               : 'AI 格式化'
         }}
+      </button>
+      <button
+        v-if="processingImages && taskSession && openImageTask"
+        class="rich-text-tool"
+        hover-class="none"
+        @click="openImageTask(taskSession)"
+      >
+        查看小R任务
       </button>
       <button
         class="rich-text-tool rich-text-ai-settings"
@@ -665,6 +714,15 @@ defineExpose({ insertImages })
       />
     </view>
     <slot name="attachments" />
+    <!-- #ifdef H5 -->
+    <AttachmentPreview
+      v-if="imagePreview"
+      :source="imagePreview"
+      name="正文图片"
+      @close="imagePreview = ''"
+    />
+    <ImageCopyMenu ref="copyMenu" />
+    <!-- #endif -->
   </view>
 </template>
 

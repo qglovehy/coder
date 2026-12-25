@@ -242,6 +242,7 @@ export interface KnowledgeAnalysisProgress {
 }
 
 export interface KnowledgeNoteImage {
+  generatedBy?: string
   id: string
   name: string
   mime: string

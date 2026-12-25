@@ -7,6 +7,7 @@ import type { StoredAttachment } from './AttachmentStore'
 import {
   inlineUploads,
   noteImages,
+  keepBackgroundImages,
   type KnowledgeNoteImages,
 } from './KnowledgeNoteImages'
 import { lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -199,6 +200,7 @@ export class KnowledgeReports {
    * @param retained Stored image identifiers retained after editing.
    * @param files New images to add to the note.
    * @param formattedMarkdown Optional AI preview text replacing the previous version.
+   * @param known Images known to the editor when it prepared the change.
    */
   edit(
     id: unknown,
@@ -208,6 +210,7 @@ export class KnowledgeReports {
     retained: unknown,
     files?: KnowledgeNoteImages,
     formattedMarkdown?: string,
+    known?: unknown,
   ) {
     const previous = this.read(id)
     const { category } = previous
@@ -227,6 +230,9 @@ export class KnowledgeReports {
       throw new Error('知识条目不存在')
     }
     const existing = previous.images
+    const preserved = keepBackgroundImages(markdown, existing, retained, known)
+
+    retained = preserved.retained
 
     if (
       retained !== undefined &&
@@ -261,7 +267,7 @@ export class KnowledgeReports {
       this.storage.write(
         directory,
         category + '.md',
-        inlineUploads(markdown, added),
+        inlineUploads(preserved.markdown, added),
       )
 
       bodyReplaced = true

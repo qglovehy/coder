@@ -1,12 +1,23 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import type { KnowledgeModel } from '@coder/protocol/personalKnowledge'
+import { knowledgeNoteAttachmentScope } from '@coder/protocol/attachments'
 import {
   richTextFormatAction,
   richTextFormatLimit,
   richTextFormatRequirementsLimit,
+  richTextImageEditAction,
   richTextModelsAction,
 } from '@coder/protocol/richText'
-import type { RichTextFormatEvent } from '@/components/richTextEditor'
+import type {
+  RichTextCommand,
+  RichTextFormatEvent,
+  RichTextFormatPreview,
+  RichTextGeneratedImage,
+  RichTextImageJob,
+  RichTextImageStorage,
+} from '@/components/richTextEditor'
+import type { RemoteAttachment } from '@/types/protocol'
+import { readAttachmentBase64, uploadAttachment } from '@/services/attachments'
 import { transport } from '@/services/transport'
 import { resolveModelSettings } from '@/services/modelSettings'
 import { taskPickerModels } from '@/services/taskModelPicker'
@@ -95,13 +106,22 @@ function loadModels() {
 /** Manage formatting and model selection for a mounted editor.
  * @param preferredModel Default model from the embedding view, when configured.
  * @param dispatch Send a command to the Tiptap surface.
+ * @param imageStorage Document-owned original and output image storage.
+ * @param updateMarkdown Publish confirmed Markdown after registering any new images.
  */
 export function useRichTextFormat(
   preferredModel: () => string | undefined,
-  dispatch: (action: 'formatSource' | 'applyFormat', value?: string) => void,
+  dispatch: (
+    action: RichTextCommand['action'],
+    value?: RichTextCommand['value'],
+  ) => void,
+  imageStorage: () => RichTextImageStorage | undefined,
+  updateMarkdown: (markdown: string) => void,
 ) {
   const settingsOpen = ref(false)
   const formatting = ref(false)
+  const processingImages = ref(false)
+  const preview = shallowRef<RichTextFormatPreview>()
   const error = ref('')
   const preferences = usePreferencesStore()
   const requirements = computed({
@@ -142,10 +162,23 @@ export function useRichTextFormat(
     },
   })
   let alive = true
+  let formatContext = ''
+  let attempt = 0
+  let commitImages: (() => void) | undefined
 
   onBeforeUnmount(() => {
     alive = false
   })
+
+  watch(
+    () => preferences.agentContext,
+    () => {
+      if (formatting.value || preview.value) {
+        finish('电脑连接已更换，请重新格式化')
+      }
+    },
+    { flush: 'sync' },
+  )
 
   /** Update the model and reset the previous model's effort selection.
    * @param id Selected text model identifier.
@@ -171,9 +204,21 @@ export function useRichTextFormat(
    * @param message Optional reason the document could not be formatted.
    */
   function finish(message: string) {
+    attempt++
+
     error.value = message
 
     formatting.value = false
+
+    processingImages.value = false
+
+    preview.value = undefined
+
+    commitImages = undefined
+
+    if (message) {
+      dispatch('discardFormat')
+    }
   }
 
   /** 读取可用文本模型并保留上次选择。 */
@@ -210,7 +255,139 @@ export function useRichTextFormat(
 
     settingsOpen.value = false
 
-    dispatch('formatSource')
+    formatContext = preferences.agentContext
+
+    dispatch(
+      'formatSource',
+      imageStorage() && requirements.value.trim() ? 'images' : undefined,
+    )
+  }
+
+  /** 取消预览并释放尚未应用的结果。 */
+  function discardPreview() {
+    dispatch('discardFormat')
+
+    finish('')
+  }
+
+  /** 校验最终附件数量，并等待编辑器确认正文没有变化。 */
+  function confirmPreview() {
+    if (formatting.value || !preview.value) {
+      return
+    }
+
+    try {
+      const storage = imageStorage()
+
+      if (!storage) {
+        throw new Error('当前编辑器无法保存处理后的图片')
+      }
+
+      commitImages = storage.stage(preview.value)
+
+      formatting.value = true
+
+      dispatch('confirmFormat')
+    } catch (cause) {
+      finish(cause instanceof Error ? cause.message : '无法保存处理后的图片')
+    }
+  }
+
+  /** 调用已接入的图片服务，参考图和生成结果使用现有的分块附件传输。
+   * @param job 经过编辑器校验的图片生成要求。
+   * @param active 当前编辑器与该电脑连接是否仍有效。
+   */
+  async function generateImages(job: RichTextImageJob, active: () => boolean) {
+    const scope = knowledgeNoteAttachmentScope
+    const context = preferences.agentContext
+    const temporary: string[] = []
+
+    /** 仅在原来那台电脑上清除本次的临时文件。
+     * @param id 临时附件编号。
+     */
+    async function release(id: string) {
+      if (
+        preferences.agentContext === context &&
+        transport.status.value === 'connected'
+      ) {
+        await transport
+          .request('attachment.cancel', { projectId: scope, id })
+          .catch(() => {})
+      }
+    }
+
+    try {
+      let referenceId: string | undefined
+
+      if (job.source) {
+        const reference = imageStorage()?.lookup(job.source)
+
+        if (!reference) {
+          throw new Error('无法读取参考图，请重新加载原图')
+        }
+        const data = await reference.read()
+
+        if (!active()) {
+          throw new Error('格式化已取消')
+        }
+        const uploaded = await uploadAttachment(
+          scope,
+          reference,
+          data,
+          () => !active(),
+          () => {},
+        )
+
+        referenceId = uploaded.id
+
+        temporary.push(referenceId)
+      }
+
+      if (!active()) {
+        throw new Error('格式化已取消')
+      }
+      const output = await transport.request<RemoteAttachment[]>(
+        richTextImageEditAction,
+        {
+          referenceId,
+          prompt: job.prompt,
+          count: job.count,
+        },
+      )
+
+      // The agent consumes its temporary copy of the reference before calling the provider.
+      if (referenceId) {
+        temporary.pop()
+      }
+
+      if (!Array.isArray(output) || output.length !== job.count) {
+        throw new Error('图片服务未返回完整结果')
+      }
+
+      temporary.push(...output.map(({ id }) => id))
+      const images: RichTextGeneratedImage[] = []
+
+      for (const file of output) {
+        if (
+          !active() ||
+          file.kind !== 'image' ||
+          !['image/png', 'image/jpeg', 'image/webp'].includes(file.mime)
+        ) {
+          throw new Error('图片服务返回无效结果，或本次格式化已取消')
+        }
+
+        images.push({
+          name: file.name,
+          size: file.size,
+          mime: file.mime,
+          data: await readAttachmentBase64(scope, file),
+        })
+      }
+
+      return images
+    } finally {
+      await Promise.all(temporary.map(release))
+    }
   }
 
   /** Send the live editor document and apply the validated result in the view.
@@ -222,21 +399,59 @@ export function useRichTextFormat(
     }
 
     if ('error' in event) {
+      if (!event.error && commitImages && preview.value) {
+        commitImages()
+
+        updateMarkdown(preview.value.markdown)
+      }
+
       finish(event.error)
 
       return
     }
 
-    if (event.source.length > richTextFormatLimit) {
-      finish('正文过长，请缩短正文后重试')
+    if ('preview' in event) {
+      preview.value = event.preview
+
+      formatting.value = false
+
+      processingImages.value = false
 
       return
     }
 
+    const context = formatContext
+    const ticket = attempt
+    const active = () =>
+      alive &&
+      formatting.value &&
+      ticket === attempt &&
+      context === preferences.agentContext
+
     try {
+      if ('jobs' in event) {
+        processingImages.value = true
+        const images: Record<number, RichTextGeneratedImage[]> = {}
+
+        for (const job of event.jobs) {
+          images[job.index] = await generateImages(job, active)
+        }
+
+        if (active()) {
+          dispatch('previewFormat', images)
+        }
+
+        return
+      }
+
+      if (event.source.length > richTextFormatLimit) {
+        finish('正文过长，请缩短正文后重试')
+
+        return
+      }
       const loaded = await loadModels()
 
-      if (!alive) {
+      if (!active()) {
         return
       }
 
@@ -265,17 +480,18 @@ export function useRichTextFormat(
           modelId: selected.value.id,
           effort: effort.value || undefined,
           agentId: agent.value,
+          ...(event.imageEditing && { imageEditing: true }),
           ...(requirements.value.trim() && {
             requirements: requirements.value.trim(),
           }),
         },
       )
 
-      if (alive) {
+      if (active()) {
         dispatch('applyFormat', result?.html)
       }
     } catch (cause) {
-      if (alive) {
+      if (active()) {
         finish(cause instanceof Error ? cause.message : 'AI 格式化失败，请重试')
       }
     }
@@ -285,6 +501,8 @@ export function useRichTextFormat(
     settingsOpen,
     loadingModels,
     formatting,
+    processingImages,
+    preview,
     error,
     selected,
     models,
@@ -300,5 +518,7 @@ export function useRichTextFormat(
     refreshModels,
     start,
     receive,
+    confirmPreview,
+    discardPreview,
   }
 }

@@ -67,8 +67,13 @@ export class ApiConnections {
   /** 调用专用图片接入，密钥始终留在电脑端。
    * @param prompt 图像描述。
    * @param count 请求张数。
+   * @param reference 可选参考图，只在请求图片编辑时提供。
    */
-  generateImages(prompt: string, count: number) {
+  generateImages(
+    prompt: string,
+    count: number,
+    reference?: { bytes: Buffer; mime: string },
+  ) {
     const connection = this.store
       .list()
       .connections.find(({ model }) => isImageModel(model))
@@ -78,7 +83,13 @@ export class ApiConnections {
     }
 
     return this.run(connection.id, () =>
-      generateApiImages(this.store.get(connection.id), prompt, count),
+      generateApiImages(
+        this.store.get(connection.id),
+        prompt,
+        count,
+        undefined,
+        reference,
+      ),
     )
   }
 

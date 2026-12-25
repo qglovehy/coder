@@ -2,7 +2,10 @@ import { ref } from 'vue'
 import { createRemoteSocket, type RemoteSocket } from './socket'
 import type { RemoteMessage } from '../types/protocol'
 import { MessageChunks, type MessageChunk } from '@coder/protocol/messageChunks'
-import { richTextFormatAction } from '@coder/protocol/richText'
+import {
+  richTextFormatAction,
+  richTextImageEditAction,
+} from '@coder/protocol/richText'
 import {
   protectConnectionSecret,
   recordConnectionDiagnostic,
@@ -641,6 +644,7 @@ export class WebSocketTransport {
         ? 190000
         : action === 'knowledge.folderAdd' ||
             action === 'image.generate' ||
+            action === richTextImageEditAction ||
             action === 'knowledge.export' ||
             action === 'knowledge.backupRestore' ||
             action === 'knowledge.storageDeleteBackup'

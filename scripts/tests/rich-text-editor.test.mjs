@@ -63,7 +63,7 @@ async function editorFixture(context, touch = false) {
           window.saved = restoreNoteMarkdown(markdown, [id])
           surface = mountTiptap(document.querySelector('.tiptap-surface'), {
             initialMarkdown: window.saved, label: '笔记正文', placeholder: '',
-            readonly, disabled: false, imagePaste: true,
+            readonly, disabled: false, imagePaste: true, formatImages: true,
             images: { [source]: { src: 'data:image/svg+xml,' + encodeURIComponent(svg), label: '截图' } },
           }, {
             change: (markdown) => { window.saved = markdown },
@@ -438,6 +438,61 @@ test('知识库预览显示文字颜色和高亮，代码和不受支持的标�
     await preview.innerText(),
     new RegExp('<mark data-background-color="#d6b640">标签尚未闭合'),
   )
+})
+
+test('AI 可以等分正文原图，预览与确认分别保留原稿和撤销记录', async (context) => {
+  const page = await editorFixture(context)
+  const editor = page.getByRole('textbox')
+  const original = await editor.innerText()
+
+  await page.evaluate(() => {
+    window.editorCommand('formatSource', 'images')
+
+    window.editorCommand(
+      'applyFormat',
+      '<p>排版后的介绍</p><p><img data-note-image="1" data-note-sharpen="1" data-note-split="rows:3"></p>',
+    )
+
+    window.editorCommand('previewFormat', {})
+  })
+
+  await page.waitForFunction(() => window.formatEvent.preview)
+
+  assert.equal(await editor.innerText(), original)
+
+  const dimensions = await page.evaluate(async () => {
+    const result = []
+
+    for (const { mime, data } of Object.values(
+      window.formatEvent.preview.images,
+    )) {
+      const image = new Image()
+
+      image.src = 'data:' + mime + ';base64,' + data
+
+      await image.decode()
+
+      result.push([image.naturalWidth, image.naturalHeight])
+    }
+
+    return result
+  })
+
+  assert.deepEqual(dimensions, [
+    [480, 80],
+    [480, 80],
+    [480, 80],
+  ])
+
+  await page.evaluate(() => window.editorCommand('confirmFormat'))
+
+  assert.equal(await editor.locator('.rich-text-image img').count(), 3)
+
+  await page.evaluate(() => window.editorCommand('undo'))
+
+  assert.equal(await editor.innerText(), original)
+
+  assert.equal(await editor.locator('.rich-text-image img').count(), 1)
 })
 
 test('AI 响应到达时保留等待期间的编辑，并可重新格式化', async (context) => {

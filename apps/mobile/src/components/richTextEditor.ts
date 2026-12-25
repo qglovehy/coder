@@ -3,6 +3,34 @@ export interface RichTextImage {
   label: string
 }
 
+export interface RichTextGeneratedImage {
+  name: string
+  mime: string
+  data: string
+  size: number
+}
+
+export interface RichTextImageJob {
+  source?: string
+  index: number
+  prompt: string
+  count: number
+}
+
+export interface RichTextFormatPreview {
+  markdown: string
+  images: Record<string, RichTextGeneratedImage>
+}
+
+export interface RichTextImageStorage {
+  lookup: (source: string) =>
+    | (Omit<RichTextGeneratedImage, 'data'> & {
+        read: () => Promise<string>
+      })
+    | undefined
+  stage: (preview: RichTextFormatPreview) => () => void
+}
+
 const widthTitle = new RegExp('(?:^| )\\[width=(\\d{1,4})\\]$')
 
 /** Validate the width stored in an editor image node.
@@ -69,12 +97,22 @@ export type RichTextAction =
   | 'redo'
 
 export interface RichTextCommand {
-  action: RichTextAction | 'formatSource' | 'applyFormat'
-  value?: string | string[]
+  action:
+    | RichTextAction
+    | 'formatSource'
+    | 'applyFormat'
+    | 'previewFormat'
+    | 'confirmFormat'
+    | 'discardFormat'
+  value?: string | string[] | Record<number, RichTextGeneratedImage[]>
   sequence: number
 }
 
-export type RichTextFormatEvent = { source: string } | { error: string }
+export type RichTextFormatEvent =
+  | { source: string; imageEditing?: boolean }
+  | { jobs: RichTextImageJob[] }
+  | { preview: RichTextFormatPreview }
+  | { error: string }
 
 export interface RichTextState {
   active: RichTextAction[]
@@ -96,6 +134,7 @@ export interface RichTextOptions {
   disabled: boolean
   images: Record<string, RichTextImage>
   imagePaste: boolean
+  formatImages?: boolean
   maxlength?: number
   saveShortcut?: boolean
   saveDisabled?: boolean

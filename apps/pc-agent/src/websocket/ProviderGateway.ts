@@ -60,6 +60,9 @@ import { KnowledgeModels } from '../services/KnowledgeModels'
 import { formatRichText } from '../services/RichTextFormat'
 import {
   richTextFormatAction,
+  richTextImageCountLimit,
+  richTextImageEditAction,
+  richTextImagePromptLimit,
   richTextModelsAction,
 } from '@coder/protocol/richText'
 import { PersonalKnowledge } from '../services/PersonalKnowledge'
@@ -94,7 +97,7 @@ import { UnifiedWorkspace } from '../services/UnifiedWorkspace'
 import { dirname, join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { conversationTitle } from '@coder/protocol/conversationTitle'
-import type { WebSocket } from 'ws'
+import { WebSocket } from 'ws'
 import { WorkspacePlugins } from '../../../../packages/plugin-harness/src/WorkspacePlugins'
 
 export type { CliProvider } from '@coder/protocol/apiConnections'
@@ -1725,6 +1728,79 @@ export class ProviderGateway extends AgentGateway {
       }
 
       return result
+    }
+
+    if (message.action === richTextImageEditAction) {
+      if (!client.authenticated || !this.api || !this.workspace) {
+        throw new Error('当前电脑代理无法处理正文图片')
+      }
+      const { referenceId, prompt, count } = (message.payload ?? {}) as Record<
+        string,
+        unknown
+      >
+
+      if (
+        (referenceId !== undefined && typeof referenceId !== 'string') ||
+        typeof prompt !== 'string' ||
+        !prompt.trim() ||
+        prompt.length > richTextImagePromptLimit ||
+        typeof count !== 'number' ||
+        !Number.isInteger(count) ||
+        count < 1 ||
+        count > richTextImageCountLimit
+      ) {
+        throw new Error('图片编辑要求无效')
+      }
+
+      const store = this.workspace.attachments
+      const scope = knowledgeNoteAttachmentScope
+      let reference: { bytes: Buffer; mime: string } | undefined
+
+      if (referenceId !== undefined) {
+        const files = await prepareKnowledgeNoteImages(
+          store.resolve(client, scope, [referenceId]),
+        )
+
+        store.cancel(client, scope, referenceId)
+
+        reference = files.images[0]
+
+        if (
+          !['image/png', 'image/jpeg', 'image/webp'].includes(reference.mime)
+        ) {
+          throw new Error('参考图需为 PNG、JPEG 或 WebP')
+        }
+      }
+      const images = await this.api.generateImages(
+        prompt.trim(),
+        count,
+        reference,
+      )
+
+      if (images.length !== count) {
+        throw new Error('图片服务未返回要求的张数')
+      }
+
+      if (client.socket.readyState !== WebSocket.OPEN) {
+        throw new Error('连接已关闭，请重新发起图片编辑')
+      }
+      const output = []
+
+      try {
+        for (const bytes of images) {
+          output.push(
+            store.stageGeneratedImage(client, scope, bytes, output.length + 1),
+          )
+        }
+
+        return output
+      } catch (error) {
+        for (const { id } of output) {
+          store.cancel(client, scope, id)
+        }
+
+        throw error
+      }
     }
 
     if (

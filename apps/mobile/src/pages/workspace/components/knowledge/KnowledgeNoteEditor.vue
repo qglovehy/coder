@@ -37,6 +37,7 @@ const markdown = ref(initialMarkdown)
 const ready = ref(false)
 const {
   imageSources,
+  formatImageStorage,
   failed,
   retry,
   insertImages,
@@ -84,6 +85,7 @@ defineExpose({
     ref="editor"
     :initial-markdown="initialMarkdown"
     :images="imageSources"
+    :format-image-storage="formatImageStorage"
     :readonly="readonly"
     :preview="preview || !!formattedMarkdown"
     :preview-markdown="previewMarkdown"

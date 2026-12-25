@@ -92,6 +92,7 @@ const images = useKnowledgeImages(
 )
 const {
   imageSources,
+  formatImageStorage,
   insertImages,
   failed: imageFailed,
   retry: retryImages,
@@ -419,6 +420,7 @@ defineExpose({ reset, title, url })
         :allow-images="allowImages"
         :allow-file-drop="canAddOriginals"
         :images="imageSources"
+        :format-image-storage="allowImages ? formatImageStorage : undefined"
         :maxlength="isChat ? -1 : knowledgeFileBytes"
         :preview="editorPreview"
         :disabled="busy || reading"

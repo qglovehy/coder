@@ -268,6 +268,7 @@ const workspace = useWorkspace(
   (provider) =>
     apiConnections.localConnections.value.some(({ id }) => id === provider),
   () => omniActive.value,
+  showPickedProject,
 )
 const workspaceArea = ref<'chat' | 'knowledge' | 'assistant'>(
   desktopPetDestination === 'knowledge' ? 'knowledge' : 'chat',
@@ -2542,6 +2543,21 @@ async function openOmniSpeech() {
     void omniComposer.value?.toggleSpeech()
   } else if (connected.value) {
     configuration.value = 'speech'
+  }
+}
+
+/** 目录选择成功后显示项目输入框，桌面选目录和目录弹窗共用。 */
+function showPickedProject() {
+  workspaceArea.value = 'chat'
+
+  if (omniActive.value) {
+    omniAutoSelectionPending.value = false
+
+    omniProjectChat.value = true
+
+    omniLogin.value = false
+
+    omniPanel.value = null
   }
 }
 

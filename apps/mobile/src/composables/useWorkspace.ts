@@ -110,11 +110,13 @@ interface CliDeviceStatus {
  * @param skipAutoSelection 当前入口是否会指定要打开的会话。
  * @param isLocalConnection 当前电脑的接入目录是否将指定接入标记为本地。
  * @param omniMode 当前是否使用全能模式的默认工作目录。
+ * @param onPickerProjectSelected 目录选择器成功切换项目草稿后的页面回调。
  */
 export function useWorkspace(
   skipAutoSelection = false,
   isLocalConnection: (provider: CliProvider) => boolean = () => false,
   omniMode?: () => boolean,
+  onPickerProjectSelected?: () => void,
 ) {
   const workspaceState = useWorkspaceStore()
   const {
@@ -349,8 +351,17 @@ export function useWorkspace(
     disabled: () => !connected.value,
     switchingBlocked: () => projectSwitchBlocked.value,
     added: (project) => projects.add(project),
-    selected: (projectId) => {
-      void newThread(projectId, false, omniMode?.() && !threads.current)
+    selected: async (projectId) => {
+      const context = preferences.agentContext
+      const moveDraft = omniMode?.() && !threads.current ? 'if-empty' : false
+
+      if (
+        (await newThread(projectId, false, moveDraft)) &&
+        context === preferences.agentContext &&
+        projects.currentProjectId === projectId
+      ) {
+        onPickerProjectSelected?.()
+      }
     },
   })
   const skillCatalog = useSkills(() => projects.currentProjectId, connected)
@@ -2757,12 +2768,12 @@ export function useWorkspace(
    * 创建独立聊天，或进入指定项目的新会话草稿。
    * @param projectId 项目标识。null 表示使用全能模式默认目录，省略时创建独立聊天。
    * @param keepSidebar 是否保留项目侧栏用于继续浏览。
-   * @param moveDraft 是否将未发出的项目草稿移到一个空的目标目录草稿。
+   * @param moveDraft 是否移动草稿。if-empty 在目标无法接收草稿时保留两边的草稿并切换目录。
    */
   async function newThread(
     projectId?: string | null,
     keepSidebar = false,
-    moveDraft = false,
+    moveDraft: boolean | 'if-empty' = false,
   ) {
     if (
       connecting.value ||
@@ -2839,10 +2850,12 @@ export function useWorkspace(
 
     const nextProjectId = projectId ?? ''
     const nextDraft = composerContext(preferences.agentContext, nextProjectId)
-    const transfer =
-      moveDraft && Boolean(draft.value || attachments.files.value.length)
+    const transfer = Boolean(
+      moveDraft && (draft.value || attachments.files.value.length),
+    )
+    const canTransfer = !transfer || composerDrafts.canTransferTo(nextDraft)
 
-    if (transfer && !composerDrafts.canTransferTo(nextDraft)) {
+    if (!canTransfer && moveDraft === true) {
       notify.warning(
         '无法移入草稿。请确认目标目录没有未发送的内容，并检查草稿存储。',
       )
@@ -2856,7 +2869,7 @@ export function useWorkspace(
 
     threads.reset()
 
-    composerDrafts.select(nextDraft, transfer)
+    composerDrafts.select(nextDraft, transfer && canTransfer)
 
     if (!keepSidebar) {
       sidebarVisible.value = false

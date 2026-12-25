@@ -2,7 +2,11 @@ import { timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { RemoteMessage } from '@coder/protocol/remote'
-import { richTextFormatAction } from '@coder/protocol/richText'
+import { knowledgeNoteAttachmentScope } from '@coder/protocol/attachments'
+import {
+  richTextFormatAction,
+  richTextImageEditAction,
+} from '@coder/protocol/richText'
 import { selectNativeDirectory } from '../project/NativeDirectoryPicker'
 import { MessageSender } from './MessageSender'
 import {
@@ -158,6 +162,7 @@ export class AgentGateway {
 
       socket.on('message', async (raw) => {
         let message: RemoteMessage | undefined
+        let privateAttachment = false
 
         try {
           message = JSON.parse(raw.toString())
@@ -227,10 +232,16 @@ export class AgentGateway {
             return
           }
 
+          privateAttachment =
+            message.action.startsWith('attachment.') &&
+            (message.payload as { projectId?: unknown } | undefined)
+              ?.projectId === knowledgeNoteAttachmentScope
           const privateContent =
+            privateAttachment ||
             message.action.startsWith('assistant.') ||
             message.action.startsWith('knowledge.') ||
-            message.action === richTextFormatAction
+            message.action === richTextFormatAction ||
+            message.action === richTextImageEditAction
 
           access.request(
             message.requestId,
@@ -301,9 +312,10 @@ export class AgentGateway {
             message?.requestId || '',
             message?.action || 'invalid',
             undefined,
-            message?.action.startsWith('knowledge.')
+            privateAttachment || message?.action.startsWith('knowledge.')
               ? new Error('个人知识库请求失败')
-              : message?.action === richTextFormatAction
+              : message?.action === richTextFormatAction ||
+                  message?.action === richTextImageEditAction
                 ? new Error('富文本格式化请求失败')
                 : error,
           )

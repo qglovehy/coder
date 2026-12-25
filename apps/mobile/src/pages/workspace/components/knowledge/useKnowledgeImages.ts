@@ -1,9 +1,16 @@
 import { computed, ref, watch } from 'vue'
-import { knowledgeNoteAttachmentScope } from '@coder/protocol/attachments'
+import {
+  attachmentLimits,
+  knowledgeNoteAttachmentScope,
+} from '@coder/protocol/attachments'
 import type { KnowledgeNoteImage } from '@coder/protocol/personalKnowledge'
 import { attachmentDraft, useAttachments } from '@/composables/useAttachments'
 import { transport } from '@/services/transport'
-import type { RichTextImage } from '@/components/richTextEditor'
+import type {
+  RichTextFormatPreview,
+  RichTextImage,
+  RichTextImageStorage,
+} from '@/components/richTextEditor'
 import { noteImages, replaceNoteImages } from './noteMarkdown'
 import type { KnowledgeNoteSaveResult } from './knowledgePreview'
 
@@ -133,10 +140,14 @@ export function useKnowledgeImages(
     )
   }
 
-  /** Prepare only images referenced by the submitted document.
-   * @param markdown Current Markdown body.
+  /** 从当前文档中找出需要保留或上传的图片。
+   * @param markdown 当前正文。
+   * @param staged 尚未应用的格式化图片。
    */
-  function draft(markdown: string) {
+  function collectImages(
+    markdown: string,
+    staged?: ReadonlyMap<string, ReturnType<typeof attachmentDraft>>,
+  ) {
     const sources = new Set(noteImages(markdown).map(([, source]) => source))
     const registered = new Set(savedImages.value.map(({ id }) => './' + id))
     const pendingFiles = new Map([
@@ -144,6 +155,7 @@ export function useKnowledgeImages(
         (file) => ['note-draft:' + file.key, file] as const,
       ),
       ...restoredFiles,
+      ...(staged ?? []),
     ])
     const uploads = [...pendingFiles].filter(
       ([source]) =>
@@ -154,6 +166,69 @@ export function useKnowledgeImages(
     const storedSources = new Set(
       [...sources].map((source) => savedSources.get(source) ?? source),
     )
+    const keep = savedImages.value.filter(({ id }) =>
+      storedSources.has('./' + id),
+    )
+
+    return { keep, uploads }
+  }
+
+  /** 校验格式化结果中的附件额度，确认应用正文后再登记新图片。
+   * @param preview 待应用的正文和图片。
+   */
+  function stageFormatImages(preview: RichTextFormatPreview) {
+    const staged = new Map(
+      Object.entries(preview.images).map(([source, image]) => [
+        source,
+        attachmentDraft({
+          name: image.name,
+          mime: image.mime,
+          size: image.size,
+          preview: 'data:' + image.mime + ';base64,' + image.data,
+          read: () => Promise.resolve(image.data),
+          dispose: () => {},
+        }),
+      ]),
+    )
+    const { keep, uploads } = collectImages(preview.markdown, staged)
+    const referencedUploads = new Set(uploads.map(([source]) => source))
+
+    if ([...staged.keys()].some((source) => !referencedUploads.has(source))) {
+      throw new Error('格式化正文未完整引用新图片，请重试')
+    }
+
+    const files = [...keep, ...uploads.map(([, file]) => file)]
+
+    if (
+      files.length > attachmentLimits.count ||
+      files.reduce((sum, file) => sum + file.size, 0) >
+        attachmentLimits.totalBytes
+    ) {
+      throw new Error('每份正文最多保存 8 张图片，总计不超过 50 MB')
+    }
+
+    return () => {
+      for (const [source, file] of staged) {
+        restoredFiles.set(source, file)
+
+        stored.value[source] = { src: file.preview, label: file.name }
+      }
+    }
+  }
+
+  const formatImageStorage: RichTextImageStorage = {
+    lookup: (source) =>
+      restoredFiles.get(source)?.source ??
+      attachments.files.value.find(({ key }) => 'note-draft:' + key === source)
+        ?.source,
+    stage: stageFormatImages,
+  }
+
+  /** Prepare only images referenced by the submitted document.
+   * @param markdown Current Markdown body.
+   */
+  function draft(markdown: string) {
+    const { keep, uploads } = collectImages(markdown)
     const uploadedSources = uploads.map(([source]) => source)
     const uploadTokens = new Map(
       uploadedSources.map((source, index) => [source, 'note-upload:' + index]),
@@ -165,9 +240,7 @@ export function useKnowledgeImages(
 
         return destination ? '![截图](' + destination + title + ')' : match
       }).trim(),
-      keepImages: savedImages.value
-        .filter(({ id }) => storedSources.has('./' + id))
-        .map(({ id }) => id),
+      keepImages: keep.map(({ id }) => id),
       uploadedSources,
       upload: () =>
         uploads.length
@@ -181,6 +254,7 @@ export function useKnowledgeImages(
 
   return {
     imageSources,
+    formatImageStorage,
     failed,
     retry,
     insertImages,

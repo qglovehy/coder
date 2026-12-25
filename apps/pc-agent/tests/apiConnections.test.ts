@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
+import { EventEmitter } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { RemoteCliConnection } from '../src/websocket/RemoteCliConnection'
 import { ProviderGateway } from '../src/websocket/ProviderGateway'
+import type { AgentClient } from '../src/websocket/AgentGateway'
+import { ProjectRegistry } from '../src/project/ProjectRegistry'
 import { ApiConnectionStore } from '../src/api/ApiConnectionStore'
 import { ApiConnections } from '../src/api/ApiConnections'
 import { apiConnectionEnvironment } from '../src/api/environment'
 import { discoverApiConnection, modelCliType } from '../src/api/discovery'
 import { apiCliTypes } from '@coder/protocol/apiConnections'
+import { knowledgeNoteAttachmentScope } from '@coder/protocol/attachments'
+import { richTextImageEditAction } from '@coder/protocol/richText'
 import { mixedAnswerVersion } from '@coder/protocol/mixedAnswer'
 import { presentConversationTurn } from '@coder/protocol/conversationMixedAnswer'
 import type { RemoteConversation, RemoteTurn } from '@coder/protocol/remote'
@@ -91,6 +96,44 @@ test('用户自配图片服务和模型，读取 Base64 及同源图片', async 
 
   assert.deepEqual(pictures, [image, image])
 
+  const edits = await generateApiImages(
+    {
+      apiKey: key,
+      baseUrl: 'https://images.example.com/v1',
+      model: 'gpt-image-custom',
+    },
+    '保留构图，生成两张新图',
+    2,
+    async (input, init) => {
+      assert.equal(String(input), 'https://images.example.com/v1/images/edits')
+
+      assert.equal(new Headers(init?.headers).get('Content-Type'), null)
+
+      assert.ok(init?.body instanceof FormData)
+
+      assert.equal(init.body.get('n'), '2')
+
+      assert.equal(init.body.get('prompt'), '保留构图，生成两张新图')
+      const reference = init.body.get('image')
+
+      assert.ok(reference instanceof Blob)
+
+      assert.equal(reference.type, 'image/jpeg')
+
+      assert.deepEqual(Buffer.from(await reference.arrayBuffer()), image)
+
+      return Response.json({
+        data: [
+          { b64_json: image.toString('base64') },
+          { b64_json: image.toString('base64') },
+        ],
+      })
+    },
+    { bytes: image, mime: 'image/jpeg' },
+  )
+
+  assert.deepEqual(edits, [image, image])
+
   await assert.rejects(
     generateApiImages(
       {
@@ -105,6 +148,116 @@ test('用户自配图片服务和模型，读取 Base64 及同源图片', async 
     ),
     new RegExp('无法验证的图片地址'),
   )
+})
+
+test('富文本图片操作校验附件归属，通过分块传输保存和读取生成图', async (context) => {
+  const { root, store } = fixture(context)
+  const token = 'fixture-token'
+  const api = new ApiConnections({ CODER_CONFIG_DIR: root }, token, 8787, store)
+  const gateway = new ProviderGateway(
+    0,
+    token,
+    'codex',
+    {},
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    api,
+  )
+  const local = async () => assert.fail('图片操作不应调用会话 CLI')
+
+  gateway.enableWorkspace(
+    new ProjectRegistry([]),
+    join(root, 'workspace'),
+    local,
+  )
+
+  await gateway.ready()
+
+  context.after(() => gateway.close())
+  const owner: AgentClient = {
+    authenticated: true,
+    socket: Object.assign(new EventEmitter(), {
+      readyState: 1,
+    }) as AgentClient['socket'],
+    threads: new Set(),
+    alive: true,
+  }
+  const other = {
+    ...owner,
+    socket: new EventEmitter() as AgentClient['socket'],
+  }
+  const call = (
+    client: AgentClient,
+    action: string,
+    payload: Record<string, unknown>,
+  ) =>
+    gateway.handle(
+      { version: 1, type: 'request', action, payload },
+      client,
+      local,
+    )
+  const projectId = knowledgeNoteAttachmentScope
+  const mime = 'image/jpeg'
+  const bytes = Buffer.from([255, 216, 255, 217])
+  const { id } = (await call(owner, 'attachment.begin', {
+    projectId,
+    name: '原图.jpg',
+    mime,
+    size: bytes.length,
+  })) as { id: string }
+
+  await call(owner, 'attachment.chunk', {
+    projectId,
+    id,
+    offset: 0,
+    data: bytes.toString('base64'),
+  })
+
+  await call(owner, 'attachment.finish', { projectId, id })
+  const edits = context.mock.method(api, 'generateImages', async () => [
+    bytes,
+    bytes,
+  ])
+  const request = { referenceId: id, prompt: '根据原图生成两张变体', count: 2 }
+
+  await assert.rejects(
+    call(other, richTextImageEditAction, request),
+    new RegExp('附件已失效'),
+  )
+
+  const generated = (await call(owner, richTextImageEditAction, request)) as {
+    id: string
+  }[]
+
+  assert.equal(generated.length, 2)
+  const [prompt, count, reference] = edits.mock.calls[0].arguments as unknown[]
+
+  assert.equal(prompt, request.prompt)
+
+  assert.equal(count, 2)
+
+  assert.deepEqual(reference, { name: '原图.jpg', mime, bytes })
+
+  for (const file of generated) {
+    const read = { projectId, id: file.id, offset: 0 }
+
+    await assert.rejects(
+      call(other, 'attachment.read', read),
+      new RegExp('附件已失效'),
+    )
+    const result = (await call(owner, 'attachment.read', read)) as {
+      data: string
+      offset: number
+    }
+
+    assert.equal(result.data, bytes.toString('base64'))
+
+    assert.equal(result.offset, bytes.length)
+
+    await call(owner, 'attachment.cancel', read)
+  }
 })
 
 /** 创建不接触真实密钥、CLI 或业务数据的临时存储。

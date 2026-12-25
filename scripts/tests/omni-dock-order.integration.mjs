@@ -1772,6 +1772,118 @@ test('全能模式附件旁的加号复用电脑目录选择，取消保留会�
   assert.equal(directoryRequests, 2)
 })
 
+test('从小R首页添加目录后，直接进入新项目并在该目录发送消息', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 786 },
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CodeRDesktop/1',
+  })
+
+  const project = {
+    id: 'added-project',
+    name: '新项目',
+    path: 'D:/added-project',
+  }
+  const chat = { id: 'general-chat', name: '聊天', path: 'D:/chats' }
+  const saved = new Map()
+  const started = []
+  const sent = Promise.withResolvers()
+
+  await connectFixture(page, true, 'default', true, {
+    'project.list': () => [...saved.values()],
+    'project.chat': chat,
+    'model.list': [{ id: 'fixture-model', name: '测试模型' }],
+    'directory.select': { name: project.name, path: project.path },
+    'project.add': (request) => {
+      assert.deepEqual(request, { name: project.name, path: project.path })
+
+      saved.set(project.id, project)
+
+      return project
+    },
+    'thread.start': ({ projectId }) => {
+      started.push(projectId)
+
+      return { id: 'new-chat', projectId, name: '新项目会话', turns: [] }
+    },
+    'turn.start': ({ projectId, threadId, text }) => {
+      sent.resolve({ projectId, threadId, text })
+
+      return { id: 'new-turn', status: 'inProgress', items: [] }
+    },
+  })
+
+  await page.goto(origin, { timeout: 90000 })
+
+  const controls = page.locator('.omni-directory-controls:visible')
+  const add = controls.getByRole('button', { name: '添加项目' })
+  const directory = controls.getByRole('button', { name: '查看工作目录' })
+  const greeting = page.locator('.omni-greeting-title')
+  const chatButton = page.locator('.omni-directory-menu .omni-directory-chat')
+  const composer = page.locator('.single-screen-composer:visible')
+  const input = composer.locator('textarea')
+
+  await greeting.filter({ hasText: '你好，我是' }).waitFor()
+
+  await add.click()
+
+  await greeting
+    .filter({ hasText: new RegExp('^新项目$') })
+    .waitFor({ timeout: 5000 })
+
+  assert.equal(await directory.getAttribute('title'), project.path)
+
+  assert.deepEqual([...saved.values()], [project])
+
+  assert.deepEqual(started, [])
+
+  await input.fill('在新目录开始工作')
+
+  await directory.click()
+
+  await chatButton.click()
+
+  await directory.getByText(chat.name, { exact: true }).waitFor()
+
+  await input.fill('独立聊天草稿')
+
+  await add.click()
+
+  await directory.getByText(project.name, { exact: true }).waitFor()
+
+  assert.equal(await input.inputValue(), '在新目录开始工作')
+
+  await directory.click()
+
+  await chatButton.click()
+
+  await directory.getByText(chat.name, { exact: true }).waitFor()
+
+  assert.equal(await input.inputValue(), '独立聊天草稿')
+
+  await add.click()
+
+  await directory.getByText(project.name, { exact: true }).waitFor()
+
+  await composer.locator('.submit-button').click()
+
+  await page.locator('.omni-thread-heading').getByText('新项目会话').waitFor()
+
+  await page.getByText('在新目录开始工作', { exact: true }).waitFor()
+
+  assert.deepEqual(started, [project.id])
+
+  assert.deepEqual(await sent.promise, {
+    projectId: project.id,
+    threadId: 'new-chat',
+    text: '在新目录开始工作',
+  })
+})
+
 test('混排代码块跟随四档特效，切回默认恢复原样', async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CODER_TEST_CHROME,

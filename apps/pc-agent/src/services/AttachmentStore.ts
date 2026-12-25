@@ -504,6 +504,44 @@ export class AttachmentStore {
     )
   }
 
+  /** 暂存正文图片生成结果，只允许发起请求的连接分块读取或取消。
+   * @param client 发起图片编辑的已认证连接。
+   * @param projectId 附件的上传范围。
+   * @param bytes 图片服务返回的字节。
+   * @param index 本次输出中的图片编号。
+   */
+  stageGeneratedImage(
+    client: AgentClient,
+    projectId: string,
+    bytes: Buffer,
+    index: number,
+  ) {
+    const extension = (['jpeg', 'png', 'webp'] as const).find((format) =>
+      isAttachmentImage(bytes, 'image/' + format),
+    )
+
+    if (!extension) {
+      throw new Error('生成的图片格式无效')
+    }
+    const { id } = this.begin(client, projectId, {
+      name: '生成图片 ' + index + '.' + extension,
+      mime: 'image/' + extension,
+      size: bytes.length,
+    })
+
+    try {
+      writeFileSync(join(this.root, id, 'upload.part'), bytes)
+
+      this.owned(client, projectId, id).offset = bytes.length
+
+      return this.finish(client, projectId, id)
+    } catch (error) {
+      this.remove(id)
+
+      throw error
+    }
+  }
+
   /** 将已经校验的字节和元数据保存为一个项目附件。
    * @param projectId 文件所属项目。
    * @param name 已校验的附件名称。

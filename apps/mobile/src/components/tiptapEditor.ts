@@ -9,7 +9,13 @@ import StarterKit from '@tiptap/starter-kit'
 import DOMPurify from 'dompurify'
 import { managedImage } from './tiptapImage'
 import { BackgroundColor, TextColor, hexColor } from './tiptapColor'
-import { applyRichTextFormat, richTextFormatSource } from './tiptapFormat'
+import {
+  buildRichTextPreview,
+  commitRichTextFormat,
+  planRichTextFormat,
+  renderRichTextPlan,
+  richTextFormatSource,
+} from './tiptapFormat'
 import { NoteMarkdownCompatibility } from './tiptapMarkdown'
 import { registerRichTextSave } from './richTextSaveShortcut'
 import type {
@@ -110,6 +116,21 @@ export function mountTiptap(
   const imageViews = new Set<() => void>()
   let lastState = ''
   let formattingDoc: Node | undefined
+  let formatImageSources: RichTextOptions['images'] | undefined
+  let formatPlan:
+    Exclude<ReturnType<typeof planRichTextFormat>, string> | undefined
+  let formatCandidate: Node | undefined
+
+  /** 丢弃尚未应用的格式化结果。 */
+  function resetFormat() {
+    formattingDoc = undefined
+
+    formatImageSources = undefined
+
+    formatPlan = undefined
+
+    formatCandidate = undefined
+  }
 
   const ManagedImage = managedImage(
     (source) => options.images[source],
@@ -377,16 +398,35 @@ export function mountTiptap(
     execute(command: RichTextCommand) {
       const { action, value } = command
 
+      if (action === 'discardFormat') {
+        resetFormat()
+
+        return
+      }
+
       if (action === 'formatSource') {
-        if (editor.isEditable && editor.state.doc.textContent.trim()) {
+        resetFormat()
+
+        const imageEditing = options.formatImages === true && value === 'images'
+
+        if (
+          editor.isEditable &&
+          (editor.state.doc.textContent.trim() ||
+            (imageEditing && !editor.isEmpty))
+        ) {
           try {
-            const source = richTextFormatSource(editor)
+            formatImageSources = imageEditing
+              ? { ...options.images }
+              : undefined
+            const source = richTextFormatSource(editor, formatImageSources)
 
             formattingDoc = editor.state.doc
 
-            events.format?.({ source })
+            events.format?.(
+              imageEditing ? { source, imageEditing } : { source },
+            )
           } catch {
-            formattingDoc = undefined
+            resetFormat()
 
             events.format?.({ error: '无法读取正文，请重试' })
           }
@@ -398,22 +438,99 @@ export function mountTiptap(
       }
 
       if (action === 'applyFormat') {
-        let error: string
+        let error = ''
 
         try {
-          error = applyRichTextFormat(
+          const plan = planRichTextFormat(
             editor,
             formattingDoc,
             typeof value === 'string' ? value : '',
             options.maxlength,
+            formatImageSources,
           )
-        } catch {
-          error = 'AI 排版结果无效，请重试'
+
+          if (typeof plan === 'string') {
+            error = plan
+          } else if (plan.changedImages) {
+            formatPlan = plan
+
+            events.format?.({ jobs: plan.jobs })
+
+            return
+          } else {
+            commitRichTextFormat(editor, renderRichTextPlan(editor, plan))
+          }
+        } catch (cause) {
+          error =
+            cause instanceof Error ? cause.message : 'AI 排版结果无效，请重试'
         }
 
-        formattingDoc = undefined
+        resetFormat()
 
         events.format?.({ error })
+
+        return
+      }
+
+      if (action === 'previewFormat') {
+        const plan = formatPlan
+
+        if (!plan || !editor.isEditable || formattingDoc !== editor.state.doc) {
+          resetFormat()
+
+          events.format?.({ error: '正文已更改，请重新进行 AI 格式化' })
+
+          return
+        }
+
+        void buildRichTextPreview(
+          editor,
+          plan,
+          value && typeof value === 'object' && !Array.isArray(value)
+            ? value
+            : {},
+        )
+          .then(({ doc, preview }) => {
+            if (formatPlan === plan && !editor.isDestroyed) {
+              formatCandidate = doc
+
+              events.format?.({ preview })
+            }
+          })
+          .catch((cause: unknown) => {
+            if (formatPlan === plan && !editor.isDestroyed) {
+              resetFormat()
+
+              events.format?.({
+                error:
+                  cause instanceof Error
+                    ? cause.message
+                    : '图片处理失败，请重试',
+              })
+            }
+          })
+
+        return
+      }
+
+      if (action === 'confirmFormat') {
+        if (
+          !formatCandidate ||
+          !editor.isEditable ||
+          formattingDoc !== editor.state.doc
+        ) {
+          resetFormat()
+
+          events.format?.({ error: '正文已更改，请重新进行 AI 格式化' })
+
+          return
+        }
+
+        commitRichTextFormat(editor, formatCandidate, false)
+
+        resetFormat()
+
+        events.format?.({ error: '' })
 
         return
       }
@@ -458,6 +575,8 @@ export function mountTiptap(
     },
     /** Release the page shortcut along with the editor. */
     destroy() {
+      resetFormat()
+
       releaseSave()
 
       editor.destroy()

@@ -12,6 +12,7 @@ import type {
   RichTextAction,
   RichTextCommand,
   RichTextImage,
+  RichTextImageStorage,
   RichTextState,
 } from './richTextEditor'
 
@@ -26,6 +27,7 @@ const props = withDefaults(
     disabled?: boolean
     images?: Record<string, RichTextImage>
     allowImages?: boolean
+    formatImageStorage?: RichTextImageStorage
     allowFileDrop?: boolean
     maxlength?: number
     preferredFormatModel?: string
@@ -36,6 +38,7 @@ const props = withDefaults(
     placeholder: '',
     previewMarkdown: undefined,
     images: () => ({}),
+    formatImageStorage: undefined,
     maxlength: -1,
     preferredFormatModel: '',
   },
@@ -145,17 +148,25 @@ const options = computed(() => ({
   disabled: props.disabled,
   images: props.images,
   imagePaste: props.allowImages,
+  formatImages: Boolean(props.formatImageStorage),
   maxlength: props.maxlength,
   saveShortcut: props.saveShortcut,
-  saveDisabled: props.saveDisabled || props.disabled,
+  saveDisabled:
+    props.saveDisabled || props.disabled || Boolean(formatPreview.value),
 }))
 const toolsDisabled = computed(
-  () => !ready.value || props.disabled || showPreview.value,
+  () =>
+    !ready.value ||
+    props.disabled ||
+    showPreview.value ||
+    Boolean(formatPreview.value),
 )
 const {
   settingsOpen: formatSettingsOpen,
   loadingModels,
   formatting,
+  processingImages,
+  preview: formatPreview,
   error: formatError,
   selected: formatModel,
   models: formatModels,
@@ -169,7 +180,23 @@ const {
   refreshModels: refreshFormatModels,
   start: startFormat,
   receive: receiveFormat,
-} = useRichTextFormat(() => props.preferredFormatModel, dispatch)
+  confirmPreview,
+  discardPreview,
+} = useRichTextFormat(
+  () => props.preferredFormatModel,
+  dispatch,
+  () => props.formatImageStorage,
+  updateMarkdown,
+)
+const formatPreviewImages = computed(() => ({
+  ...props.images,
+  ...Object.fromEntries(
+    Object.entries(formatPreview.value?.images ?? {}).map(([source, file]) => [
+      source,
+      { src: 'data:' + file.mime + ';base64,' + file.data, label: file.name },
+    ]),
+  ),
+}))
 const formatSettingsDisabled = computed(
   () => toolsDisabled.value || formatting.value,
 )
@@ -177,7 +204,12 @@ const formatDisabled = computed(
   () =>
     formatSettingsDisabled.value ||
     loadingModels.value ||
-    !state.value?.hasText,
+    (!state.value?.hasText &&
+      !(
+        props.formatImageStorage &&
+        requirements.value.trim() &&
+        Object.keys(props.images).length
+      )),
 )
 
 /** Store the extra formatting instructions from the cross-platform textarea.
@@ -196,7 +228,7 @@ function updateRequirements(event: Event) {
  */
 function dispatch(
   action: RichTextCommand['action'],
-  value?: string | string[],
+  value?: RichTextCommand['value'],
 ) {
   command.value = {
     action,
@@ -325,7 +357,7 @@ defineExpose({ insertImages })
     />
     <!-- #ifdef H5 || APP-PLUS -->
     <view
-      v-show="!showPreview"
+      v-show="!showPreview && !formatPreview"
       class="rich-text-toolbar"
       role="group"
       aria-label="正文格式"
@@ -346,7 +378,9 @@ defineExpose({ insertImages })
       >
         {{
           formatting
-            ? '正在格式化…'
+            ? processingImages
+              ? '正在处理图片…'
+              : '正在格式化…'
             : formatError
               ? '重试 AI 格式化'
               : 'AI 格式化'
@@ -449,7 +483,11 @@ defineExpose({ insertImages })
             :value="requirements"
             :maxlength="richTextFormatRequirementsLimit"
             :disabled="toolsDisabled || formatting"
-            placeholder="例如：按主题归并，保留原句"
+            :placeholder="
+              formatImageStorage
+                ? '例如：参考第 1 张图生成两张相似的新图，或给正文配三张图'
+                : '例如：按主题归并，保留原句'
+            "
             @input="updateRequirements"
           />
         </view>
@@ -555,9 +593,33 @@ defineExpose({ insertImages })
         >
       </view>
     </view>
+    <view
+      v-if="formatPreview && !showPreview"
+      class="rich-text-toolbar"
+      role="group"
+      aria-label="格式化预览"
+    >
+      <text class="rich-text-extra" role="status"
+        >预览格式化后的正文和图片</text
+      >
+      <button
+        class="rich-text-tool rich-text-ai"
+        :disabled="disabled || formatting"
+        @click="confirmPreview"
+      >
+        应用到正文
+      </button>
+      <button
+        class="rich-text-tool rich-text-ai"
+        :disabled="formatting"
+        @click="discardPreview"
+      >
+        取消预览
+      </button>
+    </view>
     <TiptapSurface
       v-if="!readonly || ready"
-      v-show="!showPreview"
+      v-show="!showPreview && !formatPreview"
       class="rich-text-body"
       :options="options"
       :command="command"
@@ -588,10 +650,17 @@ defineExpose({ insertImages })
       />
     </slot>
     <!-- #endif -->
-    <view v-if="showPreview" class="rich-text-body rich-text-preview-body">
+    <view
+      v-if="showPreview || formatPreview"
+      class="rich-text-body rich-text-preview-body"
+    >
       <RichTextPreview
-        :source="previewMarkdown ?? markdown"
-        :images="images"
+        :source="
+          showPreview
+            ? (previewMarkdown ?? markdown)
+            : (formatPreview?.markdown ?? markdown)
+        "
+        :images="showPreview ? images : formatPreviewImages"
         @link="emit('link', $event)"
       />
     </view>

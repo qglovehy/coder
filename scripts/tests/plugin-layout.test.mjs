@@ -232,6 +232,7 @@ async function fixture() {
         import KnowledgeImport from './apps/mobile/src/pages/workspace/components/knowledge/KnowledgeImport.vue'
         import PersonalKnowledgePage from './apps/mobile/src/pages/workspace/components/knowledge/PersonalKnowledgePage.vue'
         import AppRichTextEditor from './apps/mobile/src/components/AppRichTextEditor.vue'
+        import KnowledgeNoteEditor from './apps/mobile/src/pages/workspace/components/knowledge/KnowledgeNoteEditor.vue'
         import {taskModelPickerActions} from './apps/mobile/src/services/taskModelPicker'
         import H5MarkdownContent from './apps/mobile/src/components/H5MarkdownContent.vue'
         import MixedAnswerContent from './apps/mobile/src/components/MixedAnswerContent.vue'
@@ -388,6 +389,66 @@ async function fixture() {
           ])}).use(state).provide(taskModelPickerActions,{
             configureModels:()=>{window.managePicker='models'},manageAgents:()=>{window.managePicker='agents'},
           }).mount(container)
+        }
+        window.showImageFormatting = (withReference, data, size) => {
+          const container = document.createElement('main')
+          document.getElementById('app').replaceChildren(container)
+          const surface = ref()
+          const imageId = '597e18ce-c0c4-42cf-8e87-0922a2effc13'
+          const uploads = new Map()
+          let sequence = 0
+          window.imageRequests = []
+          window.formattedNote = null
+          transport.status.value = 'connected'
+          transport.request = async (action, payload) => {
+            if (action === 'editor.models') return [{id:'format',label:'文本模型'}]
+            if (action === 'knowledge.noteImage') return {data}
+            if (action === 'device.status') return {capabilities:['attachment.upload']}
+            if (action === 'editor.format') {
+              window.imageFormatRequest = payload
+              const target = withReference ? 'data-note-image="1" ' : ''
+              return {html: '<h2>排版后的介绍</h2><p><img ' + target + 'data-note-generate="根据正文画出示意图" data-note-count="2"></p>'}
+            }
+            if (action === 'attachment.begin') {
+              const id = 'upload-' + ++sequence
+              uploads.set(id, payload)
+              return {id}
+            }
+            if (action === 'attachment.chunk') {
+              const file = uploads.get(payload.id)
+              file.data = payload.data
+              return {offset:file.size}
+            }
+            if (action === 'attachment.finish') return {...uploads.get(payload.id), id:payload.id, kind:'image'}
+            if (action === 'attachment.cancel') {
+              uploads.delete(payload.id)
+              return {}
+            }
+            if (action === 'editor.imageEdit') {
+              const reference = uploads.get(payload.referenceId)
+              uploads.delete(payload.referenceId)
+              window.imageRequests.push({
+                prompt:payload.prompt,count:payload.count,...(reference && {reference:reference.data}),
+              })
+              return Array.from({length:payload.count}, (_, index) => ({
+                id:'generated-' + index, name:'配图 ' + (index + 1) + '.png', kind:'image', mime:'image/png', size,
+              }))
+            }
+            if (action === 'attachment.read') return {data,offset:size}
+            throw new Error(action)
+          }
+          createApp({render:()=>h('section',[
+            h(KnowledgeNoteEditor,{
+              ref:surface, noteId:'fixture-note', initialText:'待整理正文',
+              images:withReference ? [{id:imageId,name:'参考图.png',mime:'image/png',size}] : [],
+              readonly:false, disabled:false,
+            }),
+            h('button',{onClick:async()=>{
+              const draft = surface.value.draft()
+              const files = await draft.upload()
+              window.formattedNote = {markdown:draft.markdown,keepImages:draft.keepImages,files}
+            }},'保存测试笔记'),
+          ])}).use(createApplicationPinia()).mount(container)
         }
         window.showMixedAnswer = (source, files = []) => {
           const container = document.createElement('main')
@@ -3441,6 +3502,118 @@ test(
         await profile.getAttribute('aria-label'),
         new RegExp('本地文本模型.*日常'),
       )
+
+      assert.deepEqual(errors, [])
+
+      await page.close()
+    }
+  },
+)
+
+test(
+  'AI 格式化预览并保存参考图变体和文档配图',
+  { timeout: 90000 },
+  async (context) => {
+    const browser = await launchBrowser(context)
+    const png = await sharp({
+      create: { width: 24, height: 16, channels: 3, background: '#b95536' },
+    })
+      .png()
+      .toBuffer()
+
+    for (const withReference of [true, false]) {
+      const { page, errors } = await openFixturePage(
+        browser,
+        withReference ? 1024 : 390,
+        'dark',
+      )
+      const data = png.toString('base64')
+
+      await page.evaluate(
+        ([reference, bytes, size]) =>
+          window.showImageFormatting(reference, bytes, size),
+        [withReference, data, png.length],
+      )
+      const editor = page.getByRole('textbox', { name: '条目正文' })
+
+      if (withReference) {
+        await editor.locator('.rich-text-image img[src]').click()
+      }
+
+      await page.getByRole('button', { name: 'AI 格式化设置' }).click()
+
+      await page
+        .getByRole('textbox', { name: '格式化特殊要求' })
+        .fill(
+          withReference ? '参考这张图生成两张相似的新图' : '给这篇文档配两张图',
+        )
+
+      await page.getByRole('button', { name: 'AI 格式化', exact: true }).click()
+
+      const preview = page.getByRole('group', { name: '格式化预览' })
+
+      await preview.waitFor()
+      const expected = withReference ? 3 : 2
+      const pictures = page.locator('.rich-text-preview img')
+
+      await pictures.last().waitFor()
+
+      assert.equal(await pictures.count(), expected)
+
+      const request = await page.evaluate(() => window.imageFormatRequest)
+
+      assert.equal(request.imageEditing, true)
+
+      assert.equal(
+        request.html.includes('data-note-selected="1"'),
+        withReference,
+      )
+
+      assert.equal(request.html.includes(data), false)
+
+      assert.deepEqual(await page.evaluate(() => window.imageRequests), [
+        {
+          prompt: '根据正文画出示意图',
+          count: 2,
+          ...(withReference && { reference: data }),
+        },
+      ])
+
+      if (withReference) {
+        await preview.getByRole('button', { name: '取消预览' }).click()
+
+        assert.match(await editor.innerText(), new RegExp('待整理正文'))
+
+        assert.equal(await editor.locator('.rich-text-image img').count(), 1)
+
+        await page
+          .getByRole('button', { name: 'AI 格式化', exact: true })
+          .click()
+      }
+
+      await preview.getByRole('button', { name: '应用到正文' }).click()
+
+      await editor.getByRole('heading', { name: '排版后的介绍' }).waitFor()
+
+      assert.equal(
+        await editor.locator('.rich-text-image img').count(),
+        expected,
+      )
+
+      await page.getByRole('button', { name: '保存测试笔记' }).click()
+
+      await page.waitForFunction(() => window.formattedNote)
+      const saved = await page.evaluate(() => window.formattedNote)
+
+      assert.equal(saved.files.length, 2)
+
+      assert.ok(saved.files.every((file) => file.data === data))
+
+      assert.equal(saved.keepImages.length, withReference ? 1 : 0)
+
+      assert.match(saved.markdown, new RegExp('note-upload:0'))
+
+      assert.match(saved.markdown, new RegExp('note-upload:1'))
 
       assert.deepEqual(errors, [])
 

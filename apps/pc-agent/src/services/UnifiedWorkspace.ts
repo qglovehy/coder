@@ -2010,6 +2010,15 @@ export class UnifiedWorkspace {
         : this.attachments.previewText(projectId, required(payload.id, '附件'))
     }
 
+    if (
+      projectId === knowledgeNoteAttachmentScope &&
+      action === 'attachment.read'
+    ) {
+      this.attachments.resolve(client, projectId, [payload.id])
+
+      return this.attachments.read(projectId, payload)
+    }
+
     if (action.startsWith('attachment.') && action !== 'attachment.read') {
       if (
         projectId !== knowledgeNoteAttachmentScope &&

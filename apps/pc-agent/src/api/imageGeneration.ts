@@ -40,33 +40,46 @@ async function readBytes(response: Response, limit: number) {
  * @param prompt 用户确认发送的画面描述。
  * @param count 本次生成张数。
  * @param request 隔离测试使用的 HTTP 客户端。
+ * @param reference 可选参考图，使用图片编辑接口时上传。
  */
 export async function generateApiImages(
   connection: { apiKey: string; baseUrl: string; model: string },
   prompt: string,
   count: number,
   request = directApiFetch,
+  reference?: { bytes: Buffer; mime: string },
 ) {
   const signal = AbortSignal.timeout(30 * 60_000)
+  const settings = { model: connection.model, prompt, n: count }
+  const form = reference ? new FormData() : undefined
+
+  if (form && reference) {
+    for (const [key, value] of Object.entries(settings)) {
+      form.set(key, String(value))
+    }
+
+    form.set(
+      'image',
+      new Blob([new Uint8Array(reference.bytes)], { type: reference.mime }),
+      'reference.' + reference.mime.slice('image/'.length),
+    )
+  }
   let response: Response
 
   try {
     response = await request(
       connection.baseUrl.replace(new RegExp('\\/$'), '') +
-        '/images/generations',
+        '/images/' +
+        (form ? 'edits' : 'generations'),
       {
         method: 'POST',
         redirect: 'error',
         signal,
         headers: {
           Authorization: 'Bearer ' + connection.apiKey,
-          'Content-Type': 'application/json',
+          ...(!form && { 'Content-Type': 'application/json' }),
         },
-        body: JSON.stringify({
-          model: connection.model,
-          prompt,
-          n: count,
-        }),
+        body: form ?? JSON.stringify(settings),
       },
     )
   } catch {

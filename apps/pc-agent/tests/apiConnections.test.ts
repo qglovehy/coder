@@ -15,7 +15,10 @@ import { apiConnectionEnvironment } from '../src/api/environment'
 import { discoverApiConnection, modelCliType } from '../src/api/discovery'
 import { apiCliTypes } from '@coder/protocol/apiConnections'
 import { knowledgeNoteAttachmentScope } from '@coder/protocol/attachments'
-import { richTextImageEditAction } from '@coder/protocol/richText'
+import {
+  richTextFormatAction,
+  richTextImageEditAction,
+} from '@coder/protocol/richText'
 import { mixedAnswerVersion } from '@coder/protocol/mixedAnswer'
 import { presentConversationTurn } from '@coder/protocol/conversationMixedAnswer'
 import type { RemoteConversation, RemoteTurn } from '@coder/protocol/remote'
@@ -150,9 +153,17 @@ test('用户自配图片服务和模型，读取 Base64 及同源图片', async 
   )
 })
 
-test('富文本图片操作校验附件归属，通过分块传输保存和读取生成图', async (context) => {
+test('富文本使用所选多模态接入生图，并校验参考图和结果的归属', async (context) => {
   const { root, store } = fixture(context)
   const token = 'fixture-token'
+  const { id: modelId } = store.save({
+    revision: 0,
+    name: '富文本 Gemini',
+    type: 'gemini',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    model: 'gemini-image-fixture',
+    apiKey: key,
+  })
   const api = new ApiConnections({ CODER_CONFIG_DIR: root }, token, 8787, store)
   const gateway = new ProviderGateway(
     0,
@@ -201,6 +212,99 @@ test('富文本图片操作校验附件归属，通过分块传输保存和读�
   const projectId = knowledgeNoteAttachmentScope
   const mime = 'image/jpeg'
   const bytes = Buffer.from([255, 216, 255, 217])
+  const data = bytes.toString('base64')
+  const requests: unknown[] = []
+  const html =
+    '<p>正文</p><p><img data-note-generate="一张配图" data-note-count="1"></p>'
+  let returnImage = true
+  const legacy = context.mock.method(api, 'generateImages', () =>
+    assert.fail('富文本不应调用专用生图接入'),
+  )
+
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(
+      String(url),
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-image-fixture:generateContent',
+    )
+
+    assert.equal(new Headers(options?.headers).get('x-goog-api-key'), key)
+    const body = JSON.parse(String(options?.body))
+
+    if (!body.generationConfig.responseModalities) {
+      assert.match(body.contents[0].parts[0].text, new RegExp('正文'))
+
+      return Response.json({
+        candidates: [{ content: { parts: [{ text: html }] } }],
+      })
+    }
+
+    requests.push(body)
+
+    const parts = returnImage
+      ? [{ inlineData: { mimeType: mime, data } }]
+      : [{ text: '没有图片' }]
+
+    return Response.json({
+      candidates: [{ content: { parts } }],
+    })
+  })
+  const formatted = (await call(owner, richTextFormatAction, {
+    modelId,
+    html: '<p>正文</p>',
+    imageEditing: true,
+    requirements: '创建一张配图',
+  })) as { html: string; imageModelId: string }
+
+  assert.deepEqual(formatted, {
+    html,
+    imageModelId: `${modelId}:gemini-image-fixture`,
+  })
+  const create = {
+    modelId: formatted.imageModelId,
+    prompt: '一张配图',
+    count: 1,
+  }
+
+  await assert.rejects(
+    call(owner, richTextImageEditAction, { ...create, modelId: undefined }),
+    new RegExp('所选生图模型不可用'),
+  )
+
+  await assert.rejects(
+    call(owner, richTextImageEditAction, {
+      ...create,
+      modelId: `${modelId}:unlisted-model`,
+    }),
+    new RegExp('所选生图模型不可用'),
+  )
+
+  assert.equal(requests.length, 0)
+  const created = (await call(owner, richTextImageEditAction, create)) as {
+    id: string
+  }[]
+
+  assert.equal(created.length, 1)
+
+  assert.deepEqual(requests.shift(), {
+    contents: [{ role: 'user', parts: [{ text: create.prompt }] }],
+    generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+  })
+
+  await call(owner, 'attachment.cancel', { projectId, id: created[0].id })
+
+  returnImage = false
+
+  await assert.rejects(
+    call(owner, richTextImageEditAction, create),
+    new RegExp('没有返回图片'),
+  )
+
+  assert.equal(requests.length, 1)
+
+  requests.length = 0
+
+  returnImage = true
+
   const { id } = (await call(owner, 'attachment.begin', {
     projectId,
     name: '原图.jpg',
@@ -216,11 +320,12 @@ test('富文本图片操作校验附件归属，通过分块传输保存和读�
   })
 
   await call(owner, 'attachment.finish', { projectId, id })
-  const edits = context.mock.method(api, 'generateImages', async () => [
-    bytes,
-    bytes,
-  ])
-  const request = { referenceId: id, prompt: '根据原图生成两张变体', count: 2 }
+  const request = {
+    modelId: formatted.imageModelId,
+    referenceId: id,
+    prompt: '根据原图生成两张变体',
+    count: 2,
+  }
 
   await assert.rejects(
     call(other, richTextImageEditAction, request),
@@ -232,13 +337,25 @@ test('富文本图片操作校验附件归属，通过分块传输保存和读�
   }[]
 
   assert.equal(generated.length, 2)
-  const [prompt, count, reference] = edits.mock.calls[0].arguments as unknown[]
 
-  assert.equal(prompt, request.prompt)
+  assert.equal(requests.length, 2)
 
-  assert.equal(count, 2)
+  for (const body of requests) {
+    assert.deepEqual(body, {
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: request.prompt },
+            { inlineData: { mimeType: mime, data } },
+          ],
+        },
+      ],
+      generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+    })
+  }
 
-  assert.deepEqual(reference, { name: '原图.jpg', mime, bytes })
+  assert.equal(legacy.mock.callCount(), 0)
 
   for (const file of generated) {
     const read = { projectId, id: file.id, offset: 0 }
@@ -258,6 +375,122 @@ test('富文本图片操作校验附件归属，通过分块传输保存和读�
 
     await call(owner, 'attachment.cancel', read)
   }
+})
+
+test('富文本生图沿用所选接入的 Responses 或聊天协议', async (context) => {
+  const { root, store } = fixture(context)
+  const api = new ApiConnections(
+    { CODER_CONFIG_DIR: root },
+    'fixture-token',
+    8787,
+    store,
+  )
+
+  context.after(() => api.close())
+  const { id: responses } = store.save({
+    revision: 0,
+    name: 'Responses 模型',
+    type: 'codex',
+    baseUrl: 'https://responses.example/v1',
+    model: 'gpt-default',
+    apiKey: key,
+  })
+  const { id: chat } = store.save({
+    revision: 1,
+    name: '聊天模型',
+    type: 'grok',
+    baseUrl: 'https://chat.example/v1',
+    model: 'grok-image-fixture',
+    apiKey: key,
+  })
+  const bytes = Buffer.from([255, 216, 255, 217])
+  const data = bytes.toString('base64')
+  const imageUrl = `data:image/jpeg;base64,${data}`
+  const signal = new AbortController()
+  const fetch = context.mock.method(
+    globalThis,
+    'fetch',
+    async (url, options) => {
+      assert.equal(
+        new Headers(options?.headers).get('Authorization'),
+        'Bearer ' + key,
+      )
+
+      assert.equal(options?.redirect, 'error')
+      const body = JSON.parse(String(options?.body))
+
+      if (String(url) === 'https://responses.example/v1/responses') {
+        assert.deepEqual(body, {
+          model: 'gpt-alternate',
+          input: [
+            {
+              role: 'user',
+              content: [
+                { type: 'input_text', text: '参考图' },
+                { type: 'input_image', image_url: imageUrl },
+              ],
+            },
+          ],
+          tools: [{ type: 'image_generation' }],
+          tool_choice: { type: 'image_generation' },
+          store: false,
+        })
+
+        return Response.json({
+          output: [{ type: 'image_generation_call', result: data }],
+        })
+      }
+
+      assert.equal(String(url), 'https://chat.example/v1/chat/completions')
+
+      assert.deepEqual(body, {
+        model: 'grok-image-fixture',
+        modalities: ['text', 'image'],
+        messages: [{ role: 'user', content: '新图' }],
+      })
+
+      return Response.json({
+        choices: [{ message: { images: [{ image_url: { url: imageUrl } }] } }],
+      })
+    },
+  )
+
+  assert.deepEqual(
+    await api.generateEditorImages(
+      `${responses}:gpt-alternate`,
+      '参考图',
+      1,
+      { bytes, mime: 'image/jpeg' },
+      signal.signal,
+    ),
+    [bytes],
+  )
+
+  assert.deepEqual(
+    await api.generateEditorImages(
+      `${chat}:grok-image-fixture`,
+      '新图',
+      1,
+      undefined,
+      signal.signal,
+    ),
+    [bytes],
+  )
+
+  signal.abort(new Error('连接已关闭'))
+
+  await assert.rejects(
+    api.generateEditorImages(
+      `${chat}:grok-image-fixture`,
+      '新图',
+      1,
+      undefined,
+      signal.signal,
+    ),
+    new RegExp('连接已关闭'),
+  )
+
+  assert.equal(fetch.mock.callCount(), 2)
 })
 
 /** 创建不接触真实密钥、CLI 或业务数据的临时存储。

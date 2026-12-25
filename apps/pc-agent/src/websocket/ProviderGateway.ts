@@ -1731,13 +1731,16 @@ export class ProviderGateway extends AgentGateway {
     }
 
     if (message.action === richTextImageEditAction) {
-      if (!client.authenticated || !this.api || !this.workspace) {
+      if (
+        !client.authenticated ||
+        !this.api ||
+        !this.workspace ||
+        !this.knowledgeModels
+      ) {
         throw new Error('当前电脑代理无法处理正文图片')
       }
-      const { referenceId, prompt, count } = (message.payload ?? {}) as Record<
-        string,
-        unknown
-      >
+      const { modelId, referenceId, prompt, count } = (message.payload ??
+        {}) as Record<string, unknown>
 
       if (
         (referenceId !== undefined && typeof referenceId !== 'string') ||
@@ -1750,6 +1753,13 @@ export class ProviderGateway extends AgentGateway {
         count > richTextImageCountLimit
       ) {
         throw new Error('图片编辑要求无效')
+      }
+
+      if (
+        typeof modelId !== 'string' ||
+        !this.knowledgeModels.list(true).some(({ id }) => id === modelId)
+      ) {
+        throw new Error('所选生图模型不可用，请重新选择模型或更新应用')
       }
 
       const store = this.workspace.attachments
@@ -1771,11 +1781,24 @@ export class ProviderGateway extends AgentGateway {
           throw new Error('参考图需为 PNG、JPEG 或 WebP')
         }
       }
-      const images = await this.api.generateImages(
-        prompt.trim(),
-        count,
-        reference,
-      )
+      const controller = new AbortController()
+      const disconnect = () =>
+        controller.abort(new Error('连接已关闭，请重新发起图片编辑'))
+
+      client.socket.once('close', disconnect)
+
+      if (client.socket.readyState !== WebSocket.OPEN) {
+        disconnect()
+      }
+      const images = await this.api
+        .generateEditorImages(
+          modelId,
+          prompt.trim(),
+          count,
+          reference,
+          controller.signal,
+        )
+        .finally(() => client.socket.off('close', disconnect))
 
       if (images.length !== count) {
         throw new Error('图片服务未返回要求的张数')
@@ -1813,9 +1836,30 @@ export class ProviderGateway extends AgentGateway {
       }
 
       if (message.action === richTextFormatAction) {
-        return formatRichText(this.knowledgeModels, message.payload, (id) =>
-          this.promptLibrary.taskInstructions(id),
+        const { modelId, imageEditing } = (message.payload ?? {}) as Record<
+          string,
+          unknown
+        >
+        const connection =
+          imageEditing === true && isApiProvider(modelId)
+            ? this.api?.store
+                .list()
+                .connections.find(({ id }) => id === modelId)
+            : undefined
+        const result = await formatRichText(
+          this.knowledgeModels,
+          message.payload,
+          (id) => this.promptLibrary.taskInstructions(id),
         )
+
+        return imageEditing === true
+          ? {
+              ...result,
+              imageModelId: connection
+                ? `${connection.id}:${connection.model}`
+                : modelId,
+            }
+          : result
       }
 
       return this.knowledgeModels.refresh(() =>

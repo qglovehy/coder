@@ -22,6 +22,7 @@ import { RemoteCliConnection } from '../websocket/RemoteCliConnection'
 import { readApiUsage } from './usage'
 import type { RemoteUsage } from '@coder/protocol/remote'
 import { generateApiImages } from './imageGeneration'
+import { generateMultimodalImages } from './multimodalImages'
 import { readLocalModelCatalog, readLocalModels } from './localModels'
 
 /** 按需启动各 Key 的独立 CLI，不在网页填写本机端口。 */
@@ -91,6 +92,45 @@ export class ApiConnections {
         reference,
       ),
     )
+  }
+
+  /** 用 AI 格式化选中的 API 接入生成正文图片。
+   * @param modelId 模型目录中固定到具体模型的标识。
+   * @param prompt 图片描述。
+   * @param count 请求张数。
+   * @param reference 可选参考图。
+   * @param signal 编辑器断开连接时取消请求。
+   */
+  async generateEditorImages(
+    modelId: string,
+    prompt: string,
+    count: number,
+    reference: { bytes: Buffer; mime: string } | undefined,
+    signal: AbortSignal,
+  ) {
+    const separator = modelId.indexOf(':')
+    const id = modelId.slice(0, separator)
+    const model = modelId.slice(separator + 1)
+
+    if (separator < 0 || !isApiProvider(id) || !model) {
+      throw new Error('请在 AI 格式化中选择支持生图的 API 模型')
+    }
+
+    return this.run(id, () => {
+      const connection = this.store.get(id)
+
+      if (isImageModel(connection.model) || isImageModel(model)) {
+        throw new Error('请在 AI 格式化中选择支持生图的多模态模型')
+      }
+
+      return generateMultimodalImages(
+        { ...connection, model },
+        prompt,
+        count,
+        reference,
+        signal,
+      )
+    })
   }
 
   /** 判断接入的独立服务是否已启动，状态探测不能触发按需启动。

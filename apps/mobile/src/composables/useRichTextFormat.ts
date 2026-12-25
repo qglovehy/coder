@@ -163,6 +163,7 @@ export function useRichTextFormat(
   })
   let alive = true
   let formatContext = ''
+  let imageModelId = ''
   let attempt = 0
   let commitImages: (() => void) | undefined
 
@@ -215,6 +216,8 @@ export function useRichTextFormat(
     preview.value = undefined
 
     commitImages = undefined
+
+    imageModelId = ''
 
     if (message) {
       dispatch('discardFormat')
@@ -293,11 +296,16 @@ export function useRichTextFormat(
     }
   }
 
-  /** 调用已接入的图片服务，参考图和生成结果使用现有的分块附件传输。
+  /** 使用本次格式化选中的模型，分块传输参考图和生成结果。
+   * @param modelId 本次格式化使用的模型标识。
    * @param job 经过编辑器校验的图片生成要求。
    * @param active 当前编辑器与该电脑连接是否仍有效。
    */
-  async function generateImages(job: RichTextImageJob, active: () => boolean) {
+  async function generateImages(
+    modelId: string,
+    job: RichTextImageJob,
+    active: () => boolean,
+  ) {
     const scope = knowledgeNoteAttachmentScope
     const context = preferences.agentContext
     const temporary: string[] = []
@@ -349,6 +357,7 @@ export function useRichTextFormat(
       const output = await transport.request<RemoteAttachment[]>(
         richTextImageEditAction,
         {
+          modelId,
           referenceId,
           prompt: job.prompt,
           count: job.count,
@@ -430,11 +439,17 @@ export function useRichTextFormat(
 
     try {
       if ('jobs' in event) {
+        const modelId = imageModelId
+
+        if (event.jobs.length && !modelId) {
+          throw new Error('请更新电脑代理后再生成图片')
+        }
+
         processingImages.value = true
         const images: Record<number, RichTextGeneratedImage[]> = {}
 
         for (const job of event.jobs) {
-          images[job.index] = await generateImages(job, active)
+          images[job.index] = await generateImages(modelId, job, active)
         }
 
         if (active()) {
@@ -473,21 +488,23 @@ export function useRichTextFormat(
         return
       }
 
-      const result = await transport.request<{ html: string }>(
-        richTextFormatAction,
-        {
-          html: event.source,
-          modelId: selected.value.id,
-          effort: effort.value || undefined,
-          agentId: agent.value,
-          ...(event.imageEditing && { imageEditing: true }),
-          ...(requirements.value.trim() && {
-            requirements: requirements.value.trim(),
-          }),
-        },
-      )
+      const result = await transport.request<{
+        html: string
+        imageModelId?: string
+      }>(richTextFormatAction, {
+        html: event.source,
+        modelId: selected.value.id,
+        effort: effort.value || undefined,
+        agentId: agent.value,
+        ...(event.imageEditing && { imageEditing: true }),
+        ...(requirements.value.trim() && {
+          requirements: requirements.value.trim(),
+        }),
+      })
 
       if (active()) {
+        imageModelId = result?.imageModelId || ''
+
         dispatch('applyFormat', result?.html)
       }
     } catch (cause) {

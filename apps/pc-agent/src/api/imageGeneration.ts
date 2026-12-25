@@ -1,39 +1,6 @@
 import { attachmentLimits } from '@coder/protocol/attachments'
 import { directApiFetch } from './directFetch'
-
-/** 读取有明确大小上限的响应，超限时取消剩余数据。
- * @param response API 或图片 CDN 的响应。
- * @param limit 允许读取的字节数。
- */
-async function readBytes(response: Response, limit: number) {
-  const reader = response.body?.getReader()
-
-  if (!reader) {
-    throw new Error('图片服务返回了空响应')
-  }
-  const chunks: Uint8Array[] = []
-  let size = 0
-
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-
-      if (done) {
-        return Buffer.concat(chunks, size)
-      }
-
-      size += value.length
-
-      if (size > limit) {
-        throw new Error('图片服务返回的数据超过大小限制')
-      }
-
-      chunks.push(value)
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined)
-  }
-}
+import { readImageBytes } from './imageResponse'
 
 /** 通过 API 生成一组图片，取回可持久化的图片字节。
  * @param connection 用户保存的服务地址、模型和密钥。
@@ -91,7 +58,7 @@ export async function generateApiImages(
 
     throw new Error('API 生图失败（HTTP ' + response.status + '）')
   }
-  const raw = await readBytes(
+  const raw = await readImageBytes(
     response,
     Math.ceil((attachmentLimits.totalBytes * 4) / 3) + 1024 ** 2,
   )
@@ -146,7 +113,7 @@ export async function generateApiImages(
         throw new Error('生成图片下载失败（HTTP ' + download.status + '）')
       }
 
-      bytes = await readBytes(download, limit)
+      bytes = await readImageBytes(download, limit)
     }
 
     if (!bytes.length || bytes.length > limit) {

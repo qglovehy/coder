@@ -11,7 +11,6 @@ import {
   type CliProfile,
 } from '../services/cliProfiles'
 import { isApiProvider } from '@coder/protocol/apiConnections'
-import { richTextFormatRequirementsLimit } from '@coder/protocol/richText'
 import { normalizeThemeColor, normalizeThemeMode } from '../services/theme'
 import {
   activePromptInstructions,
@@ -247,13 +246,6 @@ export function normalizePreferences(
       effort:
         typeof state.richTextFormat?.effort === 'string'
           ? state.richTextFormat.effort.slice(0, 48)
-          : '',
-      requirements:
-        typeof state.richTextFormat?.requirements === 'string'
-          ? state.richTextFormat.requirements.slice(
-              0,
-              richTextFormatRequirementsLimit,
-            )
           : '',
     },
     codexUsageWarningCycles: Object.fromEntries(

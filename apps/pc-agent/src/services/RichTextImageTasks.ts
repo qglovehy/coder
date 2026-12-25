@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { AssistantModel } from '@coder/protocol/assistant'
 import { attachmentLimits } from '@coder/protocol/attachments'
 import {
+  isRichTextImageTarget,
   richTextImageCountLimit,
   richTextImagePromptLimit,
   type RichTextImageTarget,
@@ -51,11 +52,7 @@ export async function startRichTextImageTask(
   if (
     typeof requestId !== 'string' ||
     !new RegExp('^[a-zA-Z0-9_-]{8,80}$').test(requestId) ||
-    !target ||
-    !['note', 'source'].includes(target.kind) ||
-    typeof target.id !== 'string' ||
-    !target.id ||
-    target.id.length > 200 ||
+    !isRichTextImageTarget(target) ||
     !Array.isArray(jobs) ||
     !jobs.length ||
     jobs.length > richTextImageCountLimit ||
@@ -112,6 +109,7 @@ export async function startRichTextImageTask(
       title: '为「' + title + '」生成 ' + requested + ' 张图片',
       fingerprint,
       model,
+      imageTarget: target,
     },
     async (context) => {
       const images: Reference[] = []

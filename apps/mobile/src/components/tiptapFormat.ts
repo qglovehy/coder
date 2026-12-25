@@ -377,7 +377,7 @@ export function renderRichTextPlan(
 
     for (const [position, node] of nodes.entries()) {
       if (position > 0) {
-        fragment.append(ownerDocument.createElement('br'))
+        fragment.append(' ')
       }
 
       fragment.append(

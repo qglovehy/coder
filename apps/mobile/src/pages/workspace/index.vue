@@ -3763,8 +3763,9 @@ async function resetUsage() {
         @open-memory="resourceDetailsSection = 'sessions'"
         @back="omniKnowledgeOpen ? toggleKnowledgeArea() : setOmniMode(false)"
       >
-        <template v-if="desktopNetworkVisible" #network="{ stacked }">
+        <template v-if="desktopNetworkVisible" #network="{ stacked, glass }">
           <DesktopNetworkStatus
+            :class="{ 'liquid-glass': glass }"
             :traffic="desktopNetworkRates"
             :stacked="stacked"
             @open="resourceDetailsSection = 'network'"

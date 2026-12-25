@@ -58,6 +58,7 @@ import {
   type CliProvider,
 } from '@coder/protocol/apiConnections'
 import type { RemoteExecution } from '@coder/protocol/remote'
+import type { RichTextImageTarget } from '@coder/protocol/richText'
 import { assistantAttachmentScope } from '@coder/protocol/attachments'
 import { isAttachmentImage, resourceTextPreview } from './AttachmentStore'
 import type { AttachmentStore, StoredAttachment } from './AttachmentStore'
@@ -628,6 +629,23 @@ export class PersonalAssistant {
     return this.data.turns.some((turn) => turn.programTask && pending(turn))
   }
 
+  /** 查找当前文档正在运行的富文本生图任务。
+   * @param target 笔记或资料标识。
+   */
+  runningImageTask(target: RichTextImageTarget): AssistantProgramTask | null {
+    const turn = this.data.turns.find((entry) => {
+      const imageTarget = entry.programTask?.imageTarget
+
+      return (
+        imageTarget?.kind === target.kind &&
+        imageTarget.id === target.id &&
+        pending(entry)
+      )
+    })
+
+    return turn ? this.programTask(turn.id) : null
+  }
+
   /** Read a program-created task without exposing the rest of its conversation.
    * @param id Program request identifier.
    */
@@ -682,6 +700,7 @@ export class PersonalAssistant {
       title: string
       fingerprint: string
       model?: AssistantModel
+      imageTarget?: RichTextImageTarget
     },
     execute: (context: {
       model: AssistantModel
@@ -698,6 +717,10 @@ export class PersonalAssistant {
       return previous
     }
 
+    if (request.imageTarget && this.runningImageTask(request.imageTarget)) {
+      throw new Error('小R 正在处理生图任务，请等待完成')
+    }
+
     this.controller.signal.throwIfAborted()
     const selection = request.model ?? this.data.model
     const agentId = selection.agentId ?? this.data.model.agentId
@@ -709,7 +732,11 @@ export class PersonalAssistant {
       model,
       text: request.title,
       startedAt: Date.now(),
-      programTask: { kind: request.kind, fingerprint: request.fingerprint },
+      programTask: {
+        kind: request.kind,
+        fingerprint: request.fingerprint,
+        imageTarget: request.imageTarget,
+      },
     }
     const next = structuredClone(this.data)
 

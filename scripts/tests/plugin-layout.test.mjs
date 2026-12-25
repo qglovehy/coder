@@ -221,6 +221,8 @@ async function fixture() {
         import Temperature from './apps/mobile/src/pages/workspace/components/temperature/ComputerTemperature.vue'
         import Battery from './apps/mobile/src/pages/workspace/components/battery/ComputerBattery.vue'
         import Memory from './apps/mobile/src/pages/workspace/components/memory/ComputerMemory.vue'
+        import DesktopNetworkStatus from './apps/mobile/src/pages/workspace/components/memory/DesktopNetworkStatus.vue'
+        import OmniHeader from './apps/mobile/src/pages/workspace/omni/OmniHeader.vue'
         import ResourceDetails from './apps/mobile/src/pages/workspace/components/memory/ComputerResourceDetails.vue'
         import UserSettings from './apps/mobile/src/pages/workspace/components/settings/UserSettingsPanel.vue'
         import SkillEditorDialog from './apps/mobile/src/pages/workspace/components/settings/SkillEditorDialog.vue'
@@ -303,7 +305,23 @@ async function fixture() {
           }
           createApp({render:()=>visible.value ? h(PersonalKnowledgePage,{page:'settings',connected:true}) : null}).use(state).mount(container)
         }
-        window.showSourceLibrary = () => {
+        window.showOmniHeader = () => {
+          const container = document.createElement('main')
+          container.className = 'workspace'
+          document.getElementById('app').replaceChildren(container)
+          const heading = ref({})
+          window.setFixtureOmniHeading = props => { heading.value = props }
+          createApp({render: () => h('section', { class: 'workspace-main omni-workspace' }, [
+            h(OmniHeader, heading.value, {
+              network: ({stacked, glass}) => h(DesktopNetworkStatus, {
+                stacked, class: {'liquid-glass':glass}, traffic:{download:'21.4 kB/s',upload:'43.8 kB/s'},
+                onOpen: () => { window.fixtureNetworkOpened = true },
+              }),
+              device: () => h('button', {class:'omni-device-link'}, '连接电脑'),
+            }),
+          ])}).mount(container)
+        }
+        window.showSourceLibrary = (page = 'sources') => {
           const container = document.createElement('main')
           document.getElementById('app').replaceChildren(container)
           const source = {id:'source-edit',title:'资料标题示例',type:'document',date:'2026-12-19',daily:false,bytes:200,format:'markdown',text:['# 资料标题示例','','## 正文小节','','原始正文'].join(String.fromCharCode(10))}
@@ -316,6 +334,7 @@ async function fixture() {
           transport.request = async (action, payload) => {
             if (action === 'knowledge.embeddingStatus') return {active:true}
             if (action === 'knowledge.models') return []
+            if (action === 'editor.models') return []
             if (action === 'knowledge.status') return {models:[],sourceCategoryEditing:true,articleAttachments:true,articleAttachmentEditing:true,nativeOpen:true,settings:{dailyEnabled:false,dailyTime:'21:00',modelId:''},sources:[{...window.savedSource},...(window.createdSource ? [{...window.createdSource}] : [])],documents:[]}
             if (action === 'knowledge.articleAttachments') return [...window.savedOriginals]
             if (action === 'knowledge.source') return {...(payload.id === 'created-source' ? window.createdSource : window.savedSource)}
@@ -333,7 +352,7 @@ async function fixture() {
             }
             throw new Error(action)
           }
-          createApp({render:()=>h(PersonalKnowledgePage,{page:'sources',connected:true})}).use(createApplicationPinia()).mount(container)
+          createApp({render:()=>h(PersonalKnowledgePage,{page,connected:true})}).use(createApplicationPinia()).mount(container)
         }
         window.showKnowledgeImport = (source) => {
           const container = document.createElement('main')
@@ -396,12 +415,16 @@ async function fixture() {
           const container = document.createElement('main')
           document.getElementById('app').replaceChildren(container)
           const surface = ref()
+          const note = ref('fixture-note')
+          const preview = ref(false)
           const imageId = '597e18ce-c0c4-42cf-8e87-0922a2effc13'
           const uploads = new Map()
           let sequence = 0
           window.imageRequests = []
           let completed = false
           let savedImages = []
+          let imageTask
+          window.openFixtureImageEditor = (id) => { note.value = id }
           window.finishFixtureImageTask = () => { completed = true }
           window.formattedNote = null
           transport.status.value = 'connected'
@@ -442,20 +465,26 @@ async function fixture() {
                 name:'配图 ' + (index + 1) + '.png', mime:'image/png', size,
               }))
               window.imageIndex = job.index
-              return {id:payload.requestId,session:'image-session',status:'running'}
+              imageTask = {id:payload.requestId,session:'image-session',status:'running'}
+              return imageTask
             }
             if (action === 'assistant.task.read') {
+              if (payload.target) {
+                return payload.target.id === 'fixture-note' && !completed ? imageTask ?? null : null
+              }
               return {id:payload.id,session:'image-session',status:completed ? 'completed' : 'running',
                 ...(completed && {result:{kind:'richText.images',images:{[window.imageIndex]:savedImages}}})}
             }
             throw new Error(action)
           }
           createApp({render:()=>h('section',[
-            h(KnowledgeNoteEditor,{
-              ref:surface, noteId:'fixture-note', initialText:'待整理正文',
-              images:withReference ? [{id:imageId,name:'参考图.png',mime:'image/png',size}] : [],
+            note.value && h(KnowledgeNoteEditor,{
+              key:note.value, ref:surface, noteId:note.value, preview:preview.value,
+              initialText:['待整理正文', ...(completed && note.value === 'fixture-note' ? savedImages.map(({id}) => '![截图](./' + id + ')') : [])].join('\\n\\n'),
+              images:completed && note.value === 'fixture-note' ? savedImages : withReference ? [{id:imageId,name:'参考图.png',mime:'image/png',size}] : [],
               readonly:false, disabled:false,
             }),
+            h('button',{onClick:()=>{preview.value=!preview.value}},'切换测试预览'),
             h('button',{onClick:async()=>{
               const draft = surface.value.draft()
               const files = await draft.upload()
@@ -1041,6 +1070,132 @@ async function openFixturePage(browser, width, theme, hasTouch = false) {
 
   return { page, errors, height }
 }
+
+test('全能模式顶栏宽屏由右侧定高，窄屏两侧分行', { timeout: 90000 }, async (context) => {
+  const browser = await launchBrowser(context)
+  const { page, errors } = await openFixturePage(browser, 1434, 'dark')
+
+  await page.addStyleTag({
+    path: resolve(mobile, 'src/pages/workspace/omni/omni.css'),
+  })
+
+  await page.addStyleTag({
+    path: resolve(mobile, 'src/styles/liquid-glass.css'),
+  })
+
+  await page.evaluate(() => window.showOmniHeader())
+  const header = page.locator('.omni-header')
+  const leading = header.locator('.omni-header-leading')
+  const actions = header.locator('.omni-header-actions')
+  const heading = {
+    title: '当前会话的长标题'.repeat(20),
+    status: '运行中',
+    directory: 'D:\\Project\\' + 'Codex-Remote-MateXTS'.repeat(20),
+    sessionMemory: '100.8 MiB',
+  }
+
+  for (const width of [1366, 768]) {
+    await page.setViewportSize({ width, height: 800 })
+
+    await page.evaluate(() => window.setFixtureOmniHeading({}))
+    const baseline = await header.boundingBox()
+
+    for (const props of [{ title: heading.title }, heading]) {
+      await page.evaluate((props) => window.setFixtureOmniHeading(props), props)
+
+      await leading.getByText(heading.title, { exact: true }).waitFor()
+      const bounds = await header.boundingBox()
+      const left = await leading.boundingBox()
+      const right = await actions.boundingBox()
+
+      assert.equal(bounds.height, baseline.height)
+
+      assert.equal(right.y - bounds.y, 12)
+
+      assert.equal(bounds.y + bounds.height - right.y - right.height, 16)
+
+      assert.ok(left.height <= right.height)
+
+      assert.ok(left.x + left.width <= right.x)
+    }
+  }
+
+  await page.setViewportSize({ width: 390, height: 800 })
+  const narrowHeader = await header.boundingBox()
+  const narrowLeading = await leading.boundingBox()
+  const narrowActions = await actions.boundingBox()
+
+  assert.ok(narrowLeading.y >= narrowActions.y + narrowActions.height)
+
+  assert.equal(
+    narrowHeader.y + narrowHeader.height - narrowLeading.y - narrowLeading.height,
+    10,
+  )
+
+  assert.ok(narrowLeading.x + narrowLeading.width <= 390, JSON.stringify(narrowLeading))
+
+  const network = leading.getByRole('button', { name: '查看上下行网速' })
+
+  for (const theme of ['dark', 'light']) {
+    for (const liquidGlass of [false, true]) {
+      await page.evaluate(({ heading, theme, liquidGlass }) => {
+        document.documentElement.classList.toggle('theme-light', theme === 'light')
+
+        document.documentElement.classList.toggle('theme-dark', theme === 'dark')
+
+        window.setFixtureOmniHeading({ ...heading, liquidGlass })
+      }, { heading, theme, liquidGlass })
+
+      const surfaces = await leading
+        .locator('.desktop-network, .omni-session-memory')
+        .evaluateAll((buttons) => buttons.map((button) => {
+          const { backgroundColor, backgroundImage } = getComputedStyle(button)
+
+          return { backgroundColor, backgroundImage }
+        }))
+
+      assert.deepEqual(surfaces[0], surfaces[1])
+
+      assert.equal(
+        await network.evaluate((button) => getComputedStyle(button).borderRadius),
+        '6px',
+      )
+
+      if (liquidGlass) {
+        assert.match(surfaces[0].backgroundImage, new RegExp('radial-gradient'))
+      } else {
+        assert.notEqual(surfaces[0].backgroundColor, 'rgba(0, 0, 0, 0)')
+      }
+    }
+  }
+
+  const dots = await leading.locator('.omni-header-indicator').evaluateAll((items) =>
+    items.map((dot) => {
+      const { backgroundColor, width, height } = getComputedStyle(dot)
+
+      return { backgroundColor, width, height }
+    }),
+  )
+
+  assert.equal(dots.length, 2)
+
+  assert.deepEqual(dots[0], dots[1])
+
+  const dot = await network.locator('.desktop-network-indicator').boundingBox()
+  const networkBox = await network.boundingBox()
+
+  assert.equal(networkBox.width, 104)
+
+  assert.equal(dot.x - networkBox.x, 8)
+
+  assert.equal(dot.y - networkBox.y, 8)
+
+  await network.click()
+
+  assert.equal(await page.evaluate(() => window.fixtureNetworkOpened), true)
+
+  assert.deepEqual(errors, [])
+})
 
 test('聊天底部的回到最新和文件变更在宽窄窗口同排居中', async (context) => {
   const browser = await launchBrowser(context)
@@ -3762,6 +3917,11 @@ test(
       assert.equal(request.imageEditing, true)
 
       assert.equal(
+        request.requirements,
+        withReference ? '参考这张图生成两张相似的新图' : '给这篇文档配两张图',
+      )
+
+      assert.equal(
         request.html.includes('data-note-selected="1"'),
         withReference,
       )
@@ -3822,6 +3982,178 @@ test(
     }
   },
 )
+
+test(
+  '新建笔记和资料的格式化特殊要求独立，齿轮随内容显示主题色',
+  { timeout: 90000 },
+  async (context) => {
+    const browser = await launchBrowser(context)
+
+    for (const [kind, title, theme, width] of [
+      ['notes', '新增条目', 'dark', 1024],
+      ['sources', '新建资料', 'light', 390],
+    ]) {
+      const { page, errors } = await openFixturePage(browser, width, theme)
+
+      await page.evaluate((kind) => window.showSourceLibrary(kind), kind)
+      const create = page.getByRole('button', { name: title, exact: true })
+      const dialog = page.getByRole('dialog', { name: title, exact: true })
+      const settings = dialog.getByRole('button', { name: 'AI 格式化设置' })
+      const requirements = dialog.getByRole('textbox', { name: '格式化特殊要求' })
+      const background = () =>
+        settings.evaluate((button) => getComputedStyle(button).backgroundColor)
+
+      await create.click()
+
+      const initial = await background()
+      const accent = await settings.evaluate((button) => {
+        const probe = document.createElement('span')
+
+        probe.style.color = 'var(--control-accent)'
+
+        button.append(probe)
+
+        const color = getComputedStyle(probe).color
+
+        probe.remove()
+
+        return color
+      })
+
+      await settings.click()
+
+      assert.equal(await requirements.inputValue(), '')
+
+      await requirements.fill('   ')
+
+      assert.equal(await background(), initial)
+
+      await requirements.fill('按主题整理')
+
+      assert.equal(await background(), accent)
+
+      await settings.click()
+
+      await requirements.waitFor({ state: 'hidden' })
+
+      assert.equal(await background(), accent)
+
+      await settings.click()
+
+      assert.equal(await requirements.inputValue(), '按主题整理')
+
+      await requirements.fill('')
+
+      assert.equal(await background(), initial)
+
+      await requirements.fill('只用于这份内容')
+
+      await dialog.getByRole('button', { name: '关闭' + title, exact: true }).click()
+
+      await dialog.waitFor({ state: 'hidden' })
+
+      await create.click()
+
+      assert.equal(await background(), initial)
+
+      await settings.click()
+
+      assert.equal(await requirements.inputValue(), '')
+
+      assert.deepEqual(errors, [])
+
+      await page.close()
+    }
+  },
+)
+
+test('重新打开生图中的笔记，完成后图片可并排预览', { timeout: 90000 }, async (context) => {
+  const browser = await launchBrowser(context)
+  const { page, errors } = await openFixturePage(browser, 900, 'dark')
+  const png = await sharp({
+    create: { width: 420, height: 280, channels: 3, background: '#48464c' },
+  }).png().toBuffer()
+
+  await page.evaluate(([data, size]) => window.showImageFormatting(false, data, size), [png.toString('base64'), png.length])
+
+  const format = page.getByRole('button', { name: 'AI 格式化', exact: true })
+  const busy = page.getByRole('button', { name: '小R 正在处理生图任务…' })
+  const task = page.getByRole('button', { name: '查看小R任务' })
+  const editor = page.getByRole('textbox', { name: '条目正文' })
+
+  await page.getByRole('button', { name: 'AI 格式化设置' }).click()
+
+  await page.getByRole('textbox', { name: '格式化特殊要求' }).fill('给这篇笔记配两张图')
+
+  await format.click()
+
+  await task.waitFor()
+
+  await page.evaluate(() => window.openFixtureImageEditor(null))
+
+  await editor.waitFor({ state: 'detached' })
+
+  await page.evaluate(() => window.openFixtureImageEditor('other-note'))
+
+  await format.waitFor()
+
+  assert.equal(await format.isEnabled(), true)
+
+  await page.evaluate(() => window.openFixtureImageEditor('fixture-note'))
+
+  await busy.waitFor()
+
+  assert.equal(await busy.isDisabled(), true)
+
+  await task.click()
+
+  assert.equal(await page.evaluate(() => window.openedImageTask), 'image-session')
+
+  assert.equal(await page.evaluate(() => window.imageRequests.length), 1)
+
+  await page.evaluate(() => window.finishFixtureImageTask())
+
+  await format.waitFor()
+
+  assert.equal(await format.isEnabled(), true)
+
+  await page.evaluate(() => window.openFixtureImageEditor(null))
+
+  await editor.waitFor({ state: 'detached' })
+
+  await page.evaluate(() => window.openFixtureImageEditor('fixture-note'))
+
+  const editableImages = editor.locator('.rich-text-image img[src]')
+
+  await editableImages.nth(1).waitFor()
+  const first = await editableImages.nth(0).boundingBox()
+  const second = await editableImages.nth(1).boundingBox()
+
+  assert.equal(first.y, second.y)
+
+  assert.ok(second.x >= first.x + first.width)
+
+  await page.getByRole('button', { name: '切换测试预览' }).click()
+  const previewImages = page.locator('.rich-text-preview img')
+
+  await previewImages.nth(1).waitFor()
+  const firstPreview = await previewImages.nth(0).boundingBox()
+  const secondPreview = await previewImages.nth(1).boundingBox()
+
+  assert.equal(firstPreview.y, secondPreview.y)
+
+  assert.ok(secondPreview.x >= firstPreview.x + firstPreview.width)
+
+  await page.setViewportSize({ width: 390, height: 800 })
+
+  assert.ok((await previewImages.nth(1).boundingBox()).y > (await previewImages.nth(0).boundingBox()).y)
+
+  await page.getByRole('button', { name: '切换测试预览' }).click()
+
+  assert.ok((await editableImages.nth(1).boundingBox()).y > (await editableImages.nth(0).boundingBox()).y)
+
+  assert.deepEqual(errors, [])
+})
 
 test(
   '富文本齿轮重开时复用目录，请求失败及切换电脑后可以重新读取',

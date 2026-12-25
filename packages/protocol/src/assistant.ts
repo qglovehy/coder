@@ -107,6 +107,7 @@ export interface AssistantTurn {
   programTask?: {
     kind: AssistantProgramResult['kind']
     fingerprint: string
+    imageTarget?: import('./richText').RichTextImageTarget
     result?: AssistantProgramResult
   }
   cliWorkspace?: true

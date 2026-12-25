@@ -107,8 +107,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  min-height: 65px;
-  padding: 24px 16px 8px clamp(16px, 7vw, 72px);
+  padding: 12px 16px 16px clamp(16px, 7vw, 72px);
   position: relative;
   z-index: 45;
 }
@@ -159,14 +158,12 @@
 }
 
 .omni-header-with-network {
-  flex-wrap: wrap;
   padding-inline-start: 16px;
 }
 
 .omni-header-with-network .omni-header-leading {
-  flex: 1 1 230px;
-  flex-wrap: wrap;
-  gap: 4px 12px;
+  flex: 1;
+  gap: 12px;
 }
 
 .omni-thread-heading {
@@ -174,7 +171,7 @@
 }
 
 .omni-header-with-network .omni-thread-heading {
-  flex: 1 1 74px;
+  flex: 1;
 }
 
 .omni-thread-title {
@@ -183,6 +180,7 @@
   gap: 8px;
   font-size: 16px;
   font-weight: 650;
+  line-height: 18px;
 }
 
 .omni-thread-title .ellipsis,
@@ -203,12 +201,35 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  margin-top: 4px;
 }
 
 .omni-thread-path {
   color: var(--omni-muted);
   font-size: 11px;
+  line-height: 18px;
+}
+
+.omni-header :is(.omni-session-memory, .desktop-network) {
+  padding: 0 8px;
+  border: 0;
+}
+
+.omni-header :is(.omni-session-memory, .desktop-network):not(.liquid-glass) {
+  background: var(--surface-raised);
+}
+
+.omni-header .desktop-network {
+  position: relative;
+  min-width: 104px;
+  padding-block: 2px;
+  padding-inline-start: 18px;
+  border-radius: var(--radius-6);
+}
+
+.desktop-network-indicator {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-start: 8px;
 }
 
 .omni-header .omni-session-memory {
@@ -216,10 +237,8 @@
   align-items: center;
   gap: 5px;
   flex: none;
-  min-height: 22px;
+  min-height: 18px;
   margin: 0;
-  padding: 0 8px;
-  border: 0;
   border-radius: var(--radius-pill);
   color: var(--omni-ink);
   font-size: 11px;
@@ -228,15 +247,11 @@
   white-space: nowrap;
 }
 
-.omni-header .omni-session-memory:not(.liquid-glass) {
-  background: var(--surface-raised);
-}
-
-.omni-session-memory-dot {
+.omni-header-indicator {
   width: 5px;
   height: 5px;
   flex: none;
-  border-radius: 50%;
+  border-radius: var(--radius-pill);
   background: var(--omni-accent);
 }
 
@@ -2084,12 +2099,14 @@
 @media (max-width: 600px) {
   .omni-header {
     flex-direction: column-reverse;
-    min-height: 0;
     gap: 6px;
-    padding: 8px 12px 6px;
+    padding: 6px 12px 10px;
   }
   .omni-header-leading {
     align-self: stretch;
+  }
+  .omni-header-with-network .omni-header-leading {
+    flex: none;
   }
   .omni-dock-button:first-child .omni-dock-tooltip {
     left: 0;
@@ -2154,7 +2171,6 @@
 
 @media (max-height: 420px) {
   .omni-header {
-    min-height: 0;
     padding-top: 6px;
   }
 }

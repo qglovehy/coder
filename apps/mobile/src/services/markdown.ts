@@ -72,6 +72,49 @@ markdown.inline.ruler.before(
 
 const renderImage = markdown.renderer.rules.image!
 
+/** 图片段落在阅读区并排显示，正文段落仍单独占一行。 */
+markdown.renderer.rules.paragraph_open = (
+  tokens,
+  index,
+  options,
+  environment,
+  renderer,
+) => {
+  const children = tokens[index + 1]?.children
+
+  if (
+    environment.previewImages &&
+    children?.some(({ type }) => type === 'image') &&
+    children.every(
+      ({ type, content }) =>
+        type === 'image' || (type === 'text' && !content.trim()),
+    )
+  ) {
+    tokens[index].attrJoin('class', 'rich-text-image-row')
+
+    // #ifndef H5
+    tokens[index].attrSet(
+      'style',
+      'display:inline-block;max-width:100%;margin:4px 0;vertical-align:top',
+    )
+
+    for (const image of children.filter(({ type }) => type === 'image')) {
+      const { width } = richTextImageTitle(image.attrGet('title') ?? '')
+
+      image.attrSet(
+        'style',
+        'display:inline-block;margin-right:8px;vertical-align:top;' +
+          (width
+            ? 'max-width:calc(100% - 8px)'
+            : 'max-width:min(360px, calc(100% - 8px));max-height:240px'),
+      )
+    }
+    // #endif
+  }
+
+  return renderer.renderToken(tokens, index, options)
+}
+
 /** Render registered document images and permitted remote images inline. */
 markdown.renderer.rules.image = (
   tokens,

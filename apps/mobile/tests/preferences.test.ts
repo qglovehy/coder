@@ -63,7 +63,6 @@ test('偏好持久化仅写一个 Pinia 配置，流式状态不写磁盘，恢�
     modelId: 'cli:codex2:gpt-6.2-astra',
     effort: 'high',
     agentId: 'prompt-notes',
-    requirements: '保留原句，按照主题整理',
   }
 
   preferences.agentUrl = 'ws://192.168.1.10:8787'
@@ -112,6 +111,13 @@ test('偏好持久化仅写一个 Pinia 配置，流式状态不写磁盘，恢�
     JSON.parse(storage.values().next().value!).agentToken,
     'remembered-test-token',
   )
+  const [storageKey, saved] = storage.entries().next().value!
+  const legacy = JSON.parse(saved)
+
+  legacy.richTextFormat.requirements = '保留原句，按照主题整理'
+
+  storage.set(storageKey, JSON.stringify(legacy))
+
   const restored = createPinia()
 
   restored.use(persistPreferences)
@@ -134,7 +140,6 @@ test('偏好持久化仅写一个 Pinia 配置，流式状态不写磁盘，恢�
     modelId: 'cli:codex2:gpt-6.2-astra',
     effort: 'high',
     agentId: 'prompt-notes',
-    requirements: '保留原句，按照主题整理',
   })
 
   assert.equal(usePreferencesStore().sidebarWidths.expanded, 320)

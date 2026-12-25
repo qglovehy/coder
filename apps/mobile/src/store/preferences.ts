@@ -70,7 +70,6 @@ export interface PreferencesState {
   richTextFormat: {
     modelId: string
     effort: string
-    requirements: string
     agentId?: string
   }
   codexUsageWarningCycles: Record<string, number>
@@ -118,7 +117,7 @@ export const usePreferencesStore = defineStore('preferences', {
     completionNotificationsEnabled: true,
     knowledgeRetrievalConfirmed: false,
     knowledgeAnalysisSelections: {},
-    richTextFormat: { modelId: '', effort: '', requirements: '' },
+    richTextFormat: { modelId: '', effort: '' },
     codexUsageWarningCycles: {},
     sidebarCollapsed: false,
     sidebarWidths: { medium: 216, expanded: 256 },

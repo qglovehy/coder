@@ -552,6 +552,25 @@ onBeforeUnmount(() => {
     height: auto;
   }
 
+  :deep(p.rich-text-image-row) {
+    display: inline-block;
+    max-width: 100%;
+    margin-block: 4px;
+    vertical-align: top;
+  }
+
+  :deep(.rich-text-image-row > img) {
+    display: inline-block;
+    margin-inline-end: 8px;
+    max-width: calc(100% - 8px);
+    vertical-align: top;
+  }
+
+  :deep(.rich-text-image-row > img:not([width])) {
+    max-width: min(360px, calc(100% - 8px));
+    max-height: 240px;
+  }
+
   :deep(img[role='button']) {
     cursor: zoom-in;
   }

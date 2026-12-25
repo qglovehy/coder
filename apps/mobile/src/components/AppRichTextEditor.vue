@@ -184,6 +184,7 @@ const {
   loadingModels,
   formatting,
   processingImages,
+  checkingImageTask,
   taskSession,
   preview: formatPreview,
   error: formatError,
@@ -204,9 +205,10 @@ const {
 } = useRichTextFormat(
   () => props.preferredFormatModel,
   dispatch,
-  () => props.formatImageStorage,
+  () => props.readonly ? undefined : props.formatImageStorage,
   updateMarkdown,
 )
+const hasRequirements = computed(() => !!requirements.value.trim())
 const formatPreviewImages = computed(() => ({
   ...props.images,
   ...Object.fromEntries(
@@ -226,7 +228,7 @@ const formatDisabled = computed(
     (!state.value?.hasText &&
       !(
         props.formatImageStorage &&
-        requirements.value.trim() &&
+        hasRequirements.value &&
         Object.keys(props.images).length
       )),
 )
@@ -236,9 +238,11 @@ const formatDisabled = computed(
  */
 function updateRequirements(event: Event) {
   requirements.value =
-    (event as CustomEvent<{ value: string }>).detail?.value ??
-    (event.target as HTMLTextAreaElement)?.value ??
-    ''
+    (
+      (event as CustomEvent<{ value: string }>).detail?.value ??
+      (event.target as HTMLTextAreaElement)?.value ??
+      ''
+    ).slice(0, richTextFormatRequirementsLimit)
 }
 
 /** Forward a command to the editor view, including asynchronous format results.
@@ -421,7 +425,9 @@ defineExpose({ insertImages })
           formatting
             ? processingImages
               ? '小R 正在处理生图任务…'
-              : '正在格式化…'
+              : checkingImageTask
+                ? '正在查看生图任务…'
+                : '正在格式化…'
             : formatError
               ? '重试 AI 格式化'
               : 'AI 格式化'
@@ -437,6 +443,7 @@ defineExpose({ insertImages })
       </button>
       <button
         class="rich-text-tool rich-text-ai-settings"
+        :class="{ 'has-requirements': hasRequirements }"
         hover-class="none"
         role="button"
         aria-label="AI 格式化设置"
@@ -454,7 +461,7 @@ defineExpose({ insertImages })
           !formatSettingsDisabled && toggleFormatSettings()
         "
       >
-        <AppIcon name="settings" :size="15" svg />
+        <view class="rich-text-settings-icon" aria-hidden="true" />
       </button>
       <template v-for="[action, symbol, name] in toolbar" :key="action">
         <button
@@ -788,6 +795,16 @@ defineExpose({ insertImages })
 }
 .rich-text-tool.rich-text-ai-settings {
   margin-inline-end: 4px;
+}
+.rich-text-tool.rich-text-ai-settings.has-requirements {
+  color: var(--control-accent-foreground);
+  background: var(--control-accent);
+}
+.rich-text-settings-icon {
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  mask: url('/static/icons/settings.svg') center / contain no-repeat;
 }
 .rich-text-tool.textColor text {
   font-weight: 600;

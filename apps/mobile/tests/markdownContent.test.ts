@@ -132,6 +132,15 @@ test('混排显示 HTTPS 图片，加载失败时保留链接，其他正文不�
 
   assert.match(draft, new RegExp('width="180"'))
 
+  assert.match(
+    draft,
+    new RegExp('<p class="rich-text-image-row" style="display:inline-block;'),
+  )
+
+  assert.match(draft, new RegExp('<img[^>]*style="display:inline-block;'))
+
+  assert.doesNotMatch(html, new RegExp('rich-text-image-row'))
+
   assert.doesNotMatch(renderMarkdown(draftImage), new RegExp('<img'))
 
   const lists = '- 第一项\n  1. 嵌套序号\n\n1. 有序列表'

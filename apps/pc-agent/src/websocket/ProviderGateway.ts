@@ -60,6 +60,7 @@ import { KnowledgeModels } from '../services/KnowledgeModels'
 import { formatRichText } from '../services/RichTextFormat'
 import { startRichTextImageTask } from '../services/RichTextImageTasks'
 import {
+  isRichTextImageTarget,
   richTextFormatAction,
   richTextImageCountLimit,
   richTextImageEditAction,
@@ -2051,9 +2052,17 @@ export class ProviderGateway extends AgentGateway {
       }
 
       if (message.action === 'assistant.task.read') {
-        return this.assistant.programTask(
-          (message.payload as { id?: unknown } | null)?.id,
-        )
+        const input = message.payload as { id?: unknown; target?: unknown } | null
+
+        if (input?.target !== undefined) {
+          if (!isRichTextImageTarget(input.target)) {
+            throw new Error('生图任务目标无效')
+          }
+
+          return this.assistant.runningImageTask(input.target)
+        }
+
+        return this.assistant.programTask(input?.id)
       }
 
       if (message.action === 'assistant.task.create') {

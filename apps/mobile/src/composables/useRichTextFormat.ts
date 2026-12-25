@@ -15,7 +15,6 @@ import { knowledgeNoteAttachmentScope } from '@coder/protocol/attachments'
 import {
   richTextFormatAction,
   richTextFormatLimit,
-  richTextFormatRequirementsLimit,
   richTextModelsAction,
 } from '@coder/protocol/richText'
 import type {
@@ -36,6 +35,7 @@ export const openImageTaskKey: InjectionKey<(session: string) => void> =
   Symbol('open-image-task')
 
 const modelCatalogLifetime = 5 * 60 * 1000
+const imageTaskPollInterval = 1200
 const models = shallowRef<KnowledgeModel[]>([])
 const pendingModels = shallowRef<Promise<boolean>>()
 const loadingModels = computed(() => !!pendingModels.value)
@@ -134,18 +134,16 @@ export function useRichTextFormat(
   const formatting = ref(false)
   const processingImages = ref(false)
   const taskSession = ref('')
+  const imageTarget = computed(() => imageStorage()?.target?.())
+  const restoredTask = shallowRef<AssistantProgramTask | null>(null)
+  const checkingImageTask = ref(false)
+  const busy = computed(
+    () => formatting.value || checkingImageTask.value || !!restoredTask.value,
+  )
   const preview = shallowRef<RichTextFormatPreview>()
   const error = ref('')
   const preferences = usePreferencesStore()
-  const requirements = computed({
-    get: () => preferences.richTextFormat.requirements,
-    set: (value: string) => {
-      preferences.richTextFormat.requirements = value.slice(
-        0,
-        richTextFormatRequirementsLimit,
-      )
-    },
-  })
+  const requirements = ref('')
   const selected = computed(() => {
     if (preferences.richTextFormat.modelId) {
       return models.value.find(
@@ -187,11 +185,81 @@ export function useRichTextFormat(
   watch(
     () => preferences.agentContext,
     () => {
+      requirements.value = ''
+
       if (formatting.value || preview.value) {
         finish('电脑连接已更换，请重新格式化')
       }
     },
     { flush: 'sync' },
+  )
+
+  watch(
+    [
+      () => imageTarget.value?.kind,
+      () => imageTarget.value?.id,
+      () => preferences.agentContext,
+      transport.status,
+      formatting,
+    ],
+    async ([kind, id, context, status, local], previous, onCleanup) => {
+      if (
+        kind !== previous[0] || id !== previous[1] || context !== previous[2]
+      ) {
+        restoredTask.value = null
+      }
+
+      checkingImageTask.value = !!kind && !!id && !local && !restoredTask.value
+
+      if (!kind || !id || local || status !== 'connected') {
+        return
+      }
+
+      let current = true
+
+      onCleanup(() => {
+        current = false
+      })
+
+      // The target is stored with the task on the agent, so reopening an editor
+      // or changing browsers doesn't rely on any state from the old editor.
+      while (current) {
+        try {
+          const task = await transport.request<AssistantProgramTask | null>(
+            'assistant.task.read',
+            { target: { kind, id } },
+          )
+
+          if (!current) {
+            return
+          }
+
+          restoredTask.value = task
+
+          checkingImageTask.value = false
+
+          if (!task) {
+            return
+          }
+        } catch (cause) {
+          if (!current) {
+            return
+          }
+
+          // Earlier agents only accept an ID and return this error for a target lookup.
+          if (
+            !restoredTask.value && cause instanceof Error && cause.message === '小R任务不存在'
+          ) {
+            checkingImageTask.value = false
+
+            return
+          }
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, imageTaskPollInterval))
+      }
+    },
+    { immediate: true, flush: 'sync' },
   )
 
   /** Update the model and reset the previous model's effort selection.
@@ -263,7 +331,7 @@ export function useRichTextFormat(
 
   /** Capture the current document at the start of one formatting attempt. */
   function start() {
-    if (formatting.value || loadingModels.value) {
+    if (busy.value || loadingModels.value) {
       return
     }
 
@@ -290,7 +358,7 @@ export function useRichTextFormat(
 
   /** 校验最终附件数量，并等待编辑器确认正文没有变化。 */
   function confirmPreview() {
-    if (formatting.value || !preview.value) {
+    if (busy.value || !preview.value) {
       return
     }
 
@@ -421,7 +489,7 @@ export function useRichTextFormat(
     taskSession.value = task.session
 
     while (task.status === 'running' && active()) {
-      await new Promise((resolve) => setTimeout(resolve, 1200))
+      await new Promise((resolve) => setTimeout(resolve, imageTaskPollInterval))
 
       if (!active()) {
         return
@@ -593,9 +661,14 @@ export function useRichTextFormat(
   return {
     settingsOpen,
     loadingModels,
-    formatting,
-    processingImages,
-    taskSession,
+    formatting: busy,
+    processingImages: computed(
+      () => processingImages.value || !!restoredTask.value,
+    ),
+    taskSession: computed(
+      () => restoredTask.value?.session ?? taskSession.value,
+    ),
+    checkingImageTask,
     preview,
     error,
     selected,

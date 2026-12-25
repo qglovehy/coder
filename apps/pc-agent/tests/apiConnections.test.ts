@@ -421,6 +421,26 @@ test('富文本使用所选多模态接入生图，并校验参考图和结果�
 
     assert.equal(create.status, 'running')
 
+    assert.deepEqual(
+      await call(other, 'assistant.task.read', { target: request.target }),
+      create,
+    )
+
+    assert.equal(
+      await call(other, 'assistant.task.read', {
+        target: { ...request.target, kind: kind === 'note' ? 'source' : 'note' },
+      }),
+      null,
+    )
+
+    await assert.rejects(
+      call(other, 'assistant.task.create', {
+        ...request,
+        requestId: 'duplicate-' + kind,
+      }),
+      new RegExp('正在处理生图任务'),
+    )
+
     assert.equal(
       (
         (await call(other, 'assistant.state', {
@@ -458,6 +478,11 @@ test('富文本使用所选多模态接入生图，并校验参考图和结果�
     }
 
     assert.equal(completed.status, 'completed', completed.error)
+
+    assert.equal(
+      await call(other, 'assistant.task.read', { target: request.target }),
+      null,
+    )
     const generated = completed.result!.images[2][0]
     const read = kind === 'note' ? 'knowledge.document' : 'knowledge.source'
     const edit = kind === 'note' ? 'knowledge.editNote' : 'knowledge.editSource'

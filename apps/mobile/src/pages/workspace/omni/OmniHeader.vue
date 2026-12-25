@@ -120,7 +120,7 @@ onBeforeUnmount(() => {
 <template>
   <view class="omni-header" :class="{ 'omni-header-with-network': $slots.network }">
     <view v-if="title || $slots.network" class="omni-header-leading">
-      <slot name="network" :stacked="!!title" />
+      <slot name="network" :stacked="!!title" :glass="liquidGlass" />
       <view v-if="title" class="omni-thread-heading">
         <view class="omni-thread-title">
           <text class="ellipsis">{{ title }}</text>
@@ -143,7 +143,7 @@ onBeforeUnmount(() => {
             hover-class="none"
             @click.stop="emit('openMemory')"
           >
-            <view class="omni-session-memory-dot" aria-hidden="true" />
+            <view class="omni-header-indicator" aria-hidden="true" />
             <text>内存：{{ sessionMemory }}</text>
           </button>
         </view>

@@ -4,7 +4,13 @@ import { Paragraph } from '@tiptap/extension-paragraph'
 import { TableKit } from '@tiptap/extension-table'
 import { Markdown } from '@tiptap/markdown'
 import type { Node } from '@tiptap/pm/model'
-import { NodeSelection, Selection, TextSelection } from '@tiptap/pm/state'
+import {
+  NodeSelection,
+  Plugin,
+  Selection,
+  TextSelection,
+} from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import StarterKit from '@tiptap/starter-kit'
 import DOMPurify from 'dompurify'
 import { managedImage } from './tiptapImage'
@@ -43,6 +49,48 @@ const ImageParagraph = Paragraph.extend({
     }
 
     return this.parent?.(token, helpers) ?? []
+  },
+  /** 图片段落可以并排显示，同时保留各自的正文段落和光标位置。 */
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        props: {
+          /** 标记只含图片和空格的段落。
+           * @param state 当前文档状态。
+           */
+          decorations(state) {
+            const { doc } = state
+            const rows: Decoration[] = []
+
+            doc.descendants((node, position) => {
+              if (node.type.name !== 'paragraph') {
+                return
+              }
+              const children = node.content.content
+
+              if (
+                children.some((child) => child.type.name === 'image') &&
+                children.every(
+                  (child) =>
+                    child.type.name === 'image' ||
+                    (child.isText && !child.text?.trim()),
+                )
+              ) {
+                rows.push(
+                  Decoration.node(position, position + node.nodeSize, {
+                    class: 'rich-text-image-row',
+                  }),
+                )
+              }
+
+              return false
+            })
+
+            return DecorationSet.create(doc, rows)
+          },
+        },
+      }),
+    ]
   },
 })
 

@@ -16,6 +16,10 @@ const emit = defineEmits<{ open: [] }>()
     hover-class="none"
     @click="emit('open')"
   >
+    <view
+      class="omni-header-indicator desktop-network-indicator"
+      aria-hidden="true"
+    />
     <text class="desktop-network-down">↓ {{ traffic?.download ?? '—' }}</text>
     <text class="desktop-network-up">↑ {{ traffic?.upload ?? '—' }}</text>
   </button>
@@ -30,20 +34,15 @@ const emit = defineEmits<{ open: [] }>()
   flex: none;
   min-height: 24px;
   margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  transform: translateY(-2px);
 }
 
 .desktop-network-stacked {
   flex-direction: column;
   align-items: flex-start;
   gap: 0;
-  min-width: 78px;
   line-height: 16px;
 }
 

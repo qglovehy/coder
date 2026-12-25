@@ -232,6 +232,12 @@ export default {
 .tiptap-surface :deep(.tiptap p) {
   margin-block: 0.45em;
 }
+.tiptap-surface :deep(.tiptap p.rich-text-image-row) {
+  display: inline-block;
+  max-width: 100%;
+  margin-block: 0;
+  vertical-align: top;
+}
 .tiptap-surface :deep(.tiptap li > p) {
   margin-block: 0.15em;
 }
@@ -288,6 +294,14 @@ export default {
 }
 .tiptap-surface :deep(.rich-text-image:not([data-sized])) {
   max-width: min(100%, 360px);
+}
+.tiptap-surface :deep(.rich-text-image-row > .rich-text-image) {
+  margin-inline-end: 8px;
+  max-width: calc(100% - 8px);
+  vertical-align: top;
+}
+.tiptap-surface :deep(.rich-text-image-row > .rich-text-image:not([data-sized])) {
+  max-width: min(360px, calc(100% - 8px));
 }
 .tiptap-surface :deep(.tiptap[contenteditable='true'] .rich-text-image) {
   cursor: grab;

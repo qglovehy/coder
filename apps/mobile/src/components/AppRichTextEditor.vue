@@ -4,6 +4,7 @@ import AppIcon from './AppIcon.vue'
 import AppInput from './AppInput.vue'
 import TaskModelPicker from './TaskModelPicker.vue'
 import TiptapSurface from './TiptapSurface.vue'
+import RichTextPreview from './RichTextPreview.vue'
 import colorPresets from './richTextColorPresets.json'
 import { useRichTextFormat } from '@/composables/useRichTextFormat'
 import { richTextFormatRequirementsLimit } from '@coder/protocol/richText'
@@ -20,6 +21,8 @@ const props = withDefaults(
     label: string
     placeholder?: string
     readonly?: boolean
+    preview?: boolean
+    previewMarkdown?: string
     disabled?: boolean
     images?: Record<string, RichTextImage>
     allowImages?: boolean
@@ -31,6 +34,7 @@ const props = withDefaults(
   }>(),
   {
     placeholder: '',
+    previewMarkdown: undefined,
     images: () => ({}),
     maxlength: -1,
     preferredFormatModel: '',
@@ -46,6 +50,8 @@ const emit = defineEmits<{
   save: []
 }>()
 const initialMarkdown = props.initialMarkdown
+const markdown = ref(initialMarkdown)
+const showPreview = computed(() => props.readonly || props.preview)
 const editorRoot = ref<HTMLElement | { $el: HTMLElement }>()
 
 // #ifdef H5
@@ -70,7 +76,7 @@ onMounted(() => {
 
     event.preventDefault()
 
-    event.dataTransfer.dropEffect = props.readonly || props.disabled ? 'none' : 'copy'
+    event.dataTransfer.dropEffect = showPreview.value || props.disabled ? 'none' : 'copy'
   }, options)
 
   element.addEventListener('drop', (event) => {
@@ -85,7 +91,7 @@ onMounted(() => {
     // Keep ProseMirror from handling the same file drop as document content.
     event.stopPropagation()
 
-    if (!props.readonly && !props.disabled) {
+    if (!showPreview.value && !props.disabled) {
       emit('dropFiles', files)
     }
   }, options)
@@ -135,7 +141,7 @@ const options = computed(() => ({
   initialMarkdown,
   label: props.label,
   placeholder: props.placeholder,
-  readonly: props.readonly,
+  readonly: showPreview.value,
   disabled: props.disabled,
   images: props.images,
   imagePaste: props.allowImages,
@@ -144,7 +150,7 @@ const options = computed(() => ({
   saveDisabled: props.saveDisabled || props.disabled,
 }))
 const toolsDisabled = computed(
-  () => !ready.value || props.disabled || props.readonly,
+  () => !ready.value || props.disabled || showPreview.value,
 )
 const {
   settingsOpen: formatSettingsOpen,
@@ -278,6 +284,15 @@ function markReady() {
   emit('ready')
 }
 
+/** Keep the reading view in sync with the mounted editor's draft.
+ * @param value Markdown emitted by the editor.
+ */
+function updateMarkdown(value: string) {
+  markdown.value = value
+
+  emit('change', value)
+}
+
 /** Insert application-provided image references at the active selection.
  * @param sources Image references returned by the caller.
  */
@@ -301,16 +316,16 @@ defineExpose({ insertImages })
   <view
     ref="editorRoot"
     class="app-rich-text-editor"
-    :class="{ 'rich-text-editable workspace-surface': !readonly }"
+    :class="{ 'rich-text-editable workspace-surface': !showPreview }"
   >
     <view
-      v-if="!readonly"
+      v-if="!showPreview"
       class="workspace-surface-layer"
       aria-hidden="true"
     />
     <!-- #ifdef H5 || APP-PLUS -->
     <view
-      v-show="!readonly"
+      v-show="!showPreview"
       class="rich-text-toolbar"
       role="group"
       aria-label="正文格式"
@@ -541,13 +556,15 @@ defineExpose({ insertImages })
       </view>
     </view>
     <TiptapSurface
+      v-if="!readonly || ready"
+      v-show="!showPreview"
       class="rich-text-body"
       :options="options"
       :command="command"
       @ready="markReady"
       @state="state = $event"
       @format="receiveFormat"
-      @change="emit('change', $event)"
+      @change="updateMarkdown"
       @paste-images="emit('pasteImages', $event)"
       @link="emit('link', $event)"
       @preview-image="previewImage"
@@ -555,9 +572,8 @@ defineExpose({ insertImages })
     />
     <!-- #endif -->
     <!-- #ifdef MP-WEIXIN -->
-    <slot name="fallback">
+    <slot v-if="!showPreview" name="fallback">
       <textarea
-        v-if="!readonly"
         class="rich-text-fallback"
         :value="initialMarkdown"
         :aria-label="label"
@@ -565,14 +581,20 @@ defineExpose({ insertImages })
         :disabled="disabled"
         :maxlength="maxlength"
         @input="
-          emit(
-            'change',
+          updateMarkdown(
             ($event as CustomEvent<{ value: string }>).detail.value,
           )
         "
       />
     </slot>
     <!-- #endif -->
+    <view v-if="showPreview" class="rich-text-body rich-text-preview-body">
+      <RichTextPreview
+        :source="previewMarkdown ?? markdown"
+        :images="images"
+        @link="emit('link', $event)"
+      />
+    </view>
     <slot name="attachments" />
   </view>
 </template>
@@ -593,13 +615,16 @@ defineExpose({ insertImages })
   position: relative;
   z-index: 1;
   gap: 3px;
-  padding: 4px 0 10px;
+  padding: 4px var(--rich-text-padding-inline, 0px) 10px;
 }
 .rich-text-body {
   min-height: 0;
   max-height: var(--rich-text-body-max-height, max(12rem, 55vh));
   overflow-y: auto;
   overscroll-behavior-y: contain;
+}
+.rich-text-preview-body {
+  padding-block-start: 4px;
 }
 .rich-text-tool {
   display: inline-flex;
@@ -687,6 +712,7 @@ defineExpose({ insertImages })
   box-sizing: border-box;
   width: 100%;
   min-height: var(--rich-text-body-min-height, 5em);
+  padding-inline: var(--rich-text-padding-inline, 0px);
   color: inherit;
   font: inherit;
 }

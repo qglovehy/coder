@@ -341,7 +341,7 @@ export function mountTiptap(
       events.change(editor.isEmpty ? '' : editor.getMarkdown()),
   })
   const releaseSave = registerRichTextSave({
-    element,
+    element: element.closest<HTMLElement>('.app-rich-text-editor') ?? element,
     enabled: () => options.saveShortcut === true,
     save: () => {
       if (!options.saveDisabled && !options.disabled) {

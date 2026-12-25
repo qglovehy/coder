@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { h, nextTick, ref } from 'vue'
 import DOMPurify from 'dompurify'
+import { richTextPresentation } from '../src/components/richTextPresentation'
 import {
   markdownWebLinks,
   renderMarkdown,
@@ -19,6 +20,60 @@ import {
   node,
   renderer,
 } from './helpers/componentRenderer'
+
+test('文档的有序和无序列表交给混排，保留嵌套、起始编号和引用', () => {
+  const source = [
+    '## 标题',
+    '',
+    '- **正文** 使用[参考链接][ref]',
+    '  - 子项',
+    '- 第二项',
+    '',
+    '9. 从九开始',
+    '10. 两位数',
+    '',
+    '[ref]: https://example.com/ "资料"',
+  ].join('\n')
+  const [{ blocks }] = richTextPresentation(source).sections
+
+  assert.deepEqual(blocks.slice(0, 3).map(({ type }) => type), [
+    'markdown', 'list', 'steps',
+  ])
+
+  const [, list, steps] = blocks
+
+  assert.ok(list.type === 'list' && steps.type === 'steps')
+
+  assert.equal(steps.start, 9)
+
+  assert.match(list.items[0], new RegExp('\\*\\*正文\\*\\*'))
+
+  assert.match(list.items[0], new RegExp('\\n- 子项'))
+
+  assert.match(list.items[0], new RegExp('https://example.com/'))
+
+  assert.deepEqual(
+    richTextPresentation(list.items[0]).sections[0].blocks.slice(0, 2).map(({ type }) => type),
+    ['markdown', 'list'],
+  )
+})
+
+test('文档只渲染有效混排块，保留代码示例和无效块原文', () => {
+  const fence = '```'
+  const code = [fence + 'js', '- literal', fence].join('\n')
+  const invalid = [fence + 'coder-mixed-v1', '{"type":"missing"}', fence].join('\n')
+  const valid = [
+    fence + 'coder-mixed-v1',
+    '{"type":"list","items":["混排条目"]}',
+    fence,
+  ].join('\n')
+  const source = [code, invalid, valid].join('\n\n')
+
+  assert.deepEqual(richTextPresentation(source).sections[0].blocks, [
+    { type: 'markdown', text: code + '\n\n' + invalid + '\n', citations: [] },
+    { type: 'list', items: ['混排条目'], citations: [] },
+  ])
+})
 
 test('混排显示 HTTPS 图片，加载失败时保留链接，其他正文不发起图片请求', (context) => {
   const sanitizer = Object.getOwnPropertyDescriptor(DOMPurify, 'sanitize')
@@ -66,6 +121,18 @@ test('混排显示 HTTPS 图片，加载失败时保留链接，其他正文不�
     renderMarkdown(unsupported, undefined, { remoteImages: true }),
     new RegExp('<img'),
   )
+
+  const draftImage = '![截图](note-draft:sample "[width=180]")'
+  const draft = renderMarkdown(draftImage, undefined, {
+    images: { 'note-draft:sample': { src: 'blob:https://example.com/draft', label: '截图' } },
+    previewImages: true,
+  })
+
+  assert.match(draft, new RegExp('<img[^>]*src="blob:https://example.com/draft"'))
+
+  assert.match(draft, new RegExp('width="180"'))
+
+  assert.doesNotMatch(renderMarkdown(draftImage), new RegExp('<img'))
 
   const lists = '- 第一项\n  1. 嵌套序号\n\n1. 有序列表'
   const native = renderMarkdown(lists, undefined, {
@@ -532,6 +599,18 @@ test('个人画像正文、雷达图说明和画像回答解析粗体与行内�
     'app',
   )
   const text = '**当时记录的结果。**助手报告 `Intl.NumberFormat` 异常。'
+  const preview = {
+    props: ['source', 'compact'],
+    emits: ['link'],
+    render(this: { source: string }) {
+      const { blocks } = richTextPresentation(this.source).sections[0]
+
+      return h('view', blocks.map((block) =>
+        block.type === 'markdown' &&
+        h(markdown, { source: block.text, documentEmphasis: true, documentLists: true }),
+      ))
+    },
+  }
   const findings = [{ category: 'reasoning', markdown: text, sources: ['1'] }]
   const chat = { messages: [{ role: 'assistant', text }] }
 
@@ -546,7 +625,7 @@ test('个人画像正文、雷达图说明和画像回答解析粗体与行内�
         import.meta.url,
       ),
       {
-        '@/components/MarkdownContent.vue': markdown,
+        '@/components/RichTextPreview.vue': preview,
         '@/components/AppInput.vue': { render: () => null },
         '@/composables/useTheme': theme,
       },

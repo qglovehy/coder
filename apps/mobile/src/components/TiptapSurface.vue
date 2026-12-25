@@ -184,8 +184,10 @@ export default {
   min-width: 0;
 }
 .tiptap-surface :deep(.tiptap) {
+  box-sizing: border-box;
   width: 100%;
   min-height: var(--rich-text-body-min-height, 5em);
+  padding-inline: var(--rich-text-padding-inline, 0px);
   font-weight: 400;
   line-height: 1.65;
   overflow-wrap: anywhere;

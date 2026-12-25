@@ -3,24 +3,14 @@ import { Image } from '@tiptap/extension-image'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import { NodeSelection } from '@tiptap/pm/state'
 import { dropPoint } from '@tiptap/pm/transform'
-import type { RichTextImage } from './richTextEditor'
+import {
+  richTextImageTitle,
+  richTextImageWidth,
+  type RichTextImage,
+} from './richTextEditor'
 
-const widthTitle = new RegExp('(?:^| )\\[width=(\\d{1,4})\\]$')
 const minimumWidth = 32
 const maximumWidth = 4096
-
-/** 规范保存到 Markdown 的图片宽度。
- * @param value 图片节点的宽度属性。
- */
-function imageWidth(value: unknown) {
-  const width = Number(value)
-
-  return Number.isInteger(width) &&
-    width >= minimumWidth &&
-    width <= maximumWidth
-    ? width
-    : null
-}
 
 /** 移动图片并保持节点属性，整次拖动可撤销。
  * @param editor 当前编辑器。
@@ -72,19 +62,15 @@ export function managedImage(
 ) {
   return Image.extend({
     parseMarkdown: (token, helpers) => {
-      const title = token.title ?? ''
-      const size = widthTitle.exec(title)
-
       return helpers.createNode('image', {
         src: token.href,
         alt: token.text,
-        title: size ? title.slice(0, size.index) : title,
-        width: imageWidth(size?.[1]),
+        ...richTextImageTitle(token.title ?? ''),
       })
     },
     renderMarkdown: (node) => {
       const { src = '', alt = '', title, width } = node.attrs ?? {}
-      const size = imageWidth(width)
+      const size = richTextImageWidth(width)
       const metadata = [title, size && '[width=' + size + ']']
         .filter(Boolean)
         .join(' ')
@@ -164,7 +150,7 @@ export function managedImage(
 
         /** 让图片容器和图片共用实际显示宽度，保持缩放手柄贴在图片上。 */
         function refreshWidth() {
-          const width = imageWidth(current.attrs.width)
+          const width = richTextImageWidth(current.attrs.width)
           const natural = image.naturalWidth
           const initialWidth = Math.min(
             natural,

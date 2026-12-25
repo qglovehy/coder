@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import AppCheckboxMark from '@/components/AppCheckboxMark.vue'
 import AppDateTimePicker from '@/components/AppDateTimePicker.vue'
 import AppEmptyState from '@/components/AppEmptyState.vue'
@@ -12,7 +12,7 @@ import AppLoadingState from '@/components/AppLoadingState.vue'
 import AppSegmentedControl from '@/components/AppSegmentedControl.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
-import MarkdownContent from '@/components/MarkdownContent.vue'
+import RichTextPreview from '@/components/RichTextPreview.vue'
 import { knowledgeNoteAttachmentScope } from '@coder/protocol/attachments'
 import { showDialog } from '@/services/dialog'
 import { selectNativeDirectory } from '@/services/project'
@@ -27,7 +27,7 @@ import {
 } from '@/services/knowledgeFiles'
 import { pickAttachments } from '@/services/attachmentPicker'
 import { usePreferencesStore } from '@/store/preferences'
-import { openWebBrowser, resourceLink } from '@/services/resourceLinks'
+import { openMessageResource, openWebBrowser, resourceLink } from '@/services/resourceLinks'
 import { exportUtf8 } from '@/services/exportArchive'
 import { saveExportFile } from '@/services/saveExportFile'
 import TaskModelPicker from '@/components/TaskModelPicker.vue'
@@ -185,6 +185,13 @@ const sourceFilters = computed(() => [
 ])
 const results = ref<KnowledgeSource[]>()
 const preview = ref<KnowledgePreviewEntry>()
+type PreviewRead = {
+  entry: KnowledgePreviewEntry
+  read: () => Promise<KnowledgePreviewEntry>
+  error?: string
+}
+const previewRead = shallowRef<PreviewRead>()
+const visiblePreview = computed(() => previewRead.value?.entry ?? preview.value)
 const settings = ref<KnowledgeSettings>({ ...defaultKnowledgeSettings })
 const segmentModel = computed(
   () => snapshot.value?.settings.segmentModelId ?? '',
@@ -703,7 +710,7 @@ function refreshPage() {
 }
 
 watch([() => props.page, noteFilter, noteSection], () => {
-  preview.value = undefined
+  closePreview()
 
   notice.value = ''
 
@@ -711,6 +718,8 @@ watch([() => props.page, noteFilter, noteSection], () => {
 
   chatFolder.value = undefined
 })
+
+onBeforeUnmount(closePreview)
 
 /** 用户明确同意后才保存带有隐私内容的聊天记录。 */
 async function confirmChatImport() {
@@ -1074,14 +1083,81 @@ function updateSearchSource(id: string, source?: KnowledgeSource) {
   }
 }
 
+/** Close the dialog and disregard any pending read.
+ */
+function closePreview() {
+  previewRead.value = undefined
+
+  preview.value = undefined
+}
+
+/** Show the selected entry immediately and replace its loading state after reading.
+ * @param entry Header and identity available before reading the full entry.
+ * @param read Read the current entry on the connected computer.
+ */
+async function openPreviewRead(
+  entry: KnowledgePreviewEntry,
+  read: PreviewRead['read'],
+) {
+  const request = { entry, read }
+
+  notice.value = ''
+
+  error.value = ''
+
+  previewRead.value = request
+
+  preview.value = undefined
+
+  try {
+    if (!props.connected) {
+      throw new Error('电脑未连接，连接后可重试')
+    }
+    const loaded = await read()
+
+    if (previewRead.value === request) {
+      preview.value = loaded
+
+      previewRead.value = undefined
+    }
+  } catch (cause) {
+    if (previewRead.value === request) {
+      previewRead.value = {
+        ...request,
+        error: cause instanceof Error ? cause.message : '无法读取正文',
+      }
+    }
+  }
+}
+
+/** Retry the entry still shown in the detail dialog. */
+function retryPreview() {
+  const request = previewRead.value
+
+  if (request?.error) {
+    void openPreviewRead(request.entry, request.read)
+  }
+}
+
 /** Read the selected source or published section.
  * @param kind Type of library entry to read.
  * @param id Selected entry identifier.
+ * @param title Title already shown in the referring entry.
  */
-async function openPreview(kind: 'source' | 'document', id: string) {
-  notice.value = ''
+function openPreview(kind: 'source' | 'document', id: string, title?: string) {
+  const item = kind === 'source'
+    ? sourceList.value.find((source) => source.id === id)
+    : snapshot.value?.documents.find((document) => document.id === id)
 
-  await perform(() => loadPreview(kind, id))
+  return openPreviewRead(
+    {
+      title: title || item?.title || (kind === 'source' ? '资料详情' : '笔记'),
+      text: '',
+      sourceId: kind === 'source' ? id : undefined,
+      documentId: kind === 'document' ? id : undefined,
+    },
+    () => readPreviewEntry(kind, id),
+  )
 }
 
 /** 从画像依据打开原始笔记或资料。
@@ -1096,7 +1172,7 @@ function openAnalysisSource(id: string) {
     return
   }
 
-  return openPreview(source.noteCategory ? 'document' : 'source', id)
+  return openPreview(source.noteCategory ? 'document' : 'source', id, source.title)
 }
 
 /** Open the classified library and refresh its local index on the connected computer. */
@@ -1108,12 +1184,25 @@ async function openSourcesDirectory() {
   })
 }
 
-/** Load the registered material into the detail dialog.
+/** Refresh an entry after a successful write.
  * @param kind 已入库资料或整理条目。
  * @param id 资料或条目的标识。
  */
 async function loadPreview(kind: 'source' | 'document', id: string) {
   const page = props.page
+  const previous = preview.value
+  const entry = await readPreviewEntry(kind, id)
+
+  if (props.page === page && preview.value === previous && !previewRead.value) {
+    preview.value = entry
+  }
+}
+
+/** Read the registered material and normalize its preview data.
+ * @param kind 已入库资料或整理条目。
+ * @param id 资料或条目的标识。
+ */
+async function readPreviewEntry(kind: 'source' | 'document', id: string) {
   const value = await transport.request<{
     title: string
     text?: string
@@ -1128,11 +1217,11 @@ async function loadPreview(kind: 'source' | 'document', id: string) {
     folder?: KnowledgeSource['folder']
   }>('knowledge.' + kind, { id })
 
-  if (props.page !== page || !value?.title) {
-    return
+  if (!value?.title) {
+    throw new Error(kind === 'source' ? '资料不存在或不可用' : '笔记不存在或不可用')
   }
 
-  preview.value = {
+  return {
     images: value.images,
     formattedMarkdown: value.formattedMarkdown,
     section: value.section,
@@ -1143,6 +1232,7 @@ async function loadPreview(kind: 'source' | 'document', id: string) {
     file: value.file,
     folder: value.folder,
     markdown:
+      Boolean(value.formattedMarkdown) ||
       kind === 'document' ||
       value.format === 'markdown' ||
       isKnowledgeMarkdown(value.file?.name),
@@ -1369,9 +1459,10 @@ async function registerFolder() {
  * @param id 登记的项目文件夹标识。
  * @param path 文件在项目中的相对路径。
  */
-async function openFolderFile(id: string, path: string) {
-  await perform(async () => {
-    const page = props.page
+function openFolderFile(id: string, path: string) {
+  const title = path.split(new RegExp('[/\\\\]')).pop() || '项目文件'
+
+  return openPreviewRead({ title, text: '', sourceId: id, folderEntry: path }, async () => {
     const value = await transport.request<{
       title: string
       text: string
@@ -1379,11 +1470,11 @@ async function openFolderFile(id: string, path: string) {
       folder: { path: string }
     }>('knowledge.folderPreview', { id, path })
 
-    if (props.page !== page) {
-      return
+    if (!value?.title) {
+      throw new Error('文件不存在或不可用')
     }
 
-    preview.value = {
+    return {
       ...value,
       sourceId: id,
       folderEntry: path,
@@ -1399,7 +1490,7 @@ function openCitation(citation: KnowledgeCitation) {
   if (citation.kind === 'folderFile' && citation.path) {
     void openFolderFile(citation.id, citation.path)
   } else if (citation.kind !== 'folderFile') {
-    void openPreview(citation.kind, citation.id)
+    void openPreview(citation.kind, citation.id, citation.title)
   }
 }
 
@@ -1407,34 +1498,13 @@ watch(
   () => props.conversationCitation,
   (citation) => {
     if (citation) {
-      void (
-        citation.kind === 'folderFile' && citation.path
-          ? transport
-              .request<{ title: string; text: string }>(
-                'knowledge.folderPreview',
-                { id: citation.id, path: citation.path },
-              )
-              .then((value) => {
-                preview.value = {
-                  ...value,
-                  sourceId: citation.id,
-                  folderEntry: citation.path,
-                  markdown: isKnowledgeMarkdown(value.title),
-                }
-              })
-          : citation.kind !== 'folderFile'
-            ? loadPreview(citation.kind, citation.id)
-            : Promise.resolve()
-      ).catch((cause) => {
-        error.value =
-          cause instanceof Error ? cause.message : '无法打开引用资料'
-      })
+      openCitation(citation)
     }
   },
   { immediate: true, flush: 'post' },
 )
 
-/** Open a saved HTTP link directly in the usual system browser.
+/** Open a web link or a file reference from a knowledge preview.
  * @param url Stored resource link.
  */
 function openOriginal(url: string) {
@@ -1443,6 +1513,8 @@ function openOriginal(url: string) {
 
     if (link.kind === 'web') {
       openWebBrowser(link.target)
+    } else {
+      void openMessageResource(url, '')
     }
   } catch {
     error.value = '原文链接无效'
@@ -2437,11 +2509,9 @@ async function deleteSource(source: KnowledgeSource) {
                 导出 persona-core.md
               </button>
             </view>
-            <MarkdownContent
+            <RichTextPreview
               v-if="publishedPersona !== undefined"
               :source="publishedPersona"
-              document-emphasis
-              hide-webpage-action
               @link="openOriginal"
             />
             <view v-else-if="personaError" class="knowledge-actions">
@@ -2838,9 +2908,11 @@ async function deleteSource(source: KnowledgeSource) {
     @chat-folder="chooseChatFolder"
   />
   <KnowledgePreview
-    v-if="preview"
-    :key="preview.documentId || preview.sourceId || preview.title"
-    :preview="preview"
+    v-if="visiblePreview"
+    :key="visiblePreview.folderEntry || visiblePreview.documentId || visiblePreview.sourceId || visiblePreview.title"
+    :preview="visiblePreview"
+    :loading="!!previewRead && !previewRead.error"
+    :load-error="previewRead?.error"
     :sections="noteSections"
     :sources="sourceList"
     :current-source="currentSource"
@@ -2848,9 +2920,9 @@ async function deleteSource(source: KnowledgeSource) {
     :editing-source="editingSource"
     :note-page="
       notePage &&
-      !preview.sourceId &&
-      (!preview.documentId ||
-        filteredNotes.some(({ id }) => id === preview?.documentId))
+      !visiblePreview.sourceId &&
+      (!visiblePreview.documentId ||
+        filteredNotes.some(({ id }) => id === visiblePreview?.documentId))
     "
     :daily-available="page === 'sources'"
     :busy="busy"
@@ -2868,7 +2940,8 @@ async function deleteSource(source: KnowledgeSource) {
     :segmenting="segmenting"
     @segment="segmentNote"
     @editing="editingSource = $event"
-    @close="preview = undefined"
+    @close="closePreview"
+    @retry="retryPreview"
     @save-edit="saveSourceEdit"
     @delete-source="deleteSource"
     @source="openPreview('source', $event)"

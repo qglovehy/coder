@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import AppFormDialog from '@/components/AppFormDialog.vue'
-import AppRichTextEditor from '@/components/AppRichTextEditor.vue'
 import AppSegmentedControl from '@/components/AppSegmentedControl.vue'
-import MarkdownContent from '@/components/MarkdownContent.vue'
+import RichTextPreview from '@/components/RichTextPreview.vue'
 import { transport } from '@/services/transport'
+import { openMessageResource } from '@/services/resourceLinks'
 import type {
   KnowledgeCitation,
   KnowledgeNoteImage,
@@ -171,26 +171,12 @@ watch(
       :note-id="citation.kind === 'document' ? citation.id : undefined"
       readonly
       disabled
+      @link="openMessageResource($event, '')"
     />
-    <AppRichTextEditor
-      v-else-if="mode === 'original' && content?.text && content.markdown"
-      :key="content.text"
-      :initial-markdown="content.text"
-      label="资料全文"
-      readonly
-    >
-      <template #fallback>
-        <MarkdownContent
-          :source="content.text"
-          document-emphasis
-          hide-webpage-action
-        />
-      </template>
-    </AppRichTextEditor>
-    <MarkdownContent
+    <RichTextPreview
       v-else-if="content?.text && content.markdown"
       :source="content.text"
-      document-emphasis
+      @link="openMessageResource($event, '')"
     />
     <text v-else-if="content?.text" class="citation-text">{{
       content.text

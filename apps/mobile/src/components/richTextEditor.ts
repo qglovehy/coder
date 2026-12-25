@@ -3,6 +3,42 @@ export interface RichTextImage {
   label: string
 }
 
+const widthTitle = new RegExp('(?:^| )\\[width=(\\d{1,4})\\]$')
+
+/** Validate the width stored in an editor image node.
+ * @param value Image width in pixels.
+ */
+export function richTextImageWidth(value: unknown) {
+  const width = Number(value)
+
+  return Number.isInteger(width) && width >= 32 && width <= 4096 ? width : null
+}
+
+/** Read the editor's width metadata without including it in the displayed title.
+ * @param title Markdown image title.
+ */
+export function richTextImageTitle(title: string) {
+  const size = widthTitle.exec(title)
+
+  return {
+    title: size ? title.slice(0, size.index) : title,
+    width: richTextImageWidth(size?.[1]),
+  }
+}
+
+/** Resolve a reference only against this document's registered images.
+ * @param images The document-owned images.
+ * @param id Markdown image reference.
+ */
+export function richTextImage(
+  images: Readonly<Record<string, RichTextImage>> | undefined,
+  id: string,
+) {
+  return images && Object.prototype.hasOwnProperty.call(images, id)
+    ? images[id]
+    : undefined
+}
+
 export type RichTextAction =
   | 'paragraph'
   | 'heading2'

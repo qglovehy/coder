@@ -31,6 +31,10 @@ provide(mixedHost, {
 const props = defineProps<{
   answer: MixedAnswer
   loadImage?: (id: string) => Promise<string>
+  documentLayout?: boolean
+  documentImages?: Readonly<Record<string, { src: string; label: string }>>
+  compact?: boolean
+  documentPresentation?: (source: string) => MixedAnswer
 }>()
 const emit = defineEmits<{
   link: [url: string]

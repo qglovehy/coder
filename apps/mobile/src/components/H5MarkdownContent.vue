@@ -15,6 +15,7 @@ import {
 import { message } from '@/services/message'
 import { flowchartImage } from '@/services/mermaidDiagram'
 import type { ThemeName } from '@/services/theme'
+import type { RichTextImage } from './richTextEditor'
 import AttachmentPreview from './AttachmentPreview.vue'
 
 const props = withDefaults(
@@ -24,12 +25,20 @@ const props = withDefaults(
     compact?: boolean
     streaming?: boolean
     remoteImages?: boolean
+    images?: Readonly<Record<string, RichTextImage>>
+    previewImages?: boolean
     documentEmphasis?: boolean
+    documentLists?: boolean
     replyLayout?: boolean
     failedImageUrls?: ReadonlySet<string>
     theme?: ThemeName
   }>(),
-  { format: 'markdown', theme: 'dark', failedImageUrls: () => new Set<string>() },
+  {
+    format: 'markdown',
+    theme: 'dark',
+    images: undefined,
+    failedImageUrls: () => new Set<string>(),
+  },
 )
 const emit = defineEmits<{ link: [url: string]; 'image-error': [url: string] }>()
 const renderedHtml = computed(() =>
@@ -39,6 +48,8 @@ const renderedHtml = computed(() =>
       : renderMarkdown(props.source, undefined, {
           streaming: props.streaming,
           remoteImages: props.remoteImages,
+          images: props.images,
+          previewImages: props.previewImages,
           documentEmphasis: props.documentEmphasis,
           failedImageUrls: props.failedImageUrls,
         }),
@@ -392,6 +403,28 @@ function onClick(event: MouseEvent) {
       'link',
       link.getAttribute('data-link-target') || link.getAttribute('href') || '',
     )
+
+    return
+  }
+
+  openImage(event)
+}
+
+/** Open an inline preview image by mouse or keyboard.
+ * @param event Event from the image or its reading surface.
+ */
+function openImage(event: Event) {
+  const target = event.target
+
+  if (
+    props.previewImages &&
+    target instanceof HTMLImageElement &&
+    target.getAttribute('role') === 'button' &&
+    target.naturalWidth
+  ) {
+    event.preventDefault()
+
+    uni.previewImage({ urls: [target.currentSrc || target.src] })
   }
 }
 
@@ -410,8 +443,13 @@ onBeforeUnmount(() => {
   <div
     ref="content"
     class="markdown-html"
-    :class="{ 'markdown-reply': replyLayout }"
+    :class="{
+      'markdown-reply': replyLayout,
+      'markdown-document-lists': documentLists && !replyLayout,
+    }"
     @click="onClick"
+    @keydown.enter="openImage"
+    @keydown.space="openImage"
     @error.capture="onImageError"
     @pointerdown="startDrag"
     @pointermove="moveDrag"
@@ -439,6 +477,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
+@use '../styles/document-lists';
+
 .markdown-flowchart-dialog {
   position: fixed;
   inset: 0;
@@ -496,9 +536,13 @@ onBeforeUnmount(() => {
     text-decoration: underline;
   }
 
-  :deep(.markdown-remote-image) {
+  :deep(:is(.markdown-remote-image, .markdown-document-image)) {
     max-width: 100%;
     height: auto;
+  }
+
+  :deep(img[role='button']) {
+    cursor: zoom-in;
   }
 
   :deep(pre) {
@@ -529,17 +573,53 @@ onBeforeUnmount(() => {
     font-size: inherit;
   }
 
-  :deep(ol) {
+  &.markdown-document-lists {
+    @include document-lists.styles;
+
+    :deep(table) {
+      width: fit-content;
+      margin-block: 12px 18px;
+      border: 1px solid var(--neutral-33);
+      border-radius: var(--radius-10);
+      background: color-mix(in srgb, var(--surface-raised) 32%, transparent);
+    }
+
+    :deep(th),
+    :deep(td) {
+      padding: 9px 12px;
+    }
+
+    :deep(tbody tr:nth-child(even)) {
+      background: color-mix(in srgb, var(--surface-raised) 48%, transparent);
+    }
+
+    :deep(tbody tr:last-child td) {
+      border-bottom: 0;
+    }
+
+    :deep(blockquote) {
+      margin-inline: 0;
+      padding: 8px 12px;
+      border-radius: var(--radius-6);
+      background: color-mix(in srgb, var(--surface-raised) 50%, transparent);
+    }
+
+    :deep(blockquote > :last-child) {
+      margin-block-end: 0;
+    }
+  }
+
+  &:not(.markdown-reply, .markdown-document-lists) :deep(ol) {
     padding-left: 22px;
   }
 
-  &:not(.markdown-reply) :deep(ul) {
+  &:not(.markdown-reply, .markdown-document-lists) :deep(ul) {
     margin: 0 0 14px;
     padding: 0;
     list-style: none;
   }
 
-  &:not(.markdown-reply) :deep(ul > li) {
+  &:not(.markdown-reply, .markdown-document-lists) :deep(ul > li) {
     margin-bottom: 8px;
     padding: 8px 12px;
     overflow-wrap: anywhere;
@@ -548,7 +628,7 @@ onBeforeUnmount(() => {
     background: var(--surface-raised);
   }
 
-  &:not(.markdown-reply) :deep(li ul > li) {
+  &:not(.markdown-reply, .markdown-document-lists) :deep(li ul > li) {
     position: relative;
     margin: 0.4em 0 0;
     padding: 0;
@@ -559,7 +639,7 @@ onBeforeUnmount(() => {
     line-height: 1.6;
   }
 
-  &:not(.markdown-reply) :deep(li ul > li::before) {
+  &:not(.markdown-reply, .markdown-document-lists) :deep(li ul > li::before) {
     content: '';
     position: absolute;
     inset-inline-start: 0;
@@ -569,7 +649,7 @@ onBeforeUnmount(() => {
     background: var(--neutral-aa);
   }
 
-  &:not(.markdown-reply) :deep(li ul > li > p:not(:last-child)) {
+  &:not(.markdown-reply, .markdown-document-lists) :deep(li ul > li > p:not(:last-child)) {
     margin-bottom: 0.4em;
   }
 

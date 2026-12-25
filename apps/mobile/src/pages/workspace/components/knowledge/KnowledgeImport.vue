@@ -371,7 +371,7 @@ defineExpose({ reset, title, url })
 <template>
   <view
     class="knowledge-form"
-    :class="{ 'knowledge-capture-contained': contained && !source }"
+    :class="{ 'knowledge-capture-contained': contained }"
   >
     <view v-if="source && !titleInHeading" class="knowledge-fields">
       <view v-if="!titleInHeading">
@@ -420,7 +420,7 @@ defineExpose({ reset, title, url })
         :allow-file-drop="canAddOriginals"
         :images="imageSources"
         :maxlength="isChat ? -1 : knowledgeFileBytes"
-        :readonly="editorPreview"
+        :preview="editorPreview"
         :disabled="busy || reading"
         save-shortcut
         :save-disabled="saveDisabled"
@@ -638,12 +638,18 @@ defineExpose({ reset, title, url })
   flex: none;
 }
 .knowledge-capture-contained .knowledge-capture-editor {
+  --rich-text-padding-inline: var(--knowledge-capture-inset);
   --rich-text-body-min-height: 0px;
   --rich-text-body-max-height: none;
+  margin-inline: calc(-1 * var(--knowledge-capture-inset));
+  padding-inline: 0;
 }
 .knowledge-capture-contained :deep(.rich-text-body) {
   flex: 1;
   contain: size;
+}
+.knowledge-capture-contained .source-editor-attachments {
+  padding-inline: var(--knowledge-capture-inset);
 }
 .source-edit-footer {
   display: flex;

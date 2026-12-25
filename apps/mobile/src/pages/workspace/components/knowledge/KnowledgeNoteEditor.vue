@@ -5,7 +5,7 @@ import {
   type KnowledgeNoteImage,
 } from '@coder/protocol/personalKnowledge'
 import AppRichTextEditor from '@/components/AppRichTextEditor.vue'
-import MarkdownContent from '@/components/MarkdownContent.vue'
+import RichTextPreview from '@/components/RichTextPreview.vue'
 import { noteImages, restoreNoteMarkdown } from './noteMarkdown'
 import { useKnowledgeImages } from './useKnowledgeImages'
 
@@ -15,6 +15,7 @@ const props = defineProps<{
   noteId?: string
   sourceId?: string
   readonly: boolean
+  preview?: boolean
   disabled: boolean
   formattedMarkdown?: string
   preferredFormatModel?: string
@@ -49,11 +50,17 @@ const {
   props.images,
   (sources) => editor.value?.insertImages(sources),
 )
-const aiImages = computed(() =>
-  noteImages(markdown.value)
-    .map(([reference]) => reference)
-    .join('\n\n'),
-)
+const previewMarkdown = computed(() => {
+  const formatted = props.formattedMarkdown
+
+  if (!formatted) {
+    return
+  }
+  const included = new Set(noteImages(formatted).map(([, source]) => source))
+  const images = noteImages(markdown.value).filter(([, source]) => !included.has(source))
+
+  return [formatted, ...images.map(([reference]) => reference)].join('\n\n')
+})
 const tooLong = computed(() => markdown.value.length > knowledgeNoteMaxLength)
 
 /** Prepare the note body and its referenced images. */
@@ -74,11 +81,12 @@ defineExpose({
 
 <template>
   <AppRichTextEditor
-    v-show="!formattedMarkdown"
     ref="editor"
     :initial-markdown="initialMarkdown"
     :images="imageSources"
-    :readonly="readonly || !!formattedMarkdown"
+    :readonly="readonly"
+    :preview="preview || !!formattedMarkdown"
+    :preview-markdown="previewMarkdown"
     :disabled="disabled"
     :maxlength="knowledgeNoteMaxLength"
     :preferred-format-model="preferredFormatModel"
@@ -97,37 +105,19 @@ defineExpose({
     @link="emit('link', $event)"
   >
     <template #fallback>
-      <MarkdownContent
+      <RichTextPreview
         :source="initialMarkdown"
-        document-emphasis
-        hide-webpage-action
+        :images="imageSources"
         @link="emit('link', $event)"
       />
-      <text v-if="!readonly" class="knowledge-muted"
+      <text class="knowledge-muted"
         >请在 CodeR App 或浏览器中编辑正文</text
       >
     </template>
     <template #attachments>
-      <slot v-if="!formattedMarkdown" name="attachments" />
+      <slot name="attachments" />
     </template>
   </AppRichTextEditor>
-  <template v-if="formattedMarkdown">
-    <MarkdownContent
-      :source="formattedMarkdown"
-      document-emphasis
-      hide-webpage-action
-      @link="emit('link', $event)"
-    />
-    <AppRichTextEditor
-      v-if="aiImages"
-      :key="aiImages"
-      readonly
-      :initial-markdown="aiImages"
-      :images="imageSources"
-      label="正文图片"
-    />
-    <slot name="attachments" />
-  </template>
   <button v-if="failed" class="knowledge-secondary" @click="retry++">
     重新读取图片
   </button>

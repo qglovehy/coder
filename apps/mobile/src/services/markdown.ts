@@ -4,6 +4,11 @@ import { installMarkdownMath } from './markdownMath'
 import { themeValue, type ThemeName } from './theme'
 import { resourceTooltip } from './resourceTarget'
 import { findDocumentEmphasis } from './documentEmphasis'
+import {
+  richTextImage,
+  richTextImageTitle,
+  type RichTextImage,
+} from '../components/richTextEditor'
 // #ifdef H5
 import DOMPurify from 'dompurify'
 // #endif
@@ -67,7 +72,7 @@ markdown.inline.ruler.before(
 
 const renderImage = markdown.renderer.rules.image!
 
-/** Render HTTPS images inline only in surfaces that enable remote images. */
+/** Render registered document images and permitted remote images inline. */
 markdown.renderer.rules.image = (
   tokens,
   index,
@@ -78,11 +83,19 @@ markdown.renderer.rules.image = (
   const token = tokens[index]
   const source = token.attrGet('src') || ''
   const isWebSource = webAddress.test(source)
+  const image = richTextImage(environment.images, source)
+  const localSource = image?.src || ''
+  let registered = new RegExp('^(?:blob:|data:image/)', 'i').test(localSource)
+
+  // #ifndef H5
+  registered ||= new RegExp('^(?:file:|/|_(?:doc|downloads|www|documents)/)', 'i').test(localSource)
+  // #endif
 
   if (
-    !environment.remoteImages ||
-    !new RegExp('^https:\\/\\/', 'i').test(source) ||
-    environment.failedImageUrls?.has(source)
+    !registered &&
+    (!environment.remoteImages ||
+      !new RegExp('^https:\\/\\/', 'i').test(source) ||
+      environment.failedImageUrls?.has(source))
   ) {
     const label = markdown.utils.escapeHtml(
       renderer.renderInlineAsText(token.children ?? [], options, environment) ||
@@ -94,11 +107,41 @@ markdown.renderer.rules.image = (
       : label
   }
 
-  token.attrSet('class', 'markdown-remote-image')
+  if (registered) {
+    token.attrSet('src', localSource)
 
-  token.attrSet('loading', 'lazy')
+    token.attrSet('class', 'markdown-document-image')
 
-  token.attrSet('referrerpolicy', 'no-referrer')
+    // #ifdef H5
+    if (localSource.startsWith('blob:')) {
+      token.attrs?.splice(token.attrIndex('src'), 1)
+
+      token.attrSet('data-markdown-blob-src', localSource)
+    }
+    // #endif
+  } else {
+    token.attrSet('class', 'markdown-remote-image')
+
+    token.attrSet('loading', 'lazy')
+
+    token.attrSet('referrerpolicy', 'no-referrer')
+  }
+
+  if (environment.previewImages) {
+    const { title, width } = richTextImageTitle(token.attrGet('title') ?? '')
+
+    if (width) {
+      token.attrSet('width', String(width))
+
+      token.attrSet('title', title)
+    }
+
+    if (token.level === 0) {
+      token.attrSet('tabindex', '0')
+
+      token.attrSet('role', 'button')
+    }
+  }
 
   return renderImage(tokens, index, options, environment, renderer)
 }
@@ -350,14 +393,27 @@ export function renderMarkdown(
     streaming?: boolean
     flowcharts?: string[]
     remoteImages?: boolean
+    images?: Readonly<Record<string, RichTextImage>>
+    previewImages?: boolean
     failedImageUrls?: ReadonlySet<string>
     unorderedItemStyle?: string | ((nested: boolean) => string)
     documentEmphasis?: boolean
   } = {},
 ) {
   const html = markdown.render(source, { mathColor, ...options })
+  let sanitized = sanitizeRichHtml(html, options.remoteImages || Boolean(options.images))
 
-  return styleMarkdownColors(sanitizeRichHtml(html, options.remoteImages))
+  // #ifdef H5
+  if (options.images) {
+    // Only the renderer can add this attribute, after looking up a registered image.
+    sanitized = sanitized.replace(
+      new RegExp('(<img\\b[^>]*\\s)data-markdown-blob-src=("blob:[^"]+")', 'gi'),
+      '$1src=$2',
+    )
+  }
+  // #endif
+
+  return styleMarkdownColors(sanitized)
 }
 
 /** 在 App 富文本中插入视图层生成的流程图，并保留后续代码复制入口。
@@ -402,14 +458,14 @@ export function withNativeFlowchartImages(
 
 /** 清理网页或 Markdown 生成的 HTML，保留现有富文本安全边界。
  * @param html 待展示的富文本。
- * @param remoteImages 是否保留已由 Markdown 渲染器校验的 HTTPS 图片。
+ * @param allowImages 是否保留可展示的图片。
  */
-export function sanitizeRichHtml(html: string, remoteImages = false) {
+export function sanitizeRichHtml(html: string, allowImages = false) {
   // #ifdef H5
   return DOMPurify.sanitize(html, {
-    ADD_ATTR: remoteImages ? ['referrerpolicy'] : [],
+    ADD_ATTR: allowImages ? ['referrerpolicy'] : [],
     FORBID_TAGS: [
-      ...(remoteImages ? [] : ['img']),
+      ...(allowImages ? [] : ['img']),
       'video',
       'audio',
       'iframe',

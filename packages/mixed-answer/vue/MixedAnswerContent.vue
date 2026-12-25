@@ -43,6 +43,11 @@ const props = defineProps<{
   answer: MixedAnswer
   loadImage?: (id: string) => Promise<string>
   tabPanel?: boolean
+  documentLayout?: boolean
+  documentImages?: Readonly<Record<string, { src: string; label: string }>>
+  compact?: boolean
+  documentPresentation?: (source: string) => MixedAnswer
+  nestedList?: boolean
 }>()
 const emit = defineEmits<{
   link: [url: string]
@@ -55,10 +60,10 @@ const sections = computed(() =>
     return {
       heading,
       blocks: blocks.map((block) => {
-        const start = next
+        const start = block.type === 'steps' ? block.start ?? next : next
 
         if (block.type === 'steps') {
-          next += block.items.length
+          next = start + block.items.length
         }
 
         return { block, start }
@@ -74,7 +79,12 @@ const sections = computed(() =>
       <MarkdownContent
         :source="answer.lead"
         document-emphasis
-        reply-layout
+        :reply-layout="!documentLayout"
+        :document-lists="documentLayout"
+        :images="documentImages"
+        :preview-images="documentLayout"
+        :hide-webpage-action="documentLayout"
+        :compact="compact"
         remote-images
         @link="emit('link', $event)"
         @read-webpage="emit('read-webpage', $event)"
@@ -103,25 +113,46 @@ const sections = computed(() =>
           v-if="block.type === 'markdown'"
           :source="block.text"
           document-emphasis
-          reply-layout
+          :reply-layout="!documentLayout"
+          :document-lists="documentLayout"
+          :images="documentImages"
+          :preview-images="documentLayout"
+          :hide-webpage-action="documentLayout"
+          :compact="compact"
           remote-images
           @link="emit('link', $event)"
           @read-webpage="emit('read-webpage', $event)"
         />
         <AppList
           v-else-if="block.type === 'steps' || block.type === 'list'"
-          class="workspace-surface-control"
+          :class="{ 'workspace-surface-control': !nestedList }"
           :items="block.items"
           :ordered="block.type === 'steps'"
           :start="start"
+          :nested="nestedList"
         >
           <template #default="{ item }">
+            <MixedAnswerContent
+              v-if="documentPresentation"
+              :answer="documentPresentation(item)"
+              :document-presentation="documentPresentation"
+              :document-images="documentImages"
+              :load-image="loadImage"
+              document-layout
+              nested-list
+              compact
+              @link="emit('link', $event)"
+            />
             <MarkdownContent
+              v-else
               :source="item"
               compact
               document-emphasis
               hide-webpage-action
-              reply-layout
+              :reply-layout="!documentLayout"
+              :document-lists="documentLayout"
+              :images="documentImages"
+              :preview-images="documentLayout"
               @link="emit('link', $event)"
             />
           </template>
@@ -154,6 +185,12 @@ const sections = computed(() =>
                 sections: [{ heading: null, blocks: tabBlocks }],
               }"
               tab-panel
+              :document-layout="documentLayout"
+              :document-images="documentImages"
+              :load-image="loadImage"
+              :compact="compact"
+              :document-presentation="documentPresentation"
+              :nested-list="nestedList"
               @link="emit('link', $event)"
               @read-webpage="emit('read-webpage', $event)"
             />

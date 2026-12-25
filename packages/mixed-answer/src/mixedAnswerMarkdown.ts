@@ -135,7 +135,7 @@ export function mixedBlockMarkdown(block: MixedAnswerBlock, start = 1): string {
       return block.text
     case 'steps':
       return block.items
-        .map((item, index) => start + index + '. ' + literal(item))
+        .map((item, index) => (block.start ?? start) + index + '. ' + literal(item))
         .join('\n')
     case 'list':
       return block.items.map((item) => '- ' + literal(item)).join('\n')
@@ -438,7 +438,7 @@ export function mixedAnswerMarkdown(answer: MixedAnswer) {
       }
 
       if (block.type === 'steps') {
-        step += block.items.length
+        step = (block.start ?? step) + block.items.length
       }
     }
   }

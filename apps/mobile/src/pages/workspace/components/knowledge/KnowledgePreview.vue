@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import AppInput from '@/components/AppInput.vue'
+import AppLoadingState from '@/components/AppLoadingState.vue'
 import AppRichTextEditor from '@/components/AppRichTextEditor.vue'
 import AppFormDialog from '@/components/AppFormDialog.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
-import MarkdownContent from '@/components/MarkdownContent.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import { dialogNotice } from '@/services/dialog'
 import { useEditorAutosave } from '@/composables/useEditorAutosave'
@@ -37,6 +37,8 @@ type NoteEditor = InstanceType<typeof KnowledgeNoteEditor>
 
 const props = defineProps<{
   preview: KnowledgePreviewEntry
+  loading?: boolean
+  loadError?: string
   sections: string[]
   sources: KnowledgeSource[]
   currentSource?: KnowledgeSource
@@ -64,6 +66,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   editing: [value: boolean]
   close: []
+  retry: []
   saveEdit: [source: KnowledgeCapture, options?: KnowledgeSourceSaveOptions]
   deleteSource: [source: KnowledgeSource]
   source: [id: string]
@@ -77,6 +80,7 @@ const emit = defineEmits<{
   segment: [id: string]
 }>()
 const disabled = computed(() => props.busy || !props.connected)
+const waitingForBody = computed(() => props.loading || !!props.loadError)
 const { articleFile } = useWebPage()
 const canEditSource = computed(() => props.currentSource && !props.previewOnly)
 const contentKey = computed(() =>
@@ -376,13 +380,13 @@ watch(
       'knowledge-preview-reading': !editingSource && (!notePage || formatted),
     }"
     :title="preview.title"
-    :busy="busy || saving || closing"
-    :scroll-body="!editingSource && (!notePage || formatted)"
+    :busy="!waitingForBody && (busy || saving || closing)"
+    :scroll-body="!waitingForBody && !editingSource && (!notePage || formatted)"
     :escape-enabled="!dialogNotice && !articleFile"
     :close-on-backdrop="!editingSource && !notePage"
     @close="closePreview"
   >
-    <template v-if="notePage" #heading>
+    <template v-if="notePage && !waitingForBody" #heading>
       <view
         class="note-heading"
         :class="{ 'note-heading-new-group': creatingSection }"
@@ -424,7 +428,7 @@ watch(
         </view>
       </view>
     </template>
-    <template v-else-if="canEditSource && editingSource" #heading>
+    <template v-else-if="canEditSource && editingSource && !waitingForBody" #heading>
       <KnowledgeSourceHeading
         :title="sourceEditor?.title ?? currentSource?.title ?? preview.title"
         :url="sourceEditor?.url ?? currentSource?.url ?? ''"
@@ -433,7 +437,20 @@ watch(
         @update:url="sourceEditor && (sourceEditor.url = $event)"
       />
     </template>
+    <view v-if="waitingForBody" class="knowledge-preview-waiting">
+      <AppLoadingState
+        v-if="loading"
+        :message="preview.documentId ? '正在读取笔记…' : '正在读取资料…'"
+      />
+      <template v-else>
+        <text class="error-text" role="alert">{{ loadError }}</text>
+        <button class="secondary-button" hover-class="none" @click="emit('retry')">
+          重试
+        </button>
+      </template>
+    </view>
     <view
+      v-else
       :key="contentKey"
       class="knowledge-page knowledge-form knowledge-detail-content"
       :class="{ 'note-content': notePage }"
@@ -442,6 +459,7 @@ watch(
         v-if="canEditSource && editingSource && currentSource"
         :key="currentSource.id"
         ref="sourceEditor"
+        contained
         title-in-heading
         :save-notice="notice"
         :source="{
@@ -480,7 +498,8 @@ watch(
           :note-id="savedNoteId"
           :source-id="preview.sourceId"
           :formatted-markdown="readingMarkdown"
-          :readonly="formatted || !notePage"
+          :readonly="!notePage"
+          :preview="formatted"
           :disabled="
             disabled ||
             closing ||
@@ -496,31 +515,17 @@ watch(
         />
         <AppRichTextEditor
           v-else-if="
-            preview.text &&
-            currentSource &&
-            (!preview.markdown ||
-              !preview.file ||
-              currentSource.format === 'markdown')
+            (preview.markdown && (readingMarkdown || readingBody)) ||
+            (preview.text &&
+              currentSource &&
+              (!preview.markdown ||
+                !preview.file ||
+                currentSource.format === 'markdown'))
           "
-          :key="preview.text"
-          :initial-markdown="readingBody"
+          :key="readingMarkdown || readingBody"
+          :initial-markdown="readingMarkdown || readingBody"
           label="资料内容"
           readonly
-          @link="emit('original', $event)"
-        >
-          <template #fallback>
-            <MarkdownContent
-              :source="readingBody"
-              document-emphasis
-              hide-webpage-action
-              @link="emit('original', $event)"
-            />
-          </template>
-        </AppRichTextEditor>
-        <MarkdownContent
-          v-else-if="preview.markdown && (readingMarkdown || readingBody)"
-          :source="readingMarkdown || readingBody"
-          document-emphasis
           @link="emit('original', $event)"
         />
         <text v-else-if="readingBody" class="knowledge-body">{{
@@ -664,10 +669,11 @@ watch(
 
     <template
       v-if="
-        error ||
-        (notice && !editingSource) ||
-        (canEditSource && !editingSource) ||
-        notePage
+        !waitingForBody &&
+        (error ||
+          (notice && !editingSource) ||
+          (canEditSource && !editingSource) ||
+          notePage)
       "
       #footer
     >
@@ -757,6 +763,19 @@ watch(
 .knowledge-preview:not(.knowledge-note-dialog) :deep(.app-form-dialog-footer) {
   padding-inline: var(--knowledge-preview-inset);
 }
+.knowledge-preview-waiting {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding-inline: var(--knowledge-preview-inset);
+  text-align: center;
+}
+.knowledge-preview-waiting > button {
+  margin: 0;
+}
 .note-heading {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(100px, 26%);
@@ -822,34 +841,7 @@ watch(
   display: flex;
   flex-direction: column;
   height: 100%;
-  --rich-text-body-max-height: none;
-}
-.knowledge-source-edit .knowledge-detail-content > .knowledge-form {
-  display: flex;
-  flex: 1 0 0;
-  flex-direction: column;
-}
-.knowledge-source-edit :deep(.knowledge-capture-body) {
-  display: flex;
-  flex: 1 0 0;
-  flex-direction: column;
-}
-.knowledge-source-edit
-  .knowledge-detail-content
-  :deep(.knowledge-capture-editor) {
-  --source-editor-inset: 12px;
-  padding-inline: 0;
-}
-.knowledge-source-edit :deep(.rich-text-toolbar),
-.knowledge-source-edit :deep(.tiptap),
-.knowledge-source-edit :deep(.rich-text-fallback) {
-  box-sizing: border-box;
-  padding-inline: var(--source-editor-inset);
-}
-.knowledge-source-edit :deep(.rich-text-body) {
-  /* 长文在正文区内滚动，不把日期和保存按钮挤出弹窗。 */
-  contain: size;
-  min-height: var(--rich-text-body-min-height);
+  --knowledge-capture-inset: var(--knowledge-preview-inset);
 }
 .knowledge-note-dialog :deep(.app-form-dialog-heading) {
   position: relative;
@@ -867,6 +859,7 @@ watch(
 }
 .knowledge-note-dialog:not(.knowledge-preview-reading)
   .knowledge-detail-content.note-content {
+  --rich-text-padding-inline: var(--knowledge-preview-inset);
   height: 100%;
   padding: 0;
 }
@@ -878,9 +871,6 @@ watch(
   flex: 0 0 auto;
   padding-inline: var(--knowledge-preview-inset);
 }
-.knowledge-source-edit :deep(.source-editor-attachments) {
-  padding-inline: var(--source-editor-inset);
-}
 .knowledge-note-dialog .note-content,
 .knowledge-preview-reading .knowledge-detail-content {
   --rich-text-body-max-height: none;
@@ -890,20 +880,17 @@ watch(
 }
 .knowledge-preview-reading
   .knowledge-detail-content
-  :deep(:is(.markdown-html, .tiptap) > :is(h1, h2, h3, h4, h5, h6)) {
+  :deep(.markdown-html > :is(h1, h2, h3, h4, h5, h6)) {
   margin-block: 1em 0.45em;
-}
-.knowledge-preview-reading .knowledge-detail-content :deep(.tiptap > p) {
-  margin-block: 0.6em;
 }
 .knowledge-preview-reading
   .knowledge-detail-content
-  :deep(:is(.markdown-html, .tiptap) > :first-child) {
+  :deep(.markdown-html > :first-child) {
   margin-block-start: 0;
 }
 .knowledge-preview-reading
   .knowledge-detail-content
-  :deep(:is(.markdown-html, .tiptap) > :last-child) {
+  :deep(.markdown-html > :last-child) {
   margin-block-end: 0;
 }
 .knowledge-page.knowledge-detail-content,

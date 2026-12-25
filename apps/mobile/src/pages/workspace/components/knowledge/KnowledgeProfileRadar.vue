@@ -5,7 +5,7 @@ import { RadarChart } from 'echarts/charts'
 import { RadarComponent } from 'echarts/components'
 import { SVGRenderer } from 'echarts/renderers'
 import { useTheme } from '@/composables/useTheme'
-import MarkdownContent from '@/components/MarkdownContent.vue'
+import RichTextPreview from '@/components/RichTextPreview.vue'
 import type {
   KnowledgeAnalysis,
   KnowledgeSource,
@@ -108,12 +108,10 @@ const chartImage = computed(() => {
     <template v-for="item in dimensions" :key="item.name">
       <view v-if="item.count" class="profile-observation">
         <text class="knowledge-subtitle">{{ item.name }}</text>
-        <MarkdownContent
+        <RichTextPreview
           class="profile-description"
           :source="item.description"
-          document-emphasis
           compact
-          hide-webpage-action
           @link="emit('link', $event)"
         />
         <button

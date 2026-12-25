@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import AppInput from '@/components/AppInput.vue'
-import MarkdownContent from '@/components/MarkdownContent.vue'
+import RichTextPreview from '@/components/RichTextPreview.vue'
 import type { KnowledgeProfileChat } from '@coder/protocol/personalKnowledge'
 
 const props = defineProps<{
@@ -49,13 +49,10 @@ defineExpose({ clearQuestion })
         <text v-if="entry.role === 'user'" class="knowledge-body">{{
           entry.text
         }}</text>
-        <MarkdownContent
+        <RichTextPreview
           v-else
           :source="entry.text"
-          document-emphasis
           compact
-          reply-layout
-          hide-webpage-action
           @link="emit('link', $event)"
         />
       </view>

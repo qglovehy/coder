@@ -66,7 +66,7 @@ function onKeydown(event: KeyboardEvent) {
     )
   const editor =
     candidates.find(({ element }) =>
-      element.parentElement?.contains(document.activeElement),
+      element.contains(document.activeElement),
     ) ?? candidates[0]
 
   if (!editor) {

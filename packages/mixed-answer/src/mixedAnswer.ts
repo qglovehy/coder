@@ -104,7 +104,7 @@ export type MixedProgressStep = {
 export type MixedAnswerBlock = Block &
   (
     | TabBlock
-    | { type: 'steps'; items: string[] }
+    | { type: 'steps'; items: string[]; start?: number }
     | { type: 'list'; items: string[] }
     | { type: 'link'; label: string; url: string }
     | { type: 'quote'; text: string; attribution: string | null }
@@ -294,6 +294,14 @@ function validBlock(value: unknown): value is MixedAnswerBlock {
     case 'markdown':
       return content(value.text, 10000)
     case 'steps':
+      return (
+        texts(value.items, 30, 1200) &&
+        (value.start === undefined ||
+          (typeof value.start === 'number' &&
+            Number.isInteger(value.start) &&
+            value.start >= 0 &&
+            value.start <= 999_999_999))
+      )
     case 'list':
       return texts(value.items, 30, 1200)
     case 'link':
@@ -1020,6 +1028,13 @@ function cleanBlock(
       }
       break
     case 'steps':
+      checked = {
+        ...base,
+        type: block.type,
+        items: block.items.map(clean),
+        ...(block.start !== undefined && { start: block.start }),
+      }
+      break
     case 'list':
       checked = { ...base, type: block.type, items: block.items.map(clean) }
       break

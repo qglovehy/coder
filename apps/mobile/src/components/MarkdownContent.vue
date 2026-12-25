@@ -2,6 +2,7 @@
 import { computed, shallowRef } from 'vue'
 import { markdownWebLinks } from '@/services/markdown'
 import { useTheme } from '@/composables/useTheme'
+import type { RichTextImage } from './richTextEditor'
 // #ifndef H5
 import { onBeforeUnmount } from 'vue'
 import MpHtml from 'mp-html/dist/uni-app/components/mp-html/mp-html.vue'
@@ -25,8 +26,11 @@ const props = defineProps<{
   format?: 'markdown' | 'html'
   streaming?: boolean
   remoteImages?: boolean
+  images?: Readonly<Record<string, RichTextImage>>
+  previewImages?: boolean
   hideWebpageAction?: boolean
   documentEmphasis?: boolean
+  documentLists?: boolean
   replyLayout?: boolean
   compact?: boolean
 }>()
@@ -47,6 +51,8 @@ function markImageFailed(source: string) {
 }
 
 // #ifndef H5
+const plainLists = computed(() => props.replyLayout || props.documentLists)
+
 /** Handle failures from the native Markdown image renderer.
  * @param event The node type and attributes reported by mp-html.
  */
@@ -69,9 +75,11 @@ const nativeRender = computed(() => {
       : renderMarkdown(props.source, theme.value('--neutral-dd'), {
           streaming: props.streaming,
           remoteImages: props.remoteImages,
+          images: props.images,
+          previewImages: props.previewImages,
           documentEmphasis: props.documentEmphasis,
           failedImageUrls: failedImageUrls.value,
-          unorderedItemStyle: props.replyLayout ? undefined : listItemStyle,
+          unorderedItemStyle: plainLists.value ? undefined : listItemStyle,
           flowcharts,
         })
 
@@ -162,13 +170,15 @@ const tagStyle = computed(() => ({
     'font-family:ui-monospace,Consolas,monospace;padding:2px 5px;background:' +
     theme.value('--neutral-27') +
     ';border-radius:var(--radius-4);font-size:0.9em;font-weight:400',
-  ul: props.replyLayout
+  ul: plainLists.value
     ? 'margin:0 0 10px;padding-left:1.45em;list-style-type:disc'
     : 'margin:0 0 14px;padding:0;list-style-type:none',
   ol: props.replyLayout
     ? 'margin:0 0 10px;padding-left:1.45em'
-    : 'padding-left:22px',
-  li: props.replyLayout ? 'margin:0 0 4px' : '',
+    : props.documentLists
+      ? 'margin:0 0 10px;padding-left:2.15em'
+      : 'padding-left:22px',
+  li: plainLists.value ? 'margin:0 0 4px' : '',
   table: 'width:100%;border-collapse:collapse;font-size:13px;line-height:1.5',
   td:
     'min-width:84px;padding:8px;text-align:left;border-bottom:1px solid ' +
@@ -296,7 +306,10 @@ function readWebPage() {
       :format="format"
       :streaming="streaming"
       :remote-images="remoteImages"
+      :images="images"
+      :preview-images="previewImages"
       :document-emphasis="documentEmphasis"
+      :document-lists="documentLists"
       :reply-layout="replyLayout"
       :failed-image-urls="failedImageUrls"
       :theme="theme.name.value"
@@ -329,7 +342,7 @@ function readWebPage() {
       :tag-style="tagStyle"
       container-style="font-family:sans-serif;font-weight:400;font-synthesis:weight"
       :copy-link="false"
-      :preview-img="false"
+      :preview-img="!!previewImages"
       :set-title="false"
       scroll-table
       :lazy-load="nativeLazyImages"

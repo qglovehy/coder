@@ -1,5 +1,5 @@
 <script setup lang="ts">
-withDefaults(defineProps<{ items: string[]; ordered?: boolean; start?: number }>(), {
+withDefaults(defineProps<{ items: string[]; ordered?: boolean; start?: number; nested?: boolean }>(), {
   ordered: false,
   start: 1,
 })
@@ -11,6 +11,7 @@ withDefaults(defineProps<{ items: string[]; ordered?: boolean; start?: number }>
     :is="ordered ? 'ol' : 'ul'"
     :start="ordered ? start : undefined"
     class="app-list app-list-web"
+    :class="{ 'app-list-nested': nested }"
     role="list"
   >
     <li v-for="(item, index) in items" :key="index" class="app-list-item">
@@ -23,7 +24,7 @@ withDefaults(defineProps<{ items: string[]; ordered?: boolean; start?: number }>
   </component>
   <!-- #endif -->
   <!-- #ifndef H5 -->
-  <view class="app-list app-list-native" role="list">
+  <view class="app-list app-list-native" :class="{ 'app-list-nested': nested }" role="list">
     <view
       v-for="(item, index) in items"
       :key="index"
@@ -92,5 +93,30 @@ withDefaults(defineProps<{ items: string[]; ordered?: boolean; start?: number }>
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   line-height: 1;
+}
+
+.app-list-nested {
+  padding-inline: 10px 0;
+  border: 0;
+  border-inline-start: 2px solid var(--neutral-77);
+  border-radius: 0;
+  background: transparent;
+}
+.app-list-nested > .app-list-item {
+  gap: 6px;
+  padding-block: 3px;
+  border: 0;
+}
+.app-list-nested > .app-list-item > :is(.app-list-symbol, .app-list-number) {
+  min-width: 16px;
+  background: transparent;
+  color: var(--neutral-bb);
+}
+.app-list-nested > .app-list-item > .app-list-symbol::before {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--neutral-aa);
+  transform: none;
 }
 </style>

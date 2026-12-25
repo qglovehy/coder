@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import MarkdownContent from '@/components/MarkdownContent.vue'
+import RichTextPreview from '@/components/RichTextPreview.vue'
 import {
   knowledgeCategories,
   type KnowledgeFinding,
@@ -23,11 +23,9 @@ const emit = defineEmits<{ source: [id: string]; link: [url: string] }>()
     <text class="knowledge-subtitle">{{
       knowledgeCategories[finding.category]
     }}</text>
-    <MarkdownContent
+    <RichTextPreview
       :source="finding.markdown"
-      document-emphasis
       compact
-      hide-webpage-action
       @link="emit('link', $event)"
     />
     <view class="knowledge-actions">

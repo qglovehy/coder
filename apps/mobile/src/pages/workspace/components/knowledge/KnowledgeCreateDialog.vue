@@ -83,6 +83,7 @@ const { articleFile } = useWebPage()
   --app-form-dialog-body-flex: 1;
   --app-form-dialog-body-padding: 0;
   --app-form-dialog-gap: 12px;
+  --knowledge-capture-inset: clamp(16px, 4vw, 20px);
 }
 .knowledge-create-content.knowledge-page {
   display: flex;
@@ -91,7 +92,7 @@ const { articleFile } = useWebPage()
   width: 100%;
   min-height: 0;
   margin: 0;
-  padding: 0 20px;
+  padding: 0 var(--knowledge-capture-inset);
 }
 .knowledge-create-content > .error-text {
   flex: none;

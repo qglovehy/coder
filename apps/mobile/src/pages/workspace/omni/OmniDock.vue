@@ -43,7 +43,6 @@ interface DockProps {
   newAssistantDisabled: boolean
   toolsDisabled: boolean
   mcpDisabled: boolean
-  schedulesDisabled: boolean
   knowledgeOpen: boolean
   knowledgeScopeEnabled: boolean
   speechDisabled: boolean
@@ -245,7 +244,7 @@ const actions = computed(() => [
     id: 'task-schedules',
     label: '定时任务',
     icon: 'calendar',
-    disabled: props.schedulesDisabled,
+    disabled: false,
   },
   {
     id: 'features',

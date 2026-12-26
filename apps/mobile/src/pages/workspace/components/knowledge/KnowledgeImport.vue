@@ -403,6 +403,7 @@ defineExpose({ reset, title, url })
           <AppSelect
             :model-value="selectedCategory"
             label="选择分类"
+            floating
             :options="options"
             :disabled="busy || reading"
             @update:model-value="chooseCategory"
@@ -549,6 +550,7 @@ defineExpose({ reset, title, url })
           v-if="canChangeCategory || (!source && categoryInFooter)"
           :model-value="selectedCategory"
           label="选择分类"
+          positioning="fixed"
           placement="above"
           floating
           :options="options"

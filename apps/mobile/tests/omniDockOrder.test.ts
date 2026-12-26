@@ -150,7 +150,6 @@ function fixture(
         newAssistantDisabled: false,
         toolsDisabled: false,
         mcpDisabled: false,
-        schedulesDisabled: false,
         knowledgeOpen: false,
         knowledgeScopeEnabled: false,
         speechDisabled: false,

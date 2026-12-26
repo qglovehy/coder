@@ -33,7 +33,6 @@ import ComputerMemory from './components/memory/ComputerMemory.vue'
 import ComputerResourceDetails from './components/memory/ComputerResourceDetails.vue'
 import DesktopNetworkStatus from './components/memory/DesktopNetworkStatus.vue'
 import { memorySize, networkRateLabels } from './components/memory/computerResourceLabels'
-import { isDesktopWorkspace } from '@/services/platform'
 import { useComputerTemperature } from '@/composables/useComputerTemperature'
 import { useComputerMemory } from '@/composables/useComputerMemory'
 import { useCliUpdates } from '@/composables/useCliUpdates'
@@ -560,7 +559,7 @@ const resourceMonitorEnabled = computed(
 const computerBattery = useComputerBattery(() => resourceMonitorEnabled.value === true)
 const computerTemperature = useComputerTemperature(() => resourceMonitorEnabled.value === true)
 const desktopNetworkVisible = computed(
-  () => width.value > 600 && resourceMonitorEnabled.value && isDesktopWorkspace(),
+  () => width.value > 600 && resourceMonitorEnabled.value,
 )
 const desktopNetworkRates = computed(() => {
   const snapshot = computerMemory.snapshot.value
@@ -837,6 +836,18 @@ const mcpOutlet = ref<InstanceType<typeof PluginOutlet> | null>(null)
 const taskSchedules = ref<InstanceType<typeof TaskSchedules> | null>(null)
 const schedulesOpen = ref(false)
 const collapsedFeaturesOpen = ref(false)
+const collapsedFeaturesPosition = usePopoverPosition(
+  collapsedFeaturesOpen,
+  220,
+  'below',
+  320,
+)
+
+useOutsideDismiss(
+  collapsedFeaturesOpen,
+  '.collapsed-feature-menu, .collapsed-features-trigger',
+  false,
+)
 const mcpPluginId = 'mcp-connector'
 
 /** 切换 CLI 前收起旧浮层，随后在当前连接中恢复目标配置。
@@ -3027,8 +3038,22 @@ async function insertFeaturePrompt(prompt: string, id: string) {
 /** 从收起的功能打开独立面板。
  * @param entry 选中的功能。
  */
-function openCollapsedFeature(entry: 'mcp' | 'schedules' | 'features') {
+function openCollapsedFeature(
+  entry: 'mcp' | 'schedules' | 'features' | 'tools' | 'settings',
+) {
   collapsedFeaturesOpen.value = false
+
+  if (entry === 'tools') {
+    pluginOutlet.value?.toggle()
+
+    return
+  }
+
+  if (entry === 'settings') {
+    toggleSettings()
+
+    return
+  }
 
   if (entry === 'features') {
     showOmniFloatingPanel('features')
@@ -3978,6 +4003,11 @@ async function resetUsage() {
           >
         </view>
 
+        <DesktopNetworkStatus
+          v-if="desktopNetworkVisible"
+          :traffic="desktopNetworkRates"
+          @open="resourceDetailsSection = 'network'"
+        />
         <view class="header-actions">
           <button
             class="icon-button omni-mode-entry"
@@ -4062,7 +4092,7 @@ async function resetUsage() {
 
           <view class="header-tool-actions">
             <button
-              v-if="workspace.supports('plugins')"
+              v-if="mode === 'compact' && workspace.supports('plugins')"
               hover-class="none"
               class="icon-button plugins-trigger"
               aria-label="打开工具抽屉"
@@ -4076,18 +4106,21 @@ async function resetUsage() {
             </button>
 
             <button
+              :id="collapsedFeaturesPosition.anchorId"
               hover-class="none"
-              class="icon-button"
+              class="icon-button collapsed-features-trigger"
               aria-label="收起的功能"
-              aria-haspopup="dialog"
+              aria-haspopup="true"
+              aria-controls="collapsed-feature-menu"
               :aria-expanded="collapsedFeaturesOpen"
               data-tooltip="收起的功能"
-              @click="collapsedFeaturesOpen = true"
+              @click="collapsedFeaturesOpen = !collapsedFeaturesOpen"
             >
-              <AppIcon name="menu" :size="18" />
+              <AppIcon name="menu" :size="18" svg />
             </button>
 
             <button
+              v-if="mode === 'compact'"
               hover-class="none"
               class="icon-button settings-trigger"
               aria-label="打开设置"
@@ -4690,7 +4723,6 @@ async function resetUsage() {
         :new-assistant-disabled="omniNewAssistantUnavailable"
         :tools-disabled="!pluginOutlet || pluginOutlet.busy"
         :mcp-disabled="!mcpOutlet || mcpOutlet.busy"
-        :schedules-disabled="!workspace.supports(taskSchedulesCapability)"
         :knowledge-open="omniKnowledgeOpen"
         :knowledge-scope-enabled="
           connected &&
@@ -4931,7 +4963,10 @@ async function resetUsage() {
 
     <TaskSchedules
       ref="taskSchedules"
-      :open="schedulesOpen && workspace.supports(taskSchedulesCapability)"
+      :open="schedulesOpen"
+      :available="
+        workspace.cliCapabilities.value.includes(taskSchedulesCapability)
+      "
       :connected="connected && !connecting"
       :agent-key="preferences.agentContext"
       :blocked-provider="omniNeedsAccess ? preferences.cliProvider : undefined"
@@ -4941,34 +4976,58 @@ async function resetUsage() {
       @open-run="openScheduledRun"
     />
 
-    <AppFormDialog
-      :visible="collapsedFeaturesOpen && !omniActive"
-      title="收起的功能"
-      @close="collapsedFeaturesOpen = false"
-    >
-      <view class="collapsed-feature-actions">
-        <button
-          class="workspace-surface-control"
-          :disabled="!mcpOutlet || mcpOutlet.busy"
-          @click="openCollapsedFeature('mcp')"
-        >
-          <AppIcon name="link" :size="18" /> MCP 连接
-        </button>
-        <button
-          class="workspace-surface-control"
-          @click="openCollapsedFeature('features')"
-        >
-          <AppIcon name="file" :size="18" /> 功能清单
-        </button>
-        <button
-          class="workspace-surface-control"
-          :disabled="!workspace.supports(taskSchedulesCapability)"
-          @click="openCollapsedFeature('schedules')"
-        >
-          <AppIcon name="calendar" :size="18" /> 定时任务
-        </button>
+    <template v-if="collapsedFeaturesOpen && !omniActive">
+      <view
+        class="collapsed-feature-dismiss"
+        aria-hidden="true"
+        @click.stop="collapsedFeaturesOpen = false"
+      />
+      <view
+        id="collapsed-feature-menu"
+        class="collapsed-feature-menu workspace-surface"
+        :style="{ ...collapsedFeaturesPosition.style.value, zIndex: '110' }"
+        role="region"
+        aria-label="收起的功能"
+        @click.stop
+      >
+        <view class="collapsed-feature-actions">
+          <button
+            v-if="mode !== 'compact' && workspace.supports('plugins')"
+            class="workspace-surface-control"
+            :disabled="!pluginOutlet || pluginOutlet.busy"
+            @click="openCollapsedFeature('tools')"
+          >
+            <AppIcon name="plugin" :size="18" svg /> 工具
+          </button>
+          <button
+            v-if="mode !== 'compact'"
+            class="workspace-surface-control"
+            @click="openCollapsedFeature('settings')"
+          >
+            <AppIcon name="settings" :size="18" svg /> 设置
+          </button>
+          <button
+            class="workspace-surface-control"
+            :disabled="!mcpOutlet || mcpOutlet.busy"
+            @click="openCollapsedFeature('mcp')"
+          >
+            <AppIcon name="link" :size="18" svg /> MCP 连接
+          </button>
+          <button
+            class="workspace-surface-control"
+            @click="openCollapsedFeature('features')"
+          >
+            <AppIcon name="file" :size="18" svg /> 功能清单
+          </button>
+          <button
+            class="workspace-surface-control"
+            @click="openCollapsedFeature('schedules')"
+          >
+            <AppIcon name="calendar" :size="18" svg /> 定时任务
+          </button>
+        </view>
       </view>
-    </AppFormDialog>
+    </template>
 
     <view
       v-if="!omniActive && omniFeaturesOpen"
@@ -5334,6 +5393,21 @@ async function resetUsage() {
   align-items: center;
   flex-shrink: 0;
   gap: inherit;
+}
+.collapsed-feature-dismiss {
+  position: fixed;
+  inset: 0;
+  z-index: 109;
+}
+.collapsed-feature-menu {
+  z-index: 110;
+  padding: 8px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  border: 1px solid var(--neutral-38);
+  border-radius: var(--radius-12);
+  background: var(--surface-panel);
+  box-shadow: 0 8px 28px var(--neutral-18);
 }
 .collapsed-feature-actions {
   display: grid;

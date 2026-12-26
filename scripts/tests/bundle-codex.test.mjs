@@ -27,26 +27,23 @@ test('内置跨平台 Codex 使用固定版本平台包，保留辅助文件和�
   const packed = []
   const requests = []
 
-  const result = await bundleCodex(destination, targets, {
+  const options = {
+    cacheDirectory: join(root, 'cache'),
     version: '0.177.1',
     /** 返回指定版本的官方声明测试样本。
      * @param url 官方声明地址。
-     * @param options GitHub API 的原文请求参数。
      */
-    async request(url, options) {
+    async request(url) {
       requests.push(url)
 
       if (url.endsWith('/NOTICE')) {
-        throw new Error('ECONNRESET')
+        return { ok: false, status: 503 }
       }
 
-      if (url.startsWith('https://api.github.com/')) {
-        assert.equal(options.headers.Accept, 'application/vnd.github.raw+json')
-
-        return { ok: true, text: async () => 'upstream-NOTICE' }
+      return {
+        ok: true,
+        text: async () => 'upstream-' + new URL(url).pathname.split('/').at(-1),
       }
-
-      return { ok: true, text: async () => 'upstream-' + url.split('/').at(-1) }
     },
     /** 模拟执行 Codex 安装命令。
      * @param command 待执行的程序。
@@ -112,7 +109,8 @@ test('内置跨平台 Codex 使用固定版本平台包，保留辅助文件和�
         'package',
       ])
     },
-  })
+  }
+  const result = await bundleCodex(destination, targets, options)
 
   assert.deepEqual(packed, targets)
 
@@ -154,9 +152,13 @@ test('内置跨平台 Codex 使用固定版本平台包，保留辅助文件和�
 
     assert.ok(!readdirSync(join(legal, 'package')).includes('README.md'))
 
+    const sources = JSON.parse(readFileSync(join(legal, 'SOURCE.json'), 'utf8'))
+
+    assert.equal(sources.package, '@openai/codex@0.177.1-' + target)
+
     assert.equal(
-      JSON.parse(readFileSync(join(legal, 'SOURCE.json'), 'utf8')).package,
-      '@openai/codex@0.177.1-' + target,
+      sources.notice,
+      'https://api.github.com/repos/openai/codex/contents/NOTICE?ref=rust-v0.177.1',
     )
 
     assert.equal(
@@ -197,6 +199,50 @@ test('内置跨平台 Codex 使用固定版本平台包，保留辅助文件和�
       (name) => !name.includes('.npm-'),
     ),
   )
+
+  const offline = join(root, 'offline')
+  const cached = await bundleCodex(offline, targets, {
+    ...options,
+    execute: () => assert.fail('复用缓存时不应调用 npm 或 tar'),
+    request: () => assert.fail('复用缓存时不应下载许可证'),
+  })
+
+  assert.deepEqual(cached, result)
+
+  for (const target of targets) {
+    assert.equal(
+      readFileSync(join(offline, cached.binaries[target]), 'utf8'),
+      target,
+    )
+
+    assert.equal(
+      readFileSync(
+        join(offline, 'third-party/codex', target, 'NOTICE'),
+        'utf8',
+      ),
+      'upstream-NOTICE',
+    )
+  }
+
+  const target = targets[0]
+  const cachedNotice = join(
+    root,
+    'cache',
+    options.version + '-' + target,
+    'third-party/codex',
+    target,
+    'NOTICE',
+  )
+
+  writeFileSync(cachedNotice, 'damaged')
+
+  packed.length = 0
+
+  await bundleCodex(join(root, 'repaired'), [target], options)
+
+  assert.deepEqual(packed, [target])
+
+  assert.equal(readFileSync(cachedNotice, 'utf8'), 'upstream-NOTICE')
 })
 
 for (const failure of ['http', 'empty', 'network']) {
@@ -207,6 +253,7 @@ for (const failure of ['http', 'empty', 'network']) {
 
     await assert.rejects(
       bundleCodex(root, ['linux-x64'], {
+        cacheDirectory: join(root, 'cache'),
         version: '0.177.1',
         /** 模拟官方声明下载失败。
          * @param url 声明地址。
@@ -265,6 +312,7 @@ test('目标包下载失败时保留平台与版本信息并清理临时目录',
 
   await assert.rejects(
     bundleCodex(root, ['linux-x64'], {
+      cacheDirectory: join(root, 'cache'),
       version: '0.177.1',
       /** 模拟执行 Codex 安装命令。 */
       async execute() {

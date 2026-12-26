@@ -27,14 +27,18 @@ import type {
 } from '@coder/protocol/taskSchedule'
 import { identifier } from './assistant/useAssistant'
 
-const props = defineProps<{
-  open: boolean
-  connected: boolean
-  agentKey: string
-  effect: WorkspaceEffect
-  blockedProvider?: CliProvider
-  request: (action: string, input?: unknown) => Promise<unknown>
-}>()
+const props = withDefaults(
+  defineProps<{
+    open: boolean
+    available?: boolean
+    connected: boolean
+    agentKey: string
+    effect: WorkspaceEffect
+    blockedProvider?: CliProvider
+    request: (action: string, input?: unknown) => Promise<unknown>
+  }>(),
+  { available: true, blockedProvider: undefined },
+)
 const emit = defineEmits<{ close: []; openRun: [threadId: string] }>()
 const list = ref<TaskScheduleList>()
 const busy = ref(false)
@@ -120,7 +124,7 @@ function clearDraft() {
 
 /** 读取当前电脑的任务，连接切换后忽略旧结果。 */
 async function refresh() {
-  if (!props.open || !props.connected || busy.value) {
+  if (!props.open || !props.connected || !props.available || busy.value) {
     return
   }
   const current = generation
@@ -146,7 +150,7 @@ async function refresh() {
 }
 
 watch(
-  () => [props.open, props.connected, props.agentKey] as const,
+  () => [props.open, props.connected, props.agentKey, props.available] as const,
   (current, previous, cleanup) => {
     generation++
 
@@ -162,7 +166,8 @@ watch(
       !previous ||
       !current[0] ||
       current[0] !== previous[0] ||
-      current[2] !== previous[2]
+      current[2] !== previous[2] ||
+      current[3] !== previous[3]
     ) {
       clearDraft()
 
@@ -177,7 +182,7 @@ watch(
       error.value = ''
     }
 
-    if (!props.open || !props.connected) {
+    if (!props.open || !props.connected || !props.available) {
       prepared.value = undefined
 
       return
@@ -244,7 +249,7 @@ function addDate() {
  * @param input 服务端验证的参数。
  */
 async function submit(action: string, input: object | (() => Promise<object>)) {
-  if (busy.value || !props.connected) {
+  if (busy.value || !props.connected || !props.available) {
     return
   }
   const current = generation
@@ -549,7 +554,12 @@ defineExpose({ close })
   >
     <view class="schedule-panel">
       <text class="schedule-note">电脑端在小 R 工作目录执行</text>
-      <text v-if="!connected" role="status">电脑未连接</text>
+      <text v-if="!connected" role="status"
+        >电脑未连接，请先连接电脑后使用定时任务。</text
+      >
+      <text v-else-if="!available" role="status"
+        >电脑端暂不支持定时任务或模块未启动，请更新并重启电脑端；仍不可用时，请检查电脑端日志。</text
+      >
       <text v-if="error && !deleting" class="schedule-error" role="alert">{{
         error
       }}</text>
@@ -694,7 +704,9 @@ defineExpose({ close })
             刷新
           </button>
         </view>
-        <text v-if="!list && !error" role="status">正在读取任务…</text>
+        <text v-if="connected && available && !list && !error" role="status"
+          >正在读取任务…</text
+        >
         <text v-else-if="list && !list.tasks.length" class="schedule-note"
           >暂无定时任务</text
         >

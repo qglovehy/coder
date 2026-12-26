@@ -694,18 +694,21 @@
 
 .knowledge-profile-layout {
   box-sizing: border-box;
-  container-type: inline-size;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   width: min(100%, 1340px);
   margin-inline: auto;
 }
 .knowledge-profile-layout > .knowledge-page {
+  flex: 1 1 520px;
   width: 100%;
   min-width: 0;
   align-content: start;
 }
 .knowledge-profile-layout > .profile-radar {
+  flex: 1 1 285px;
+  max-width: 370px;
   align-self: start;
   display: grid;
   gap: 8px;
@@ -726,17 +729,4 @@
   aspect-ratio: 360 / 290;
   height: auto;
   justify-self: center;
-}
-
-@container (min-width: 870px) {
-  .knowledge-profile-layout > .knowledge-page {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .knowledge-profile-layout > .profile-radar {
-    grid-column: 2;
-    grid-row: 1;
-    width: clamp(285px, 28cqw, 370px);
-    margin: 94px 32px 32px 0;
-  }
 }

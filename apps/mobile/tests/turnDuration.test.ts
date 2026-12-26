@@ -198,6 +198,9 @@ test('小R从思考到项目执行持续累计，等待确认、审批和失败�
         promptChoices: [],
         promptDisabled: false,
         client: {
+          owner: ref(0),
+          context: ref(null),
+          compacting: ref(false),
           state,
           uploading: ref(false),
           saving: ref(false),

@@ -42,6 +42,8 @@ interface DockProps {
   showNewAssistant: boolean
   newAssistantDisabled: boolean
   toolsDisabled: boolean
+  mcpDisabled: boolean
+  schedulesDisabled: boolean
   knowledgeOpen: boolean
   knowledgeScopeEnabled: boolean
   speechDisabled: boolean
@@ -101,6 +103,8 @@ const emit = defineEmits<{
   project: [id: string]
   reloadProjects: []
   tools: []
+  mcp: []
+  schedules: []
   knowledge: []
   speech: []
   compact: []
@@ -189,6 +193,7 @@ const actions = computed(() => [
   },
   { id: 'directory', label: '工作目录', icon: 'folder', disabled: false },
   { id: 'tools', label: '工具', icon: 'plugin', disabled: props.toolsDisabled },
+  { id: 'mcp', label: 'MCP 连接', icon: 'link', disabled: props.mcpDisabled },
   {
     id: 'knowledge',
     label: '知识库',
@@ -236,6 +241,12 @@ const actions = computed(() => [
       (props.panelPins.history ? ' · 双击取消固定' : ' · 双击固定'),
   },
   { id: 'settings', label: '打开设置', icon: 'settings', disabled: false },
+  {
+    id: 'task-schedules',
+    label: '定时任务',
+    icon: 'calendar',
+    disabled: props.schedulesDisabled,
+  },
   {
     id: 'features',
     label: '功能清单',
@@ -558,6 +569,14 @@ function activate(
 
   if (id === 'tools') {
     emit('tools')
+  }
+
+  if (id === 'mcp') {
+    emit('mcp')
+  }
+
+  if (id === 'task-schedules') {
+    emit('schedules')
   }
 
   if (id === 'knowledge') {

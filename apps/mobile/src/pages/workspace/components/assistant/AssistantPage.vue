@@ -4,6 +4,7 @@ import { computed, ref, watch, nextTick } from 'vue'
 import { getCurrentInstance, onBeforeUnmount, onUpdated } from 'vue'
 // #endif
 import TurnDuration from '../chat/TurnDuration.vue'
+import ExecutionSource from '../chat/ExecutionSource.vue'
 import { formatLocalDateTime } from '@/services/timeFormat'
 import ComposerBar from '../composer/ComposerBar.vue'
 import PermissionControl from '../composer/PermissionControl.vue'
@@ -13,6 +14,7 @@ import {
 } from '@/services/modelSettings'
 import { showAssistantFeatureCard } from '@/services/assistantTaskCard'
 import { assistantTurnTiming } from '@/services/turnDuration'
+import { taskModelSource } from '@/services/taskModelPicker'
 import type { ApiConnection } from '@coder/protocol/apiConnections'
 import { usePreferencesStore } from '@/store/preferences'
 import AppIcon from '@/components/AppIcon.vue'
@@ -537,16 +539,22 @@ const format = formatLocalDateTime
                   <text selectable>{{ guidance }}</text>
                 </view>
                 <view class="row byline">
-                  <AssistantMark class="small" :avatar="avatarImage" />
-                  <text class="assistant-name">{{ displayName }}</text>
-                  <text class="muted">{{ format(turn.startedAt) }}</text>
-                  <TurnDuration
-                    v-if="
-                      turn.completedAt ||
-                      (!turn.reply && !turn.error) ||
-                      turn.feature?.task
-                    "
-                    :turn="assistantTurnTiming(turn)"
+                  <view class="row byline-meta">
+                    <AssistantMark class="small" :avatar="avatarImage" />
+                    <text class="assistant-name">{{ displayName }}</text>
+                    <text class="muted">{{ format(turn.startedAt) }}</text>
+                    <TurnDuration
+                      v-if="
+                        turn.completedAt ||
+                        (!turn.reply && !turn.error) ||
+                        turn.feature?.task
+                      "
+                      :turn="assistantTurnTiming(turn)"
+                    />
+                  </view>
+                  <ExecutionSource
+                    :provider="taskModelSource(turn.model.id)"
+                    :connections="connections"
                   />
                 </view>
                 <text v-if="turn.compacted" class="muted"
@@ -950,10 +958,13 @@ const format = formatLocalDateTime
   font-size: 17px;
 }
 .turn .byline {
-  flex-wrap: wrap;
-  row-gap: 2px;
   font-size: 13px;
   line-height: 20px;
+}
+.byline-meta {
+  min-width: 0;
+  flex-wrap: wrap;
+  row-gap: 2px;
 }
 .turn .byline .assistant-name {
   overflow-wrap: anywhere;

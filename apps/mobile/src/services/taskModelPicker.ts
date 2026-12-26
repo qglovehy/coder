@@ -24,6 +24,15 @@ export type TaskPickerModel = KnowledgeModel & {
   sourceLabel?: string
 }
 
+/** 提取小 R 和任务模型标识中保存的接入。
+ * @param id 带接入前缀的模型标识。
+ */
+export function taskModelSource(id: string) {
+  const provider = id.slice(id.startsWith('cli:') ? 4 : 0).split(':', 1)[0]
+
+  return isCliProvider(provider) ? provider : undefined
+}
+
 /** Adapt task model names for the picker without changing the model IDs.
  * @param models Text models available for the current task.
  */
@@ -32,8 +41,7 @@ export function taskPickerModels(
 ): ModelPickerOption[] {
   return models.map(({ id, label, efforts, defaultEffort, ...names }) => {
     const cli = id.startsWith('cli:')
-    const provider = id.slice(cli ? 4 : 0).split(':', 1)[0]
-    const source = isCliProvider(provider) ? provider : undefined
+    const source = taskModelSource(id)
     const separator = label.lastIndexOf(' · ')
     let displayName: string | undefined
     let sourceLabel: string | undefined

@@ -106,12 +106,14 @@ const vSmoothHeight: ObjectDirective<HTMLElement> = {
         @click="emit('select', task)"
       >
         <view class="omni-task-content">
-          <text v-if="!task.projectId" class="omni-task-kind">小R会话</text>
           <view class="omni-task-line">
-            <AppIcon v-if="task.projectId" name="folder" :size="13" />
-            <text class="omni-task-name ellipsis" :title="task.title">{{
-              task.title
-            }}</text>
+            <template v-if="task.projectId">
+              <AppIcon name="folder" :size="13" />
+              <text class="omni-task-name ellipsis" :title="task.title">{{
+                task.title
+              }}</text>
+            </template>
+            <text v-else class="omni-task-kind">小R会话</text>
             <view class="omni-task-status">
               <view
                 v-if="task.status === 'running'"
@@ -126,6 +128,12 @@ const vSmoothHeight: ObjectDirective<HTMLElement> = {
               <text>{{ statusLabels[task.status] }}</text>
             </view>
           </view>
+          <text
+            v-if="!task.projectId"
+            class="omni-task-name ellipsis"
+            :title="task.title"
+            >{{ task.title }}</text
+          >
           <view class="omni-task-preview">
             <text
               v-if="

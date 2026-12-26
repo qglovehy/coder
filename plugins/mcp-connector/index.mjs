@@ -146,7 +146,11 @@ export function createPlugin(api) {
    * @param context 宿主提供的当前会话。
    */
   function pageKey(context) {
-    return JSON.stringify([context?.projectId, context?.threadId])
+    return JSON.stringify([
+      context?.projectId,
+      context?.threadId,
+      context?.mcpDrawer === true,
+    ])
   }
 
   /** 切换页面，限制关闭会话遗留的页面记录数量。
@@ -228,6 +232,10 @@ export function createPlugin(api) {
    * @param context Current conversation.
    */
   function view(context) {
+    if (context?.resetView) {
+      pages.delete(pageKey(context))
+    }
+
     return connectionView(
       servers,
       connections,
@@ -237,6 +245,7 @@ export function createPlugin(api) {
       automationStatus,
       context?.projectName,
       context?.projects,
+      context?.mcpDrawer === true,
     )
   }
 
@@ -317,6 +326,37 @@ export function createPlugin(api) {
 
       fresh.forEach(connect)
     }
+  }
+
+  /** 返回适合放入小 R 对话的连接状态，省略配置及凭据。 */
+  function summaries() {
+    return servers.map((server) => {
+      const state = connections.get(server.id)?.state
+
+      return {
+        name: server.name,
+        status: server.enabled ? state?.status || 'connecting' : 'disabled',
+        tools:
+          state?.tools.filter(
+            ({ name }) => !server.disabledTools.includes(name),
+          ).length || 0,
+      }
+    })
+  }
+
+  /** 从自动管理操作读取可公开的连接字段。
+   * @param config 已通过连接校验的配置。
+   */
+  function withoutCredentials(config) {
+    if (
+      Object.keys(config.headers || {}).length ||
+      Object.keys(config.env || {}).length ||
+      (config.url && new URL(config.url).search)
+    ) {
+      throw new Error('请在 MCP 连接界面填写请求头、环境变量或带查询参数的地址')
+    }
+
+    return config
   }
 
   for (const server of servers) {
@@ -505,6 +545,104 @@ export function createPlugin(api) {
      * @param context 当前会话的展示上下文。
      */
     async invoke(action, input, context) {
+      if (action === 'assistant-list') {
+        return { servers: summaries() }
+      }
+
+      if (action === 'assistant-manage') {
+        const { operation, name, configuration, operationId } = input
+        const workspace = { threadId: 'assistant-mcp-management' }
+
+        if (operation === 'import') {
+          addServers(
+            importServers(configuration).map(({ name, config }) => ({
+              name,
+              config: withoutCredentials(config),
+            })),
+            operationId || randomUUID(),
+          )
+
+          return { servers: summaries() }
+        }
+        const target = servers.find((server) => server.name === name)
+
+        if (operation === 'add' || operation === 'edit') {
+          if (operation === 'edit' && !target) {
+            throw new Error('找不到指定的 MCP 服务')
+          }
+          let raw
+
+          try {
+            raw = JSON.parse(configuration)
+          } catch {
+            throw new Error('MCP 配置不是有效的 JSON')
+          }
+
+          if (!object(raw)) {
+            throw new Error('MCP 服务配置必须是 JSON 对象')
+          }
+          const previous =
+            target && operation === 'edit'
+              ? api.unseal(target.connection)
+              : undefined
+          const config = withoutCredentials(
+            connectionConfig({
+              ...previous,
+              headers: undefined,
+              env: undefined,
+              ...raw,
+            }),
+          )
+
+          if (previous && previous.type !== config.type) {
+            throw new Error('修改连接类型时请重新添加服务')
+          }
+
+          await this.invoke(
+            'save',
+            {
+              id: operation === 'edit' ? target.id : undefined,
+              name,
+              ...config,
+              args: config.args && JSON.stringify(config.args),
+              headers: undefined,
+              env: undefined,
+              _coderOperationId: operationId,
+            },
+            workspace,
+          )
+        } else {
+          if (!target) {
+            throw new Error('找不到指定的 MCP 服务')
+          }
+          const id = target.id
+
+          if (operation === 'remove') {
+            await this.invoke('remove', { id }, workspace)
+
+            await this.invoke('remove', { id, confirmed: true }, workspace)
+          } else if (operation === 'enable' || operation === 'disable') {
+            await this.invoke(
+              'toggle',
+              { id, enabled: operation === 'enable' },
+              workspace,
+            )
+          } else if (operation === 'reconnect') {
+            if (!target.enabled) {
+              throw new Error('请先启用指定的 MCP 服务')
+            }
+
+            await this.invoke('reconnect', { id }, workspace)
+          } else {
+            throw new Error('不支持的 MCP 管理操作')
+          }
+        }
+
+        pages.delete(pageKey(workspace))
+
+        return { servers: summaries() }
+      }
+
       if (action === 'home') {
         return setPage(context, { kind: 'home' })
       }
@@ -581,6 +719,10 @@ export function createPlugin(api) {
           await disconnect(previous.id)
 
           connect(next)
+
+          if (context?.mcpDrawer) {
+            return setPage(context, { kind: 'tools', id: next.id })
+          }
         } else {
           addServers(
             [{ name, config }],

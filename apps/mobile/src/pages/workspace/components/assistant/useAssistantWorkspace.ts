@@ -59,6 +59,8 @@ import {
   workspaceKnowledgeCaptureVersion,
   workspaceProjectRemoveCapability,
   workspaceProjectRemoveVersion,
+  workspaceManagementCapability,
+  workspaceManagementVersion,
   workspaceModelCapability,
   assistantWorkProject,
   workspaceVersion,
@@ -124,6 +126,10 @@ export function useAssistantWorkspace(
       return modelEnabled.value ? workspaceVersion : teamWorkspaceVersion
     }
     const capabilities = workspace.cliCapabilities.value
+
+    if (capabilities.includes(workspaceManagementCapability)) {
+      return workspaceManagementVersion
+    }
 
     if (capabilities.includes(workspaceProjectRemoveCapability)) {
       return workspaceProjectRemoveVersion
@@ -598,6 +604,7 @@ export function useAssistantWorkspace(
         },
         workspaceActions({
           active,
+          operationId: turn.id,
           threadUsageEnabled,
           workspaceQueriesEnabled,
           providerName: (provider) =>

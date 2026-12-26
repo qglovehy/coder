@@ -23,6 +23,11 @@ import {
 import { promptCategoryDescriptionLimit } from '@coder/protocol/promptLibrary'
 import { assistantWorkspaceLabel } from '@coder/protocol/assistant'
 import { settingsFeatures } from './settings'
+import { managementFeatures, workspaceManagementVersion } from './management'
+export {
+  workspaceManagementCapability,
+  workspaceManagementVersion,
+} from './management'
 import {
   isKnowledgeEntryCategory,
   knowledgeEntryCategories,
@@ -427,6 +432,7 @@ export const sessionFeatures = [
 ] as const satisfies readonly FeatureDefinition[]
 export const workspaceFeatures = [
   ...sessionFeatures,
+  ...managementFeatures,
   {
     id: 'chat.new',
     title: '新聊天',
@@ -834,6 +840,7 @@ const legacyFeatures = workspaceFeatures
       feature.id !== 'agent.list' &&
       feature.id !== 'knowledge.capture' &&
       feature.id !== 'project.remove' &&
+      !managementFeatures.some(({ id }) => id === feature.id) &&
       !sessionFeatures.some((item) => item.id === feature.id),
   )
   .map<FeatureDefinition>((feature) => {
@@ -905,6 +912,9 @@ export function workspaceFeaturesFor(
           id !== 'thread.permission' &&
           id !== 'agent.list',
       )
+      .filter(
+        ({ id }) => !managementFeatures.some((feature) => feature.id === id),
+      )
       .map(legacyStatus)
       .map((feature) => withoutToolDraft(feature, false))
   }
@@ -920,6 +930,9 @@ export function workspaceFeaturesFor(
           id !== 'thread.context' &&
           id !== 'thread.permission' &&
           id !== 'agent.list',
+      )
+      .filter(
+        ({ id }) => !managementFeatures.some((feature) => feature.id === id),
       )
       .map(legacyStatus)
       .map((feature) =>
@@ -944,12 +957,19 @@ export function workspaceFeaturesFor(
     const features = workspaceFeatures
       .filter(
         ({ id }) =>
+          version === workspaceManagementVersion ||
+          !managementFeatures.some((feature) => feature.id === id),
+      )
+      .filter(
+        ({ id }) =>
           id !== 'knowledge.capture' ||
           supportsWorkspaceKnowledgeCapture(version),
       )
       .filter(
         ({ id }) =>
-          id !== 'project.remove' || version === workspaceProjectRemoveVersion,
+          id !== 'project.remove' ||
+          version === workspaceProjectRemoveVersion ||
+          version === workspaceManagementVersion,
       )
       .filter(
         ({ id }) =>

@@ -55,6 +55,7 @@ import {
   workspaceProjectRenameCapability,
   workspaceKnowledgeCaptureCapability,
   workspaceProjectRemoveCapability,
+  workspaceManagementCapability,
 } from '../../../../packages/feature-catalog/src/workspace'
 import { KnowledgeModels } from '../services/KnowledgeModels'
 import { formatRichText } from '../services/RichTextFormat'
@@ -96,6 +97,8 @@ import { isDirectWorkspaceTask } from '../../../../packages/feature-catalog/src/
 import type { CliProvider } from '@coder/protocol/apiConnections'
 import type { ProjectRegistry } from '../project/ProjectRegistry'
 import { UnifiedWorkspace } from '../services/UnifiedWorkspace'
+import { TaskSchedules } from '../services/TaskSchedules'
+import { taskSchedulesCapability } from '@coder/protocol/taskSchedule'
 import { dirname, join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { conversationTitle } from '@coder/protocol/conversationTitle'
@@ -165,6 +168,7 @@ export class ProviderGateway extends AgentGateway {
   private administration = new DeviceAdministration()
   private speechRequests = new WeakMap<AgentClient, number>()
   private workspace?: UnifiedWorkspace
+  private taskSchedules?: TaskSchedules
   private plugins?: WorkspacePlugins
   private workspaceStates = new Map<string, ClientState>()
   private cliChange?: { provider: BuiltinCliProvider; stopping: boolean }
@@ -339,6 +343,29 @@ export class ProviderGateway extends AgentGateway {
       () => this.skills.sharedCatalog(),
       () => this.promptLibrary.agents().library,
     )
+
+    try {
+      const workspace = this.workspace
+
+      this.taskSchedules = new TaskSchedules(
+        join(directory, 'task-schedules.json'),
+        {
+          start: (task, run) =>
+            workspace.startScheduledTask(task.execution, {
+              id: run.id,
+              name: task.name,
+              text: task.text,
+              attachments: task.attachments,
+            }),
+          ready: (execution) => workspace.requireScheduledTaskAccess(execution),
+          status: (threadId) => workspace.scheduledTaskStatus(threadId),
+          changed: () => super.broadcast('taskSchedules.changed', {}),
+        },
+        workspace.attachments,
+      )
+    } catch {
+      console.warn('定时任务模块未启动，请检查 task-schedules.json')
+    }
 
     this.enablePlugins(join(dirname(directory), 'plugins'))
 
@@ -1185,6 +1212,13 @@ export class ProviderGateway extends AgentGateway {
             ? ['thread.knowledgeScope']
             : []),
           ...(this.plugins ? ['plugins'] : []),
+          ...(this.taskSchedules ? [taskSchedulesCapability] : []),
+          ...(this.assistant &&
+          this.plugins &&
+          this.taskSchedules &&
+          this.knowledge
+            ? [workspaceManagementCapability]
+            : []),
           ...(this.assistant
             ? [
                 'assistant',
@@ -2319,6 +2353,19 @@ export class ProviderGateway extends AgentGateway {
       )
     }
 
+    if (message.action.startsWith('taskSchedules.')) {
+      if (!client.authenticated || !this.taskSchedules) {
+        throw new Error('定时任务模块不可用或连接未认证')
+      }
+
+      const action = message.action.slice('taskSchedules.'.length)
+      const execution = { provider: this.state(client).provider }
+
+      return action === 'run'
+        ? this.taskSchedules.runNow(message.payload, execution)
+        : this.taskSchedules.handle(action, message.payload, execution, client)
+    }
+
     if (message.action.startsWith('plugins.')) {
       if (!client.authenticated || !this.plugins) {
         throw new Error('插件模块不可用或连接未认证')
@@ -3071,6 +3118,8 @@ export class ProviderGateway extends AgentGateway {
     this.desktopPet?.close()
 
     this.plugins?.close()
+
+    this.taskSchedules?.close()
 
     this.workspace?.close()
 

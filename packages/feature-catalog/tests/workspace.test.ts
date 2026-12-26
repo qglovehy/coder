@@ -13,6 +13,7 @@ import {
   workspaceProjectRenameVersion,
   workspaceKnowledgeCaptureVersion,
   workspaceProjectRemoveVersion,
+  workspaceManagementVersion,
   automaticCalls,
   projectRename,
 } from '../src/workspace'
@@ -52,13 +53,18 @@ test('代理和工作区逐项校验并执行公开示例，未声明的操作�
     'knowledge.import': async () => 'knowledge.import',
     'knowledge.capture': async () => 'knowledge.capture',
     'note.add': async () => 'note.add',
+    'mcp.list': async () => 'mcp.list',
+    'mcp.manage': async () => 'mcp.manage',
+    'schedule.list': async () => 'schedule.list',
+    'schedule.create': async () => 'schedule.create',
+    'schedule.manage': async () => 'schedule.manage',
   }
   const catalog = workspaceCatalog(
     { allowed: () => true, confirm: async () => true, scope: () => 'test' },
     handlers,
   )
 
-  assert.equal(catalog.list().length, 33)
+  assert.equal(catalog.list().length, 38)
 
   const remove = { id: 'project.remove', args: { project: 'CodeR 测试' } }
   const previous = workspaceFeaturesFor(workspaceKnowledgeCaptureVersion)!
@@ -72,6 +78,36 @@ test('代理和工作区逐项校验并执行公开示例，未声明的操作�
   assert.equal(latest.find(({ id }) => id === remove.id)?.effect, 'change')
 
   assert.equal(automaticCalls([remove], '移除这个项目 CodeR 测试'), false)
+
+  const management = workspaceFeaturesFor(workspaceManagementVersion)!
+  const managementIds = (id: string) =>
+    id.startsWith('mcp.') || id.startsWith('schedule.')
+
+  assert.deepEqual(
+    management.filter(({ id }) => !managementIds(id)),
+    latest,
+  )
+
+  assert.deepEqual(
+    management.filter(({ id }) => managementIds(id)).map(({ id }) => id),
+    [
+      'mcp.list',
+      'mcp.manage',
+      'schedule.list',
+      'schedule.create',
+      'schedule.manage',
+    ],
+  )
+
+  assert.equal(automaticCalls([{ id: 'mcp.list', args: {} }], '查看 MCP'), true)
+
+  assert.equal(
+    automaticCalls(
+      [{ id: 'mcp.manage', args: { operation: 'enable' } }],
+      '启用 MCP',
+    ),
+    false,
+  )
 
   assert.equal(
     workspaceFeaturesFor(workspaceProjectRenameVersion)?.some(

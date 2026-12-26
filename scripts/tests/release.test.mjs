@@ -974,6 +974,10 @@ test('会话、助手和协议引用随程序提供的混排模块与功能清�
     ],
     ['packages/feature-catalog/src/workspace.ts', './schema.mjs'],
     [
+      'packages/feature-catalog/src/management.ts',
+      '../../protocol/app/taskSchedule.mjs',
+    ],
+    [
       'apps/pc-agent/src/services/PersonalAssistant.ts',
       '../../../../packages/agent-team/app/index.mjs',
     ],

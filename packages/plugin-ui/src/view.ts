@@ -207,6 +207,7 @@ export function pluginView(value: unknown): PluginView {
 
   if (
     invalidPortableView(view, true) ||
+    (view.cardLayout !== undefined && view.cardLayout !== 'grid') ||
     (view.acceptAttachments !== undefined &&
       typeof view.acceptAttachments !== 'boolean') ||
     (view.composerDraftField !== undefined &&

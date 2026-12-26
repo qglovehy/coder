@@ -2,7 +2,10 @@
 /* global plus:readonly */
 import AppScrollView from '@/components/AppScrollView.vue'
 import AppLoadingState from '@/components/AppLoadingState.vue'
-import { assistantWorkProject } from '../../../../../packages/feature-catalog/src/workspace'
+import {
+  assistantWorkProject,
+  workspaceManagementCapability,
+} from '../../../../../packages/feature-catalog/src/workspace'
 import MotionPresence from '@/components/MotionPresence.vue'
 import {
   computed,
@@ -141,6 +144,9 @@ import SoulMemoryNotice from './components/SoulMemoryNotice.vue'
 import OmniHeader from './omni/OmniHeader.vue'
 import OmniDock from './omni/OmniDock.vue'
 import OmniFeatures from './omni/OmniFeatures.vue'
+import { isManagementFeature } from './omni/featurePrompts'
+import TaskSchedules from './components/TaskSchedules.vue'
+import { taskSchedulesCapability } from '@coder/protocol/taskSchedule'
 import OmniHistory from './omni/OmniHistory.vue'
 import OmniProgress from './omni/OmniProgress.vue'
 import AppSegmentedControl from '@/components/AppSegmentedControl.vue'
@@ -827,6 +833,11 @@ const projectSidebar = ref<InstanceType<typeof ProjectSidebar> | null>(null)
 const manuallyRefreshingUsage = ref(false)
 const webPage = useWebPage()
 const pluginOutlet = ref<InstanceType<typeof PluginOutlet> | null>(null)
+const mcpOutlet = ref<InstanceType<typeof PluginOutlet> | null>(null)
+const taskSchedules = ref<InstanceType<typeof TaskSchedules> | null>(null)
+const schedulesOpen = ref(false)
+const collapsedFeaturesOpen = ref(false)
+const mcpPluginId = 'mcp-connector'
 
 /** 切换 CLI 前收起旧浮层，随后在当前连接中恢复目标配置。
  * @param provider 左侧品牌菜单选中的 CLI。
@@ -896,19 +907,27 @@ async function openCliLogin(provider: CliProvider) {
 
 onBeforeUnmount(webPage.close)
 
-useOutsideDismiss(
-  computed({
-    get: () => webPage.visible.value,
-    set: (visible) => {
-      if (!visible) {
-        webPage.close()
-      }
-    },
-  }),
-  '.webpage-reader',
-)
-
 onBackPress(() => {
+  if (schedulesOpen.value) {
+    taskSchedules.value?.close()
+
+    return true
+  }
+
+  if (mcpOutlet.value?.opened) {
+    mcpOutlet.value.close()
+
+    return true
+  }
+
+  if (collapsedFeaturesOpen.value || omniFeaturesOpen.value) {
+    collapsedFeaturesOpen.value = false
+
+    closeOmniFloatingPanel('features')
+
+    return true
+  }
+
   if (pluginOutlet.value?.opened) {
     pluginOutlet.value.close()
 
@@ -2965,22 +2984,78 @@ function closeOmniFloatingPanel(panel: OmniTemporaryPanel) {
 
 /** 将选中的功能提示词追加到当前可编辑的草稿。
  * @param prompt 功能清单提供的自然语言模板。
+ * @param id 选中的功能标识。
  */
-async function insertFeaturePrompt(prompt: string) {
+async function insertFeaturePrompt(prompt: string, id: string) {
   if (!omniFeaturesOpen.value || omniFeatureDraftUnavailable.value) {
     return
   }
-  const target = omniAssistant.value ? assistant.draft : draft
+  const needsAssistant = isManagementFeature(id)
+
+  if (needsAssistant && !workspace.supports(workspaceManagementCapability)) {
+    return
+  }
+  const target = needsAssistant || personal.value ? assistant.draft : draft
 
   target.value = target.value.trim() ? target.value + '\n\n' + prompt : prompt
 
-  workspaceArea.value = 'chat'
+  if (omniActive.value) {
+    workspaceArea.value = 'chat'
+
+    if (needsAssistant) {
+      omniAutoSelectionPending.value = false
+
+      omniProjectChat.value = false
+    }
+  } else if (needsAssistant) {
+    workspaceArea.value = 'assistant'
+  }
 
   closeOmniFloatingPanel('features')
 
   await nextTick()
 
-  await omniComposer.value?.focusInput()
+  if (omniActive.value) {
+    await omniComposer.value?.focusInput()
+  } else if (personal.value) {
+    await assistantPage.value?.composer?.focusInput()
+  } else {
+    await composer.value?.focusInput()
+  }
+}
+
+/** 从收起的功能打开独立面板。
+ * @param entry 选中的功能。
+ */
+function openCollapsedFeature(entry: 'mcp' | 'schedules' | 'features') {
+  collapsedFeaturesOpen.value = false
+
+  if (entry === 'features') {
+    showOmniFloatingPanel('features')
+
+    return
+  }
+
+  closeOmniFloatingPanel('features')
+
+  if (entry === 'mcp') {
+    mcpOutlet.value?.toggle()
+  } else {
+    schedulesOpen.value = !schedulesOpen.value
+  }
+}
+
+/** 从执行记录打开小 R 工作目录里的任务会话。
+ * @param threadId 本次执行对应的会话。
+ */
+async function openScheduledRun(threadId: string) {
+  if (await openSidebarThread(assistantWorkProject.id, threadId)) {
+    schedulesOpen.value = false
+
+    if (omniActive.value) {
+      omniProjectChat.value = true
+    }
+  }
 }
 
 /** 关闭历史会话面板并取消固定。 */
@@ -4002,6 +4077,18 @@ async function resetUsage() {
 
             <button
               hover-class="none"
+              class="icon-button"
+              aria-label="收起的功能"
+              aria-haspopup="dialog"
+              :aria-expanded="collapsedFeaturesOpen"
+              data-tooltip="收起的功能"
+              @click="collapsedFeaturesOpen = true"
+            >
+              <AppIcon name="menu" :size="18" />
+            </button>
+
+            <button
+              hover-class="none"
               class="icon-button settings-trigger"
               aria-label="打开设置"
               aria-haspopup="dialog"
@@ -4602,6 +4689,8 @@ async function resetUsage() {
         :show-new-assistant="omniProjectId !== assistantWorkProject.id"
         :new-assistant-disabled="omniNewAssistantUnavailable"
         :tools-disabled="!pluginOutlet || pluginOutlet.busy"
+        :mcp-disabled="!mcpOutlet || mcpOutlet.busy"
+        :schedules-disabled="!workspace.supports(taskSchedulesCapability)"
         :knowledge-open="omniKnowledgeOpen"
         :knowledge-scope-enabled="
           connected &&
@@ -4676,6 +4765,8 @@ async function resetUsage() {
         @project="chooseOmniProject"
         @reload-projects="projects.refresh(false)"
         @tools="pluginOutlet?.toggle()"
+        @mcp="openCollapsedFeature('mcp')"
+        @schedules="openCollapsedFeature('schedules')"
         @knowledge="toggleKnowledgeArea"
         @speech="openOmniSpeech"
         @select="selectOmniProvider"
@@ -4746,6 +4837,9 @@ async function resetUsage() {
           <OmniFeatures
             :open="omniFeaturesOpen"
             :disabled="omniFeatureDraftUnavailable"
+            :management-available="
+              workspace.supports(workspaceManagementCapability)
+            "
             @close="closeOmniFloatingPanel('features')"
             @select="insertFeaturePrompt"
           />
@@ -4773,6 +4867,7 @@ async function resetUsage() {
       v-if="workspace.supports('plugins')"
       ref="pluginOutlet"
       :key="personal ? 'personal-' + assistant.owner.value : 'project'"
+      :excluded="[mcpPluginId]"
       :connected="connected && !connecting"
       :agent-key="preferences.agentContext"
       :personal="personal"
@@ -4802,6 +4897,95 @@ async function resetUsage() {
       :request="(action, payload) => transport.request(action, payload)"
       :subscribe="(listener) => transport.subscribe(listener)"
     />
+
+    <PluginOutlet
+      v-if="workspace.supports('plugins')"
+      ref="mcpOutlet"
+      :dedicated="mcpPluginId"
+      dedicated-title="MCP 连接"
+      :connected="connected && !connecting"
+      :agent-key="preferences.agentContext"
+      :personal="personal"
+      :assistant-name="assistant.displayName.value"
+      :project-id="personal ? undefined : pluginProjectId"
+      :project-name="personal ? undefined : currentProject"
+      :thread-id="personal ? undefined : threads.current?.id"
+      :thread-name="!personal && threads.current ? title : undefined"
+      :settings="
+        personal
+          ? undefined
+          : preferences.settingsForThread(
+              threads.current?.id || '',
+              threads.current?.agentId,
+            )
+      "
+      :disabled="
+        !personal &&
+        (!!threads.current?.readOnly ||
+          !!threads.current?.archived ||
+          threads.opening)
+      "
+      :request="(action, payload) => transport.request(action, payload)"
+      :subscribe="(listener) => transport.subscribe(listener)"
+    />
+
+    <TaskSchedules
+      ref="taskSchedules"
+      :open="schedulesOpen && workspace.supports(taskSchedulesCapability)"
+      :connected="connected && !connecting"
+      :agent-key="preferences.agentContext"
+      :blocked-provider="omniNeedsAccess ? preferences.cliProvider : undefined"
+      :effect="preferences.workspaceEffect"
+      :request="(action, payload) => transport.request(action, payload)"
+      @close="schedulesOpen = false"
+      @open-run="openScheduledRun"
+    />
+
+    <AppFormDialog
+      :visible="collapsedFeaturesOpen && !omniActive"
+      title="收起的功能"
+      @close="collapsedFeaturesOpen = false"
+    >
+      <view class="collapsed-feature-actions">
+        <button
+          class="workspace-surface-control"
+          :disabled="!mcpOutlet || mcpOutlet.busy"
+          @click="openCollapsedFeature('mcp')"
+        >
+          <AppIcon name="link" :size="18" /> MCP 连接
+        </button>
+        <button
+          class="workspace-surface-control"
+          @click="openCollapsedFeature('features')"
+        >
+          <AppIcon name="file" :size="18" /> 功能清单
+        </button>
+        <button
+          class="workspace-surface-control"
+          :disabled="!workspace.supports(taskSchedulesCapability)"
+          @click="openCollapsedFeature('schedules')"
+        >
+          <AppIcon name="calendar" :size="18" /> 定时任务
+        </button>
+      </view>
+    </AppFormDialog>
+
+    <view
+      v-if="!omniActive && omniFeaturesOpen"
+      class="omni-overlays traditional-features-overlay"
+    >
+      <view class="omni-side-panels">
+        <OmniFeatures
+          :open="true"
+          :disabled="omniFeatureDraftUnavailable"
+          :management-available="
+            workspace.supports(workspaceManagementCapability)
+          "
+          @close="closeOmniFloatingPanel('features')"
+          @select="insertFeaturePrompt"
+        />
+      </view>
+    </view>
 
     <ApiConnectionsDialog
       :state="apiConnections"
@@ -5150,6 +5334,19 @@ async function resetUsage() {
   align-items: center;
   flex-shrink: 0;
   gap: inherit;
+}
+.collapsed-feature-actions {
+  display: grid;
+  gap: 8px;
+}
+.collapsed-feature-actions > button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  font-size: 14px;
 }
 .header-actions {
   justify-content: flex-end;

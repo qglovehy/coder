@@ -7,6 +7,8 @@ const categories = [
   { name: '智能体与技能', prefixes: ['agent', 'skill'] },
   { name: '知识库', prefixes: ['knowledge', 'note'] },
   { name: '设置', prefixes: ['settings'] },
+  { name: 'MCP 管理', prefixes: ['mcp'] },
+  { name: '定时任务', prefixes: ['schedule'] },
   { name: '其他', prefixes: [] },
 ]
 const fieldLabels: Record<string, string> = {
@@ -29,6 +31,16 @@ const fieldLabels: Record<string, string> = {
   text: '消息正文',
   location: '路径或目录关键词',
   instructions: '职责和交付要求',
+  at: '首次执行时间',
+  repeat: '仅一次、每天、每周、法定工作日或节假日',
+  operation: '要执行的操作',
+}
+
+/** 判断是否需要通过小 R 及其功能清单执行。
+ * @param id 对应的公开功能标识。
+ */
+export function isManagementFeature(id: string) {
+  return id.startsWith('mcp.') || id.startsWith('schedule.')
 }
 
 /** 从公开的功能定义生成可直接编辑的提示词及抽屉分组。

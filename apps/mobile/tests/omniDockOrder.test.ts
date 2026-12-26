@@ -8,7 +8,7 @@ import {
 } from '../src/pages/workspace/omni/featurePrompts'
 import {
   workspaceFeaturesFor,
-  workspaceProjectRemoveVersion,
+  workspaceManagementVersion,
 } from '../../../packages/feature-catalog/src/workspace'
 import {
   compileComponent,
@@ -136,6 +136,7 @@ function fixture(
     render: () =>
       h(component, {
         projects: [],
+        projectsLoading: false,
         assistantName: '小R',
         assistantDirectory: { id: 'assistant', avatar: '' },
         directory: '',
@@ -148,6 +149,8 @@ function fixture(
         showNewAssistant: false,
         newAssistantDisabled: false,
         toolsDisabled: false,
+        mcpDisabled: false,
+        schedulesDisabled: false,
         knowledgeOpen: false,
         knowledgeScopeEnabled: false,
         speechDisabled: false,
@@ -184,6 +187,8 @@ function fixture(
         onNew: () => events.push('new'),
         onSettings: () => events.push('settings'),
         onCompact: () => events.push('compact'),
+        onMcp: () => events.push('mcp'),
+        onSchedules: () => events.push('schedules'),
         onPinFloatingPanel: () => events.push('pin'),
         onOpenFloatingPanel: () => events.push('panel'),
       }),
@@ -465,7 +470,7 @@ test('接入按钮收起后仍显示加载状态，失败结束后恢复图标',
 
 test('功能清单为每项公开操作提供唯一的提示词', () => {
   const entries = featurePromptGroups.flatMap(({ items }) => items)
-  const published = workspaceFeaturesFor(workspaceProjectRemoveVersion)!
+  const published = workspaceFeaturesFor(workspaceManagementVersion)!
 
   assert.deepEqual(
     entries.map(({ id }) => id).sort(),
@@ -610,12 +615,16 @@ test('App 长按跨多个图标拖动，松手只保存一次且不误触，后�
 
   assert.equal(f.writes.length, 1)
 
-  assert.deepEqual(JSON.parse(f.writes[0]).slice(0, 4), [
-    'directory',
-    'tools',
-    'knowledge',
-    'new',
-  ])
+  const savedOrder = JSON.parse(f.writes[0]) as string[]
+
+  assert.ok(savedOrder.includes('mcp'))
+
+  assert.deepEqual(
+    savedOrder
+      .filter((id) => !f.order.collapsedOrder.value.includes(id))
+      .slice(0, 4),
+    ['directory', 'tools', 'knowledge', 'new'],
+  )
 
   t.mock.timers.tick(601)
 
@@ -739,7 +748,11 @@ test('App 重开底栏恢复本机顺序，忽略重复和已移除按钮并补�
 
   assert.ok(f.order.visibleOrder.value.includes('overflow'))
 
-  assert.deepEqual(f.order.collapsedOrder.value, ['features'])
+  assert.deepEqual(f.order.collapsedOrder.value, [
+    'mcp',
+    'task-schedules',
+    'features',
+  ])
 })
 
 test('收起按钮只接替已收起功能的运行数、用量边缘线和档位圆点', async (t) => {
@@ -830,15 +843,53 @@ test('恢复功能清单后保存显式偏好，重新打开仍可显示在底�
 
   assert.ok(f.order.visibleOrder.value.includes('features'))
 
-  assert.ok(!f.order.visibleOrder.value.includes('overflow'))
+  assert.ok(f.order.visibleOrder.value.includes('overflow'))
 
   f.order.setCollapse('features', 'fixed')
 
-  assert.deepEqual(f.order.collapsedOrder.value, ['features'])
+  assert.deepEqual(f.order.collapsedOrder.value, [
+    'mcp',
+    'task-schedules',
+    'features',
+  ])
 
   f.order.setCollapse('features')
 
   assert.deepEqual(f.writes, ['{}', '{"features":"visible"}'])
+})
+
+test('MCP、定时任务和功能清单默认收起，均能从收起菜单打开', async (t) => {
+  const f = fixture(t)
+
+  for (const [label, event] of [
+    ['MCP 连接', 'mcp'],
+    ['定时任务', 'schedules'],
+    ['功能清单', 'panel'],
+  ]) {
+    const overflow = find(
+      f.root,
+      (entry) =>
+        entry.type === 'button' && entry.props['aria-label'] === '收起的功能',
+    )!
+
+    ;(overflow.props.onClick as (event: unknown) => void)({ detail: 0 })
+
+    await nextTick()
+    const item = find(
+      f.root,
+      (entry) =>
+        entry.type === 'button' &&
+        Boolean(find(entry, (child) => child.text === label)),
+    )!
+
+    assert.ok(item, label)
+
+    ;(item.props.onClick as (event: unknown) => void)({ detail: 0 })
+
+    await nextTick()
+
+    assert.equal(f.events.at(-1), event)
+  }
 })
 
 test('App 从右向左拖动可到首位，慢尺寸查询期间松手也不会误触', (t) => {

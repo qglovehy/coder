@@ -74,6 +74,7 @@ export interface PluginView {
   actions?: PluginAction[]
   /** 表单字段和提交按钮同行，导航按钮另起一行。 */
   formLayout?: 'inline'
+  cardLayout?: 'grid'
   cards?: PluginCard[]
   /** 为真时，表单可以添加图片和文件。 */
   acceptAttachments?: boolean

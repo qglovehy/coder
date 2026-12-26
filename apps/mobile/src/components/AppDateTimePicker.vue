@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import AppInput from './AppInput.vue'
+import MotionPresence from './MotionPresence.vue'
+import type { WorkspaceEffect } from '@/store/preferences'
 
 type Part = 'date' | 'time'
 const props = withDefaults(
@@ -10,14 +12,17 @@ const props = withDefaults(
     label?: string
     mode?: Part | 'datetime'
     disabled?: boolean
+    compact?: boolean
+    effect?: WorkspaceEffect
   }>(),
-  { label: '日期时间', mode: 'datetime', disabled: false },
+  { label: '日期时间', mode: 'datetime', disabled: false, effect: 'default' },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const root = ref<{ $el: HTMLElement } | HTMLElement>()
 const panel = ref<{ $el: HTMLElement } | HTMLElement>()
 const overlayTarget = ref<HTMLElement>()
 const openPart = ref<Part>()
+const visible = ref(false)
 const year = ref(0)
 const month = ref(0)
 const hour = ref('')
@@ -148,6 +153,8 @@ async function open(part: Part) {
 
   openPart.value = part
 
+  visible.value = true
+
   // #ifdef H5
   await nextTick()
 
@@ -157,9 +164,12 @@ async function open(part: Part) {
 
 /** 关闭选择面板并把焦点还给触发按钮。 */
 function close() {
+  if (!visible.value) {
+    return
+  }
   const part = openPart.value
 
-  openPart.value = undefined
+  visible.value = false
 
   // #ifdef H5
   if (part && !props.disabled) {
@@ -192,7 +202,7 @@ function moveMonth(offset: number) {
 function select(value: string) {
   const part = openPart.value
 
-  if (!part || props.disabled) {
+  if (!visible.value || !part || props.disabled) {
     return
   }
 
@@ -256,7 +266,7 @@ function onPanelKeydown(event: KeyboardEvent) {
 </script>
 
 <template>
-  <view ref="root" class="app-datetime-picker" :class="{ disabled }">
+  <view ref="root" class="app-datetime-picker" :class="{ disabled, compact }">
     <button
       v-for="part in parts"
       :key="part.id"
@@ -268,7 +278,7 @@ function onPanelKeydown(event: KeyboardEvent) {
       :disabled="disabled"
       :aria-label="mode === 'datetime' ? label + '：' + part.suffix : label"
       aria-haspopup="dialog"
-      :aria-expanded="openPart === part.id"
+      :aria-expanded="visible && openPart === part.id"
       @click="open(part.id)"
       @keydown.enter.prevent="open(part.id)"
       @keydown.space.prevent="open(part.id)"
@@ -282,11 +292,20 @@ function onPanelKeydown(event: KeyboardEvent) {
     <!-- #ifdef H5 -->
     <Teleport :to="overlayTarget" :disabled="!overlayTarget">
       <!-- #endif -->
-      <view v-if="openPart" class="datetime-overlay" @click.stop="close">
+      <MotionPresence
+        :visible="visible"
+        class="datetime-overlay"
+        :class="{
+          'omni-effects': effect !== 'default',
+          'omni-effects-glass': effect === 'glass' || effect === 'crystal',
+          'omni-effects-crystal': effect === 'crystal',
+        }"
+        @click.stop="close"
+      >
         <view
           ref="panel"
           class="datetime-panel workspace-surface workspace-card"
-          data-datetime-picker-open
+          :data-datetime-picker-open="visible ? '' : undefined"
           role="dialog"
           aria-modal="true"
           :aria-label="openPart === 'date' ? '选择日期' : '选择时间'"
@@ -372,6 +391,8 @@ function onPanelKeydown(event: KeyboardEvent) {
                 :class="{
                   'datetime-outside': day.outside,
                   'datetime-today': day.value === today,
+                  'workspace-surface-control workspace-selection-surface':
+                    day.value === date,
                 }"
                 role="button"
                 :tabindex="day.disabled ? -1 : 0"
@@ -408,7 +429,7 @@ function onPanelKeydown(event: KeyboardEvent) {
           <view class="datetime-actions">
             <button
               v-if="mode !== 'datetime' && modelValue"
-              class="datetime-action"
+              class="datetime-action workspace-surface-control"
               role="button"
               aria-label="清空"
               tabindex="0"
@@ -419,7 +440,7 @@ function onPanelKeydown(event: KeyboardEvent) {
             </button>
             <button
               v-if="openPart === 'date'"
-              class="datetime-action datetime-primary"
+              class="datetime-action datetime-primary workspace-surface-control workspace-selection-surface"
               role="button"
               tabindex="0"
               hover-class="none"
@@ -429,7 +450,7 @@ function onPanelKeydown(event: KeyboardEvent) {
             </button>
             <button
               v-else
-              class="datetime-action datetime-primary"
+              class="datetime-action datetime-primary workspace-surface-control workspace-selection-surface"
               role="button"
               :tabindex="validTime ? 0 : -1"
               aria-label="确定"
@@ -441,7 +462,7 @@ function onPanelKeydown(event: KeyboardEvent) {
             </button>
           </view>
         </view>
-      </view>
+      </MotionPresence>
       <!-- #ifdef H5 -->
     </Teleport>
     <!-- #endif -->
@@ -478,6 +499,11 @@ function onPanelKeydown(event: KeyboardEvent) {
 }
 .app-datetime-picker .datetime-part:focus-visible {
   border-color: var(--focus-ring);
+}
+.app-datetime-picker.compact .datetime-part {
+  min-height: 34px;
+  padding-inline: 8px;
+  font-size: 13px;
 }
 .datetime-value {
   flex: 1;
@@ -580,10 +606,10 @@ function onPanelKeydown(event: KeyboardEvent) {
   justify-content: flex-end;
 }
 .datetime-panel
-  :is(.datetime-icon, .datetime-day, .datetime-action):not(:disabled):is(
-    :hover,
-    :focus-visible
-  ) {
+  :is(.datetime-icon, .datetime-day, .datetime-action):not(
+    :disabled,
+    .workspace-selection-surface
+  ):is(:hover, :focus-visible) {
   background-color: var(--workspace-option-hover, var(--hover-08));
 }
 .datetime-panel .datetime-day.datetime-outside {
@@ -595,8 +621,14 @@ function onPanelKeydown(event: KeyboardEvent) {
 .datetime-panel .datetime-day[aria-pressed='true'],
 .datetime-panel .datetime-primary {
   color: var(--control-accent);
-  background: var(--workspace-option-selected, var(--theme-option-selected));
+  background-color: var(
+    --liquid-glass-fill,
+    var(--workspace-option-selected, var(--theme-option-selected))
+  );
   font-weight: 600;
+}
+:global(.omni-effects) .datetime-panel .workspace-selection-surface {
+  color: var(--neutral-ff);
 }
 .datetime-panel :is(button, uni-button)[disabled] {
   opacity: 0.45;

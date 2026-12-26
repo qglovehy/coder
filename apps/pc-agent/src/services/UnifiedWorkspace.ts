@@ -57,6 +57,10 @@ import { projectContext, userSettings } from './UserSettings'
 import { checkpointSoulHistory, soulProgress } from './SoulMemory'
 import { permissionMode } from './ThreadPermissions'
 import { assistantWorkProject } from '../../../../packages/feature-catalog/src/workspace'
+import {
+  taskScheduleAttachmentScope,
+  type TaskScheduleRun,
+} from '@coder/protocol/taskSchedule'
 import { conversationTitle } from '@coder/protocol/conversationTitle'
 import { conversationProgress } from '@coder/protocol/conversationProgress'
 import { splitCodexDesktopMessage } from '@coder/protocol/codexDesktopMessage'
@@ -378,6 +382,147 @@ export class UnifiedWorkspace {
     } finally {
       this.startingAutomation.delete(projectId)
     }
+  }
+
+  /** 在创建执行会话之前检查任务保存的模型接入和登录状态。 */
+  async requireScheduledTaskAccess({ provider }: RemoteExecution) {
+    if (!this.providers().includes(provider)) {
+      throw new Error('请先登录或配置任务使用的模型接入')
+    }
+    const key = 'schedule-access-' + provider
+    const client = this.client(key)
+    const status = object(await this.execute(provider, key, 'device.status', {}, client))
+
+    if (Array.isArray(status.capabilities) && status.capabilities.includes('auth.status')) {
+      const auth = object(await this.execute(provider, key, 'auth.status', {}, client))
+
+      if (auth.state !== 'authenticated') {
+        throw new Error('请先登录或配置任务使用的模型接入')
+      }
+    }
+
+    if (status.online === false) {
+      throw new Error('任务使用的模型接入暂不可用')
+    }
+  }
+
+  /** 在小 R 专用目录领取一次计划任务，重试沿用同一会话和消息标识。
+   * @param execution 保存任务时选择的模型接入。
+   * @param input 一次执行的名称、内容和稳定标识。
+   */
+  async startScheduledTask(
+    execution: RemoteExecution,
+    input: { id: string; name: string; text: string; attachments?: RemoteAttachment[] },
+  ) {
+    if (!this.providers().includes(execution.provider)) {
+      throw new Error('定时任务的模型接入不可用')
+    }
+    const { id: projectId } = this.registry.ensureAssistantWorkspace()
+    const id = workspaceId('scheduled-task', input.id)
+    let record = this.history.conversations.get(id)
+
+    if (
+      record?.projectId === projectId &&
+      (record.turns.length ||
+        this.queueSnapshot(record).acceptedIds.includes(input.id))
+    ) {
+      return id
+    }
+
+    if (
+      record &&
+      (record.projectId !== projectId || record.archived || record.readOnly)
+    ) {
+      throw new Error('定时任务会话已归档或不可编辑')
+    }
+
+    if (!record) {
+      record = this.history.create(projectId, execution, {
+        id,
+        name: '定时任务 · ' + input.name,
+        permissionMode: 'ask',
+      })
+
+      this.emit('projects.changed', {})
+    }
+    const client = {
+      socket: new EventEmitter() as unknown as WebSocket,
+      authenticated: true,
+      alive: true,
+      threads: new Set([id]),
+    }
+    const uploads: string[] = []
+
+    try {
+      await this.copyAttachments(taskScheduleAttachmentScope, projectId, input.attachments ?? [], client, uploads)
+
+      const result = await this.handle(
+        record.execution.provider,
+        'promptQueue.enqueue',
+        {
+          id: input.id,
+          projectId,
+          threadId: id,
+          text: input.text,
+          attachmentIds: uploads,
+        },
+        client,
+      )
+
+      if (object(result).acceptedId !== input.id) {
+        throw new Error('计划任务入队未确认')
+      }
+
+      return id
+    } finally {
+      for (const id of uploads) {
+        try {
+          this.attachments.cancel(client, projectId, id)
+        } catch {
+          // 已接收的副本随会话保留。
+        }
+      }
+    }
+  }
+
+  /** 从独立任务会话读取首轮执行结果。
+   * @param threadId 本次任务创建的会话标识。
+   */
+  scheduledTaskStatus(
+    threadId: string,
+  ): Pick<TaskScheduleRun, 'state' | 'error'> {
+    const record = this.history.conversations.get(threadId)
+
+    if (
+      !record ||
+      record.projectId !== assistantWorkProject.id ||
+      record.archived
+    ) {
+      return { state: 'failed', error: '执行会话已找不到或已归档' }
+    }
+    const turn = record.turns[0]
+
+    if (turn?.status === 'completed' && !turn.error) {
+      return { state: 'completed' }
+    }
+
+    if (turn && !runningTurn(turn)) {
+      return { state: 'failed', error: '执行未完成，请查看会话' }
+    }
+
+    if (turn || record.running) {
+      return { state: 'running' }
+    }
+
+    if (
+      this.queueSnapshot(record).entries.some(
+        (entry) => entry.status === 'error',
+      )
+    ) {
+      return { state: 'failed', error: '任务未能开始，请查看会话' }
+    }
+
+    return { state: 'queued' }
   }
 
   /** 避免同一工作区同时修复；代理重启后核对历史上仍显示运行的会话。
@@ -2025,7 +2170,8 @@ export class UnifiedWorkspace {
     if (action.startsWith('attachment.') && action !== 'attachment.read') {
       if (
         projectId !== knowledgeNoteAttachmentScope &&
-        projectId !== assistantAttachmentScope
+        projectId !== assistantAttachmentScope &&
+        projectId !== taskScheduleAttachmentScope
       ) {
         this.registry.resolve(projectId)
       }
@@ -3371,12 +3517,14 @@ export class UnifiedWorkspace {
 
       while (offset < file.size) {
         const chunk = object(
-          await this.handle(
-            'codex',
-            'attachment.read',
-            { projectId: sourceProjectId, id: file.id, offset },
-            client,
-          ),
+          sourceProjectId === taskScheduleAttachmentScope
+            ? this.attachments.read(sourceProjectId, { id: file.id, offset })
+            : await this.handle(
+                'codex',
+                'attachment.read',
+                { projectId: sourceProjectId, id: file.id, offset },
+                client,
+              ),
         )
 
         offset = this.attachments.chunk(client, projectId, {

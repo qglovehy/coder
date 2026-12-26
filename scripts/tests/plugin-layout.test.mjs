@@ -218,12 +218,15 @@ async function fixture() {
         import {usePreferencesStore} from './apps/mobile/src/store/preferences'
         import {useThreadStore} from './apps/mobile/src/store/thread'
         import Outlet from './packages/plugin-ui/src/PluginOutlet.vue'
+        import TaskSchedules from './apps/mobile/src/pages/workspace/components/TaskSchedules.vue'
+        import OmniFeatures from './apps/mobile/src/pages/workspace/omni/OmniFeatures.vue'
         import Icon from './apps/mobile/src/components/AppIcon.vue'
         import Temperature from './apps/mobile/src/pages/workspace/components/temperature/ComputerTemperature.vue'
         import Battery from './apps/mobile/src/pages/workspace/components/battery/ComputerBattery.vue'
         import Memory from './apps/mobile/src/pages/workspace/components/memory/ComputerMemory.vue'
         import DesktopNetworkStatus from './apps/mobile/src/pages/workspace/components/memory/DesktopNetworkStatus.vue'
         import OmniHeader from './apps/mobile/src/pages/workspace/omni/OmniHeader.vue'
+        import OmniProgress from './apps/mobile/src/pages/workspace/omni/OmniProgress.vue'
         import ResourceDetails from './apps/mobile/src/pages/workspace/components/memory/ComputerResourceDetails.vue'
         import UserSettings from './apps/mobile/src/pages/workspace/components/settings/UserSettingsPanel.vue'
         import SkillEditorDialog from './apps/mobile/src/pages/workspace/components/settings/SkillEditorDialog.vue'
@@ -243,6 +246,7 @@ async function fixture() {
         import MixedAnswerContent from './apps/mobile/src/components/MixedAnswerContent.vue'
         import MessageContent from './apps/mobile/src/pages/workspace/components/chat/MessageContent.vue'
         import ChatStream from './apps/mobile/src/pages/workspace/components/chat/ChatStream.vue'
+        import AssistantPage from './apps/mobile/src/pages/workspace/components/assistant/AssistantPage.vue'
         import {conversationAnswer,presentConversationTurn} from './packages/protocol/src/conversationMixedAnswer'
         import RightPanel from './apps/mobile/src/pages/workspace/components/sidebar/WorkspaceRightPanel.vue'
         import {startTurn} from './apps/mobile/src/services/turn'
@@ -495,8 +499,20 @@ async function fixture() {
         }
         window.showFileImagePreview = (source) => {
           const container = document.createElement('main')
+          const visible = ref(true)
           document.getElementById('app').replaceChildren(container)
-          createApp({render:()=>h(WebPageReader,{visible:true,file:true,loading:false,error:'',url:'/project/image.png',page:null,image:{source,name:'预览图片'}})}).use(state).mount(container)
+          createApp({render:()=>h(WebPageReader,{visible:visible.value,file:true,loading:false,error:'',url:'/project/image.png',page:null,image:{source,name:'预览图片'},onClose:()=>{visible.value=false}})}).use(state).mount(container)
+        }
+        window.showOmniProgress = () => {
+          const container = document.createElement('main')
+          const tasks = [
+            {id:'assistant', title:'需要在窄屏保持单行显示的会话标题'.repeat(3), status:'running', updatedAt:0, progress:'正在读取结果'},
+            {id:'project', title:'项目目录', projectId:'project', conversation:'项目会话', status:'running', updatedAt:0, progress:''},
+          ]
+          container.className = 'omni-workspace'
+          container.style.cssText = 'position:relative;height:600px'
+          document.getElementById('app').replaceChildren(container)
+          createApp({render:()=>h(OmniProgress,{open:true,tasks,busy:false})}).mount(container)
         }
         window.showMixedAnswer = (source, files = [], picture) => {
           const container = document.createElement('main')
@@ -526,6 +542,30 @@ async function fixture() {
             createApp({render:()=>h(MessageContent,assistantReply.value)}).use(state).mount(container)
           }
           return nextTick()
+        }
+        window.showAssistantSource = (source) => {
+          const container = document.createElement('main')
+          container.style.cssText = 'position:fixed;inset:0;display:flex'
+          document.getElementById('app').replaceChildren(container)
+          const provider = 'api-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+          const active = {id:'cli:codex:gpt-6.2-sol',effort:''}
+          const startedAt = Date.now() - 12000
+          const client = {
+            state:ref({turns:[
+              {id:'old',session:'assistant',model:{id:'',effort:''},text:'旧消息',reply:'旧回复',startedAt,completedAt:startedAt + 1000},
+              {id:'cli',session:'assistant',model:active,text:'CLI 消息',reply:'CLI 回复',startedAt,completedAt:startedAt + 2000},
+              {id:'api',session:'assistant',model:{id:provider + ':qwen:8b',effort:''},text:'API 消息',startedAt},
+            ]}),
+            owner:ref(0),context:ref(null),compacting:ref(false),saving:ref(false),uploading:ref(false),
+            session:ref('assistant'),displayName:ref('小R'),draft:ref(''),
+            sessionError:ref(''),error:ref(''),active:ref(active),fallback:ref(active),
+            pickerModels:ref([]),attachments:{files:ref([]),error:ref(''),uploading:ref(false),picking:ref(false)},
+          }
+          const connections = [{id:provider,name:source,type:'codex'}]
+          createApp({render:()=>h(AssistantPage,{
+            client, connections, supported:true, connected:true, singleScreen:true,
+            compact:false, knowledgeChanging:false, tools:false, promptChoices:[], promptDisabled:false,
+          })}).use(createApplicationPinia()).mount(container)
         }
         window.showChatList = (source, structured, modelDetails, options = {}) => {
           const container = document.createElement('main')
@@ -621,6 +661,35 @@ async function fixture() {
           })
         }
         const settingsVisible = ref(false)
+        const scheduleVisible = ref(false)
+        const collapsedTools = ref(false)
+        const featuresVisible = ref(false)
+        const dedicatedMcp = ref()
+        const scheduleEffect = ref('default')
+        const scheduleBlockedProvider = ref()
+        window.setScheduleLoginRequired = required => { scheduleBlockedProvider.value = required ? 'codex' : undefined }
+        window.openScheduleFixture = effect => { scheduleEffect.value = effect; scheduleVisible.value = true }
+        const savedSchedules = []
+        const scheduleUploads = new Map()
+        window.scheduleRuns = 0
+        window.scheduleSave = null
+        window.scheduleRemovals = []
+        window.scheduleRemoveError = false
+        const scheduleRequest = async (action, input) => {
+          if (action === 'taskSchedules.create') {
+            window.scheduleSave = input
+            savedSchedules.push({ ...input, revision: 1, enabled: true, nextAt: input.at, runs: [], provider:'codex', attachments:input.attachmentIds.map(id=>scheduleUploads.get(id)) })
+          }
+          if (action === 'taskSchedules.run') window.scheduleRuns++
+          if (action === 'taskSchedules.remove') {
+            window.scheduleRemovals.push(input)
+            if (window.scheduleRemoveError) throw new Error('删除失败，请重试')
+            const index = savedSchedules.findIndex(({ id, revision }) => id === input.id && revision === input.revision)
+            if (index < 0) throw new Error('任务已变化，请刷新后重试')
+            savedSchedules.splice(index, 1)
+          }
+          return { timeZone: 'Asia/Shanghai', calendarYears:[2026,2027], customDates:true, attachmentScope:'task-schedule-attachments', tasks: savedSchedules }
+        }
         const settingsSection = ref('appearance')
         const resourceMonitor = {status:ref({enabled:true,intervalSeconds:5}),saving:ref(false),error:ref('')}
         const screenshot = {supported:ref(false),enabled:ref(false),requesting:ref(false),error:ref('')}
@@ -643,6 +712,16 @@ async function fixture() {
         const soulSettings = new Map()
         const geminiUpdate = {provider:'gemini',installed:false,installable:true,current:'',latest:'0.71.1',available:false,updating:false,restartRequired:false,error:''}
         transport.request = async (action, payload) => {
+          if (scheduleVisible.value && action === 'device.status') return {capabilities:['attachment.upload']}
+          if (payload?.projectId === 'task-schedule-attachments') {
+            if (action === 'attachment.begin') {
+              const id = String(scheduleUploads.size + 1)
+              scheduleUploads.set(id, {id,name:payload.name,mime:payload.mime,size:payload.size,kind:payload.mime.startsWith('image/')?'image':'file'})
+              return {id}
+            }
+            if (action === 'attachment.chunk') return {offset:payload.offset + atob(payload.data).length}
+            if (action === 'attachment.finish') return scheduleUploads.get(payload.id)
+          }
           if (window.skillRequest && new RegExp('^settings.skills$|^settings.skill[A-Z]').test(action)) return window.skillRequest(action, payload)
           if (action === 'turn.start') window.promptTurn = payload
           if (action === 'soul.agentSettings') {
@@ -705,8 +784,8 @@ async function fixture() {
         let mcpPage = 'home'
         const mcpViews = ${JSON.stringify(
           Object.fromEntries(
-            ['home', 'tools', 'repair-settings'].map((kind) => [
-              kind,
+            [false, true].flatMap((drawer) => ['home', 'tools', 'repair-settings'].map((kind) => [
+              (drawer ? 'drawer-' : '') + kind,
               connectionView(
                 [
                   {
@@ -742,8 +821,9 @@ async function fixture() {
                 undefined,
                 '示例项目',
                 [{ id: 'diagnostics-project', name: 'html 测试' }],
+                drawer,
               ),
-            ]),
+            ])),
           ),
         )}
         const request = async (action, input) => {
@@ -765,7 +845,7 @@ async function fixture() {
               window.mcpViewScope = { projectId:input.projectId, threadId:input.threadId }
             }
             if (action === 'plugins.invoke') { mcpPage = input.action in mcpViews ? input.action : 'home' }
-            return mcpViews[mcpPage]
+            return mcpViews[(input.module === 'mcp' ? 'drawer-' : '') + mcpPage]
           }
           if(action === 'plugins.install.begin') {return {id:'upload'}}
           if(action === 'plugins.install.chunk') {return {offset:input.offset+atob(input.data).length}}
@@ -788,6 +868,7 @@ async function fixture() {
                 h('button',{class:'icon-button'},[h(Icon,{name:'plus',size:18})]),
                 h('div',{class:'header-tool-actions'},[
                   h('button',{class:'icon-button', 'aria-label':'打开工具抽屉',onClick:()=>outlet.value.toggle()},[h(Icon,{name:'plugin',size:18})]),
+                  h('button',{class:'icon-button','aria-label':'收起的功能',onClick:()=>collapsedTools.value=true},[h(Icon,{name:'menu',size:18})]),
                   h('button',{class:'icon-button settings-trigger','aria-label':'打开设置',onClick:()=>{settingsSection.value='appearance';settingsVisible.value=true}},[h(Icon,{name:'settings',size:18})])
                 ])
               ])
@@ -824,6 +905,14 @@ async function fixture() {
             ])
           ]),
           h(Outlet,{ref:outlet,connected:true,agentKey:'fixture',projectId:pluginProjectId.value,projectName:'示例项目',threadId:pluginThreadId.value,threadName:pluginThreadId.value && '测试会话',disabled:!pluginProjectId.value,prepareThread:preparePluginThread,draft:draft.value,draftAttachments:draftAttachments.value,request,subscribe:listener=>{window.pluginChanged=listener;return ()=>{window.pluginChanged=undefined}}}),
+          h(TaskSchedules,{open:scheduleVisible.value,connected:true,agentKey:'fixture',effect:scheduleEffect.value,blockedProvider:scheduleBlockedProvider.value,request:scheduleRequest,onClose:()=>scheduleVisible.value=false}),
+          h(Outlet,{ref:dedicatedMcp,dedicated:'17',dedicatedTitle:'MCP 连接',connected:true,agentKey:'fixture',projectId:'sample-project',request,subscribe:()=>()=>{}}),
+          h(FormDialog,{visible:collapsedTools.value,title:'收起的功能',onClose:()=>collapsedTools.value=false},{default:()=>h('div',{class:'collapsed-feature-actions'},[
+            h('button',{onClick:()=>{collapsedTools.value=false;dedicatedMcp.value.toggle()}},'MCP 连接'),
+            h('button',{onClick:()=>{collapsedTools.value=false;featuresVisible.value=true}},'功能清单'),
+            h('button',{onClick:()=>{collapsedTools.value=false;scheduleVisible.value=true}},'定时任务'),
+          ])}),
+          featuresVisible.value ? h('div',{class:'omni-overlays traditional-features-overlay'},[h('div',{class:'omni-side-panels'},[h(OmniFeatures,{open:true,disabled:false,managementAvailable:true,onClose:()=>featuresVisible.value=false})])]) : null,
           h(ResourceDetails,{visible:resourceVisible.value,snapshot:resourceSnapshot,readProcesses,onClose:()=>resourceVisible.value=false}),
           h(FormDialog,{
             visible:settingsVisible.value,class:'settings-dialog',title:'设置',scrollBody:false,escapeEnabled:!skills.mode.value,onClose:()=>settingsVisible.value=false,
@@ -935,6 +1024,15 @@ async function fixture() {
                   .replace(
                     new RegExp('<\\/script>'),
                     "import { Input as UniInput } from '@dcloudio/uni-h5'\n</script>",
+                  )
+              }
+
+              if (path.endsWith('TaskSchedules.vue')) {
+                source = source
+                  .replace('<textarea', '<UniTextarea')
+                  .replace(
+                    new RegExp('<\\/script>'),
+                    "import { Textarea as UniTextarea } from '@dcloudio/uni-h5'\n</script>",
                   )
               }
 
@@ -1090,6 +1188,403 @@ async function openFixturePage(browser, width, theme, hasTouch = false, origin =
 
   return { page, errors, height }
 }
+
+test(
+  '定时任务窄屏抽屉可以填写保存并跟随主题特效',
+  { timeout: 90000 },
+  async (context) => {
+    const browser = await launchBrowser(context)
+
+    for (const [width, effect] of [
+      [320, 'crystal'],
+      [900, 'default'],
+    ]) {
+      const { page, errors } = await openFixturePage(browser, width, 'dark')
+
+      if (width === 320) {
+        await page.setViewportSize({ width, height: 480 })
+      }
+
+      await page.evaluate((value) => window.openScheduleFixture(value), effect)
+      const drawer = page.getByRole('dialog', { name: '定时任务' })
+      const create = drawer.getByRole('button', { name: '新建任务' })
+
+      await create.click()
+      const editor = page.getByRole('dialog', { name: '新建定时任务' })
+      const save = editor.getByRole('button', { name: '保存任务' })
+
+      assert.equal(
+        await save.evaluate((element) => getComputedStyle(element).color),
+        'rgb(255, 255, 255)',
+      )
+
+      assert.equal(
+        await editor.evaluate((node) =>
+          Boolean(node.closest('.omni-effects-crystal')),
+        ),
+        effect === 'crystal',
+      )
+
+      assert.ok(
+        await editor.evaluate(
+          (node) => node.scrollWidth <= node.clientWidth + 1,
+        ),
+      )
+
+      await page.evaluate(() => {
+        window.scheduleTransitions = []
+        document.addEventListener(
+          'transitionrun',
+          ({ target, propertyName }) => {
+            if (
+              target.classList.contains('datetime-overlay') &&
+              propertyName === 'opacity'
+            ) {
+              window.scheduleTransitions.push(
+                target.classList.contains('shown') ? 'in' : 'out',
+              )
+            }
+          },
+        )
+      })
+
+      for (const part of ['日期', '时间']) {
+        const trigger = editor.getByRole('button', {
+          name: '日期时间：' + part,
+        })
+        const popup = page.getByRole('dialog', { name: '选择' + part })
+        const overlay = page.locator('.datetime-overlay')
+
+        await trigger.click()
+
+        await page.waitForFunction(
+          () => window.scheduleTransitions.at(-1) === 'in',
+        )
+
+        await page.waitForFunction(
+          () =>
+            getComputedStyle(document.querySelector('.datetime-overlay'))
+              .opacity === '1',
+        )
+
+        const primary = popup.getByRole('button', {
+          name: part === '日期' ? '今天' : '确定',
+        })
+        assert.equal(
+          await primary.evaluate((node) =>
+            Boolean(node.closest('.omni-effects-crystal')),
+          ),
+          effect === 'crystal',
+        )
+        assert.match(
+          await primary.getAttribute('class'),
+          /workspace-selection-surface/,
+        )
+
+        assert.ok(
+          await popup.evaluate((element) => {
+            const box = element.getBoundingClientRect()
+
+            return (
+              box.left >= 0 &&
+              box.right <= innerWidth &&
+              box.bottom <= innerHeight &&
+              element.scrollWidth <= element.clientWidth + 1
+            )
+          }),
+        )
+        if (part === '日期') {
+          await page.keyboard.press('Escape')
+        } else {
+          await popup.getByRole('button', { name: '关闭选择器' }).click()
+        }
+
+        await page.waitForFunction(
+          () => window.scheduleTransitions.at(-1) === 'out',
+        )
+        await overlay.waitFor({ state: 'detached' })
+        assert.equal(
+          await trigger.evaluate(
+            (element) => document.activeElement === element,
+          ),
+          true,
+        )
+      }
+
+      assert.deepEqual(await page.evaluate(() => window.scheduleTransitions), [
+        'in',
+        'out',
+        'in',
+        'out',
+      ])
+
+      await editor.getByPlaceholder('整理项目笔记').fill('验收记录')
+      const taskInput = editor.locator('uni-textarea.schedule-text textarea')
+      const pasteHint = editor.getByText('可直接在任务输入框粘贴图片和文件', {
+        exact: true,
+      })
+
+      await pasteHint.waitFor()
+
+      assert.match(
+        await pasteHint.getAttribute('class'),
+        new RegExp('uni-textarea-placeholder'),
+      )
+
+      await taskInput.fill('汇总项目更新')
+
+      await pasteHint.waitFor({ state: 'hidden' })
+
+      assert.equal(
+        await editor
+          .getByRole('button', { name: new RegExp('添加图片|添加附件') })
+          .count(),
+        0,
+      )
+
+      await taskInput.evaluate((node) => {
+        const clipboardData = new DataTransfer()
+        const png = atob(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV9sAAAAASUVORK5CYII=',
+        )
+        clipboardData.items.add(
+          new File(
+            [Uint8Array.from(png, (byte) => byte.charCodeAt(0))],
+            '参考.png',
+            { type: 'image/png' },
+          ),
+        )
+        clipboardData.items.add(
+          new File(['测试附件'], '笔记.txt', { type: 'text/plain' }),
+        )
+        node.dispatchEvent(
+          new ClipboardEvent('paste', {
+            clipboardData,
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      })
+
+      const removeImage = editor.getByRole('button', { name: '移除 参考.png' })
+
+      await removeImage.scrollIntoViewIfNeeded()
+
+      assert.ok(
+        await removeImage.evaluate((button) => {
+          const box = button.getBoundingClientRect()
+          const strip = button.closest('.attachment-strip').getBoundingClientRect()
+          const top = document.elementFromPoint(
+            box.left + box.width / 2,
+            box.top + 0.5,
+          )
+
+          return (
+            box.top > strip.top &&
+            box.right < strip.right &&
+            button.contains(top)
+          )
+        }),
+      )
+
+      await editor.getByRole('button', { name: '移除 笔记.txt' }).waitFor()
+
+      const repeat = width === 320 ? 'custom' : 'holiday'
+      const initial = editor.getByRole('button', { name: '仅一次' })
+      const selected = editor.getByRole('button', {
+        name: repeat === 'custom' ? '自定义日期时间' : '节假日',
+      })
+      await editor.getByRole('button', { name: '法定工作日' }).waitFor()
+      assert.equal(await initial.getAttribute('aria-pressed'), 'true')
+      await selected.click()
+      await page.mouse.move(0, 0)
+      assert.equal(await selected.getAttribute('aria-pressed'), 'true')
+      assert.equal(await initial.getAttribute('aria-pressed'), 'false')
+      assert.ok((await selected.boundingBox()).height < (await save.boundingBox()).height)
+      assert.equal(
+        await selected.evaluate((node) => getComputedStyle(node).outlineStyle),
+        'solid',
+      )
+      const background = (node) => {
+        const style = getComputedStyle(node)
+
+        return [style.backgroundColor, style.getPropertyValue('--liquid-glass-tint')]
+      }
+
+      assert.notDeepEqual(await selected.evaluate(background), await initial.evaluate(background))
+
+      if (repeat === 'custom') {
+        await editor.getByRole('button', { name: '再加一个时间' }).click()
+        await save.click()
+        await editor
+          .getByRole('alert')
+          .getByText('选择未来的执行时间', { exact: false })
+          .waitFor()
+        const extraDate = editor.getByRole('button', { name: '执行时间 2：日期' })
+        const extraTime = editor.getByRole('button', { name: '执行时间 2：时间' })
+        const normalDate = editor.getByRole('button', { name: '日期时间：日期' })
+        assert.ok((await extraDate.boundingBox()).height < (await normalDate.boundingBox()).height)
+        assert.equal((await extraDate.boundingBox()).height, (await extraTime.boundingBox()).height)
+        await extraDate.click()
+        const popup = page.getByRole('dialog', { name: '选择日期' })
+        await popup.getByRole('button', { name: '下个月' }).click()
+        await popup
+          .getByRole('button', { name: new RegExp('^\\d{4}-\\d{2}-15$') })
+          .click()
+        await popup.waitFor({ state: 'hidden' })
+        assert.ok(
+          await editor.evaluate(
+            (node) => node.scrollWidth <= node.clientWidth + 1,
+          ),
+        )
+      }
+
+      assert.ok(
+        await save.evaluate(
+          (node) =>
+            Math.abs(
+              node.getBoundingClientRect().right -
+                node.parentElement.getBoundingClientRect().right,
+            ) < 2,
+        ),
+      )
+
+      await save.click()
+
+      await drawer.getByText('验收记录').waitFor()
+      const submitted = await page.evaluate(() => window.scheduleSave)
+      const button = drawer.getByRole('button', { name: '立即执行' })
+
+      assert.equal(submitted.repeat, repeat)
+      if (repeat === 'custom') {
+        assert.equal(submitted.dates.length, 2)
+        assert.equal(submitted.at, submitted.dates[0])
+        assert.ok(submitted.dates[1] > submitted.dates[0])
+      }
+      assert.deepEqual(submitted.attachmentIds, ['1', '2'])
+      assert.ok(
+        (await button.boundingBox()).height <
+          (await create.boundingBox()).height,
+      )
+
+      await page.evaluate(() => window.setScheduleLoginRequired(true))
+      assert.equal(await button.isDisabled(), true)
+      assert.equal(await page.evaluate(() => window.scheduleRuns), 0)
+      await drawer.getByText('请先登录或配置任务使用的模型接入').waitFor()
+
+      await page.evaluate(() => window.setScheduleLoginRequired(false))
+      await button.click()
+      assert.equal(await page.evaluate(() => window.scheduleRuns), 1)
+
+      const remove = drawer.getByRole('button', { name: '删除', exact: true })
+      const confirm = page.getByRole('dialog', { name: '删除定时任务' })
+      await remove.click()
+      await confirm.getByText('验收记录', { exact: false }).waitFor()
+      assert.ok(await page.locator('.schedule-card').isVisible())
+      assert.ok((await confirm.boundingBox()).width <= 360)
+      assert.ok((await confirm.boundingBox()).height < 260)
+      await confirm.getByRole('button', { name: '取消' }).click()
+      await confirm.waitFor({ state: 'hidden' })
+      await drawer.getByText('验收记录').waitFor()
+      assert.deepEqual(await page.evaluate(() => window.scheduleRemovals), [])
+
+      await remove.click()
+      await page.keyboard.press('Escape')
+      await confirm.waitFor({ state: 'hidden' })
+      await drawer.getByText('验收记录').waitFor()
+
+      await page.evaluate(() => { window.scheduleRemoveError = true })
+      await remove.click()
+      const confirmRemove = confirm.getByRole('button', { name: '确认删除' })
+      await confirmRemove.click()
+      await confirm.getByRole('alert').getByText('删除失败，请重试').waitFor()
+      assert.ok(await page.locator('.schedule-card').isVisible())
+      await page.evaluate(() => { window.scheduleRemoveError = false })
+      await confirmRemove.click()
+      await confirm.waitFor({ state: 'hidden' })
+      await drawer.getByText('暂无定时任务').waitFor()
+      assert.deepEqual(await page.evaluate(() => window.scheduleRemovals), [
+        { id: submitted.id, revision: 1 },
+        { id: submitted.id, revision: 1 },
+      ])
+
+      await drawer.getByRole('button', { name: '关闭定时任务' }).click()
+
+      await drawer.waitFor({ state: 'hidden' })
+
+      assert.deepEqual(errors, [])
+
+      await page.close()
+    }
+  },
+)
+
+test(
+  '传统模式窄屏可打开收起的定时任务、独立 MCP 和功能清单',
+  { timeout: 60000 },
+  async (context) => {
+    const browser = await launchBrowser(context)
+
+    for (const width of [320, 390]) {
+      const { page, errors } = await openFixturePage(browser, width, 'dark')
+
+      await page.addStyleTag({
+        path: resolve(mobile, 'src/pages/workspace/omni/omni.css'),
+      })
+      const trigger = page.getByRole('button', { name: '收起的功能' })
+      const menu = page.getByRole('dialog', { name: '收起的功能' })
+
+      assert.ok(
+        await trigger.evaluate(
+          (button) => button.getBoundingClientRect().right <= innerWidth,
+        ),
+      )
+      await trigger.click()
+      await menu.getByRole('button', { name: '定时任务' }).click()
+      const schedule = page.getByRole('dialog', { name: '定时任务' })
+
+      await schedule.getByRole('button', { name: '关闭定时任务' }).click()
+      await schedule.waitFor({ state: 'hidden' })
+      await trigger.click()
+      await menu.getByRole('button', { name: 'MCP 连接' }).click()
+      const mcp = page.getByRole('dialog', { name: 'MCP 连接' })
+
+      if (width === 320) {
+        await mcp.getByRole('button', { name: '启用并使用' }).click()
+      }
+
+      await mcp.getByRole('button', { name: '接口工作台' }).click()
+      const service = page.getByRole('dialog', { name: '接口工作台' })
+
+      await service.getByText('接入配置', { exact: true }).waitFor()
+      await service.getByText('read_api', { exact: true }).waitFor()
+      assert.ok(
+        await service.evaluate(
+          (node) => node.scrollWidth <= node.clientWidth + 1,
+        ),
+      )
+      await service.getByRole('button', { name: '全部 MCP' }).click()
+      await mcp.getByRole('button', { name: '关闭' }).click()
+      await mcp.waitFor({ state: 'hidden' })
+      await trigger.click()
+      await menu.getByRole('button', { name: '功能清单' }).click()
+      const features = page.getByRole('region', { name: '功能清单' })
+
+      await features
+        .getByRole('button', { name: '让小 R 创建定时任务' })
+        .scrollIntoViewIfNeeded()
+      assert.ok(
+        await features.evaluate(
+          (node) =>
+            node.getBoundingClientRect().right <= innerWidth &&
+            node.scrollWidth <= node.clientWidth + 1,
+        ),
+      )
+      assert.deepEqual(errors, [])
+      await page.close()
+    }
+  },
+)
 
 test('全能模式顶栏留出标题、路径和内存间距，窄屏两侧分行', { timeout: 90000 }, async (context) => {
   const browser = await launchBrowser(context)
@@ -1391,6 +1886,32 @@ test(
       assert.equal(layout.sourceClipped, width === 320)
 
       assert.equal(layout.modelClipped, width === 320)
+
+      await page.evaluate((name) => window.showAssistantSource(name), source)
+
+      const assistantHeaders = page.locator('.assistant .byline')
+      const assistantLabel = assistantHeaders.last().locator('.execution-source')
+
+      await assistantLabel.waitFor()
+
+      assert.deepEqual(
+        await assistantHeaders.locator('.execution-source').allTextContents(),
+        ['Codex', source],
+      )
+
+      assert.equal(await assistantLabel.getAttribute('title'), source)
+
+      assert.ok(
+        await assistantHeaders.last().evaluate((element) => {
+          const label = element.querySelector('.execution-source')
+          const duration = element.querySelector('.turn-duration')
+
+          return (
+            Math.abs(element.getBoundingClientRect().right - label.getBoundingClientRect().right) < 1 &&
+            duration.getBoundingClientRect().right <= label.getBoundingClientRect().left
+          )
+        }),
+      )
 
       assert.deepEqual(errors, [])
 
@@ -3833,6 +4354,55 @@ test(
 )
 
 test(
+  '小R会话进展把运行状态和转圈放在卡片第一行右侧',
+  { timeout: 60000 },
+  async (context) => {
+    const browser = await launchBrowser(context)
+
+    for (const width of [320, 1200]) {
+      const { page } = await openFixturePage(browser, width, 'dark')
+
+      await page.addStyleTag({
+        path: resolve(mobile, 'src/pages/workspace/omni/omni.css'),
+      })
+
+      await page.evaluate(() => window.showOmniProgress())
+
+      const cards = page.locator('.omni-task')
+      const header = cards.first().locator('.omni-task-line')
+
+      await header.getByText('小R会话', { exact: true }).waitFor()
+
+      await header.getByText('运行中', { exact: true }).waitFor()
+
+      await header.locator('.loading-orbit').waitFor()
+
+      const { titleBelow, rightGap } = await header.evaluate((line) => {
+        const headerBox = line.getBoundingClientRect()
+        const titleBox = line.parentElement.querySelector('.omni-task-name').getBoundingClientRect()
+        const statusBox = line.querySelector('.omni-task-status').getBoundingClientRect()
+
+        return {
+          titleBelow: titleBox.top >= headerBox.bottom,
+          rightGap: Math.abs(headerBox.right - statusBox.right),
+        }
+      })
+
+      assert.ok(titleBelow)
+
+      assert.ok(rightGap <= 1, '第一行状态离右边缘 ' + rightGap + 'px')
+
+      assert.equal(
+        await cards.last().locator('.omni-task-line .omni-task-name').innerText(),
+        '项目目录',
+      )
+
+      await page.close()
+    }
+  },
+)
+
+test(
   '混排图片和打开后的预览都能右键复制原图',
   { timeout: 90000 },
   async (context) => {
@@ -3914,6 +4484,32 @@ test(
     await filePreview.evaluate((image) => image.decode())
 
     await copyOriginal(filePreview)
+
+    assert.ok(await filePreview.isVisible())
+
+    await page.locator('.webpage-backdrop').click({ position: { x: 2, y: 2 } })
+
+    await filePreview.waitFor({ state: 'hidden' })
+
+    await page.evaluate(() => {
+      const input = document.createElement('textarea')
+
+      input.addEventListener('paste', (event) => {
+        input.value = event.clipboardData?.files[0]?.type || ''
+
+        event.preventDefault()
+      })
+
+      document.body.append(input)
+
+      input.focus()
+    })
+
+    await page.keyboard.press('Control+V')
+
+    assert.equal(await page.locator('body > textarea').inputValue(), 'image/png')
+
+    await page.locator('body > textarea').evaluate((input) => input.remove())
 
     await page.evaluate(
       (picture) =>
@@ -5700,7 +6296,7 @@ test(
       ...header.matchAll(new RegExp('<AppIcon[^>]*name="([^"]+)"', 'g')),
     ].map((match) => match[1])
 
-    assert.deepEqual(headerIcons.slice(-2), ['plugin', 'settings'])
+    assert.deepEqual(headerIcons.slice(-3), ['plugin', 'menu', 'settings'])
 
     const composerSource = new RegExp(
       '<ComposerBar\\b[\\s\\S]*?\\n {6}\\/>',
@@ -5714,7 +6310,7 @@ test(
 
     assert.match(
       source,
-      new RegExp('@open-resources="resourceDetailsVisible = true"'),
+      new RegExp("@open-resources=\"resourceDetails(?:Visible = true|Section = 'sessions')\""),
     )
 
     const browser = await launchBrowser(context)

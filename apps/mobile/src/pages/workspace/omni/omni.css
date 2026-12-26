@@ -307,7 +307,7 @@
   font-weight: 600;
 }
 
-.omni-workspace .omni-header-button,
+:is(.omni-workspace, .traditional-features-overlay) .omni-header-button,
 .omni-workspace
   :is(.omni-device-link, .omni-github-button, .omni-fullscreen-button) {
   display: inline-flex;
@@ -513,6 +513,29 @@
   width: clamp(216px, calc((100vw - 632px) / 2), 280px);
   max-height: none;
   box-shadow: none;
+}
+
+.omni-overlays.traditional-features-overlay {
+  --omni-line: var(--neutral-38);
+  --omni-ink: var(--neutral-ee);
+  --omni-muted: var(--neutral-bf);
+  position: fixed;
+  inset: 0;
+  height: auto;
+  z-index: 95;
+}
+
+.traditional-features-overlay .omni-side-panels {
+  position: absolute;
+  inset: 0;
+  height: auto;
+}
+
+.traditional-features-overlay .omni-history {
+  top: max(64px, var(--safe-inset-top));
+  bottom: max(12px, var(--safe-inset-bottom));
+  width: min(380px, calc(100% - 24px));
+  border: 1px solid var(--neutral-38);
 }
 
 .workspace-main.omni-native {
@@ -1908,13 +1931,13 @@
   background: var(--transparent);
 }
 
-.omni-workspace .omni-history .omni-menu-row {
+:is(.omni-workspace, .traditional-features-overlay) .omni-history .omni-menu-row {
   --radius-pill: var(--radius-8);
   border-radius: var(--radius-8);
   font-size: 13px;
 }
 
-.omni-workspace .omni-history .omni-history-project {
+:is(.omni-workspace, .traditional-features-overlay) .omni-history .omni-history-project {
   min-height: 36px;
   font-size: 14px;
 }
@@ -1932,7 +1955,7 @@
   scrollbar-color: var(--neutral-57) var(--transparent);
 }
 
-.omni-workspace .omni-history .omni-feature-row {
+:is(.omni-workspace, .traditional-features-overlay) .omni-history .omni-feature-row {
   flex-direction: column;
   align-items: flex-start;
   gap: 3px;
@@ -2064,7 +2087,7 @@
   overflow-wrap: anywhere;
 }
 
-.omni-workspace .omni-menu-row {
+:is(.omni-workspace, .traditional-features-overlay) .omni-menu-row {
   display: flex;
   justify-content: flex-start;
   align-items: center;
@@ -2079,7 +2102,7 @@
   text-align: left;
 }
 
-.omni-workspace .omni-menu-row:not(.workspace-selection-surface) {
+:is(.omni-workspace, .traditional-features-overlay) .omni-menu-row:not(.workspace-selection-surface) {
   background: var(--transparent);
 }
 

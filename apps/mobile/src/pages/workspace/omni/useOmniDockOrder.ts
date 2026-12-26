@@ -17,6 +17,8 @@ type DockCollapseMode = 'narrow' | 'fixed'
 type DockCollapsePreference = DockCollapseMode | 'visible'
 const defaultCollapseModes = new Map<string, DockCollapseMode>([
   ['features', 'fixed'],
+  ['mcp', 'fixed'],
+  ['task-schedules', 'fixed'],
 ])
 // #ifdef H5
 const desktopCookie = 'coder-desktop-dock-order='

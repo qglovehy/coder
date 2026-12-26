@@ -1,4 +1,5 @@
 import type { FeatureCall } from './index'
+import { workspaceManagementVersion } from './management'
 
 export const automaticWorkspaceVersion = 4
 export const automaticWorkspaceCapability = 'assistant.workspace-actions'
@@ -27,7 +28,8 @@ export const workspaceProjectRemoveCapability = 'assistant.project-remove'
 export function supportsWorkspaceKnowledgeCapture(version?: number) {
   return (
     version === workspaceKnowledgeCaptureVersion ||
-    version === workspaceProjectRemoveVersion
+    version === workspaceProjectRemoveVersion ||
+    version === workspaceManagementVersion
   )
 }
 
@@ -136,6 +138,8 @@ const routine = new Set([
   'agent.list',
   'thread.stop',
   'project.list',
+  'mcp.list',
+  'schedule.list',
 ])
 
 // 明确的破坏性命令不能通过模型的 confirm:false 放行。

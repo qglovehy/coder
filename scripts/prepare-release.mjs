@@ -269,7 +269,7 @@ export function rewriteReleaseImports(source, file) {
 
           value = value
             .replaceAll('apps/pc-agent/src/', 'apps/pc-agent/app/')
-            .replaceAll('packages/protocol/src/', 'packages/protocol/app/')
+            .replaceAll('/protocol/src/', '/protocol/app/')
             .replaceAll('packages/plugin-sdk/src/', 'packages/plugin-sdk/app/')
             .replaceAll(
               'packages/plugin-harness/src/',

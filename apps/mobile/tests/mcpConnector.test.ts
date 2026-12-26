@@ -80,6 +80,101 @@ function surface(platform: 'h5' | 'app') {
 }
 
 for (const platform of ['h5', 'app'] as const) {
+  test(`${platform}: 独立 MCP 抽屉点击服务后只显示该服务的配置和工具`, async () => {
+    const { connectionView } = await import(
+      new URL('../../../plugins/mcp-connector/views.mjs', import.meta.url).href
+    )
+    const servers = [
+      {
+        id: 'docs',
+        name: '文档',
+        enabled: true,
+        disabledTools: [],
+        connection: JSON.stringify({
+          url: 'https://example.org/mcp',
+          headers: { Authorization: 'Bearer private-test-value' },
+        }),
+      },
+      {
+        id: 'notes',
+        name: '笔记',
+        enabled: false,
+        disabledTools: [],
+        connection: JSON.stringify({ url: 'https://example.org/notes' }),
+      },
+    ]
+    const connections = new Map([
+      [
+        'docs',
+        { state: { status: 'ready', tools: [{ name: 'read_documents' }] } },
+      ],
+    ])
+    const render = (kind: string, input = {}) =>
+      pluginView(
+        connectionView(
+          servers,
+          connections,
+          { ...input, kind },
+          JSON.parse,
+          undefined,
+          new Map(),
+          undefined,
+          [],
+          true,
+        ),
+      )
+    const props = reactive({
+      view: render('home'),
+      busy: false,
+      disabled: false,
+      invoke: async (action: string, input: object) => {
+        props.view = render(action === 'edit' ? 'form' : action, input)
+
+        return props.view
+      },
+    })
+    const root = node('root')
+    const component = surface(platform)
+    const app = renderer().createApp({ render: () => h(component, props) })
+
+    app.mount(root)
+
+    try {
+      assert.equal(props.view.cardLayout, 'grid')
+
+      assert.doesNotMatch(text(root), new RegExp('read_documents'))
+
+      await click(root, '文档已连接 · 1 个工具')
+
+      assert.match(text(root), new RegExp('接入配置.*read_documents', 's'))
+
+      assert.doesNotMatch(text(root), new RegExp('笔记|private-test-value'))
+
+      await click(root, '编辑')
+
+      assert.ok(field(root, 'Bearer 令牌'))
+
+      assert.doesNotMatch(
+        JSON.stringify(props.view),
+        new RegExp('private-test-value'),
+      )
+
+      await click(root, '取消')
+
+      assert.match(text(root), new RegExp('read_documents'))
+
+      await click(root, '全部 MCP')
+
+      await click(root, '笔记已停用')
+
+      assert.match(text(root), new RegExp('接入配置.*服务已停用', 's'))
+
+      assert.doesNotMatch(text(root), new RegExp('read_documents'))
+    } finally {
+      app.unmount()
+    }
+  })
+
   test(`${platform}: 编辑项目修复指令和操作开关后保存，取消丢弃草稿`, async () => {
     const { createPlugin } = await import(
       new URL('../../../plugins/mcp-connector/index.mjs', import.meta.url).href

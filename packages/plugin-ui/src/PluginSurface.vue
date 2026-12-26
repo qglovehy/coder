@@ -445,7 +445,10 @@ watch(() => props.view, syncFrame)
 </script>
 
 <template>
-  <view class="plugin-surface">
+  <view
+    class="plugin-surface"
+    :class="{ 'plugin-card-grid': view.cardLayout === 'grid' }"
+  >
     <!-- #ifdef H5 -->
     <iframe
       v-if="view.html"
@@ -635,6 +638,18 @@ watch(() => props.view, syncFrame)
 .plugin-surface {
   min-width: 0;
   font-size: 13px;
+}
+.plugin-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 10px;
+  align-items: start;
+}
+.plugin-card-grid > :not(.plugin-card) {
+  grid-column: 1 / -1;
+}
+.plugin-card-grid > .plugin-card {
+  margin: 0;
 }
 .plugin-actions {
   display: flex;

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { RemoteWebPage } from '@/types/protocol'
+import { useOutsideDismiss } from '@/composables/useOutsideDismiss'
 import AppIcon from './AppIcon.vue'
 import AppScrollView from './AppScrollView.vue'
 import MotionPresence from './MotionPresence.vue'
@@ -40,6 +41,20 @@ originalAction = '下载附件副本'
 const copyMenu = ref<InstanceType<typeof ImageCopyMenu>>()
 // #endif
 const webAddress = new RegExp('^https?://', 'i')
+
+// 鼠标点击由遮罩处理，避免把传送到 body 的图片菜单当作弹窗外点击。
+useOutsideDismiss(
+  computed({
+    get: () => props.visible,
+    set: (visible) => {
+      if (!visible) {
+        emit('close')
+      }
+    },
+  }),
+  '.webpage-reader',
+  false,
+)
 
 /** 复制原始网址或电脑上的文件路径。 */
 function copyUrl() {

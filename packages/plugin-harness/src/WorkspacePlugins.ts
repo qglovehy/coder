@@ -529,7 +529,14 @@ export class WorkspacePlugins {
           pluginId: input.pluginId,
           action: input.action,
           input: body,
-          context,
+          context:
+            input.pluginId === 'mcp-connector' && input.module === 'mcp'
+              ? {
+                  ...context,
+                  mcpDrawer: true,
+                  resetView: name === 'view' && input.resetView === true,
+                }
+              : context,
         })
 
         if (context && typeof input.pluginId === 'string' && operationId) {

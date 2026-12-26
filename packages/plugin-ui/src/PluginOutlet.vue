@@ -16,6 +16,9 @@ import type { AttachmentDraft } from '@/composables/useAttachments'
 
 const props = defineProps<{
   connected: boolean
+  dedicated?: string
+  dedicatedTitle?: string
+  excluded?: string[]
   agentKey: string
   personal?: boolean
   assistantName?: string
@@ -58,7 +61,9 @@ const selectedPlugin = computed(() =>
   plugins.value.find((plugin) => plugin.manifest.id === selected.value),
 )
 const standalone = computed(
-  () => selectedPlugin.value?.standalone && !props.projectId && !props.threadId,
+  () =>
+    Boolean(props.dedicated) ||
+    (selectedPlugin.value?.standalone && !props.projectId && !props.threadId),
 )
 const toolDisabled = computed(() =>
   Boolean(props.disabled && !standalone.value),
@@ -71,7 +76,11 @@ const visiblePlugins = computed(() => {
   )
 })
 const title = computed(() =>
-  choosing.value ? '工具' : selectedPlugin.value?.manifest.name || '工具',
+  props.dedicatedTitle
+    ? view.value?.title || props.dedicatedTitle
+    : choosing.value
+      ? '工具'
+      : selectedPlugin.value?.manifest.name || '工具',
 )
 const dialogPlugin = computed(() =>
   plugins.value.find((plugin) => plugin.manifest.id === dialog.value?.id),
@@ -89,6 +98,7 @@ function closeDialog() {
 let generation = 0
 let refreshRevision = 0
 let timer: ReturnType<typeof setTimeout> | undefined
+let resetDedicatedView = false
 const attempts = new Map<string, string>()
 
 /** 获取当前视图请求的会话参数，绝不把签名授权交给前端插件。 */
@@ -127,12 +137,19 @@ async function refresh(preserve = true, background = false) {
       return
     }
 
-    plugins.value = list
+    const available = list.filter(({ manifest }) =>
+      props.dedicated
+        ? manifest.id === props.dedicated
+        : !props.excluded?.includes(manifest.id),
+    )
 
-    if (!list.some((plugin) => plugin.manifest.id === selected.value)) {
+    plugins.value = available
+
+    if (!available.some((plugin) => plugin.manifest.id === selected.value)) {
       selected.value =
-        list.find((plugin) => plugin.enabled)?.manifest.id ||
-        list[0]?.manifest.id ||
+        props.dedicated ||
+        available.find((plugin) => plugin.enabled)?.manifest.id ||
+        available[0]?.manifest.id ||
         ''
 
       preserve = false
@@ -149,12 +166,18 @@ async function refresh(preserve = true, background = false) {
         await props.request('plugins.view', {
           ...scope(),
           pluginId: selected.value,
+          ...(props.dedicated && {
+            module: 'mcp',
+            resetView: resetDedicatedView,
+          }),
         }),
       )
 
       if (epoch !== generation || revision !== refreshRevision) {
         return
       }
+
+      resetDedicatedView = false
 
       if (preserve && view.value) {
         next.fields = view.value.fields
@@ -524,6 +547,7 @@ async function invoke(action: string, input: Record<string, unknown>) {
       ...scope(),
       pluginId,
       action,
+      ...(props.dedicated && { module: 'mcp' }),
       input: { ...input, _coderOperationId: operationId },
     })
 
@@ -562,7 +586,13 @@ function toggle() {
   if (opened.value) {
     error.value = ''
 
-    choosing.value = true
+    choosing.value = !props.dedicated
+
+    resetDedicatedView = Boolean(props.dedicated)
+
+    if (props.dedicated) {
+      selected.value = props.dedicated
+    }
 
     void refresh()
   } else {
@@ -599,7 +629,11 @@ function close() {
  * @param id 代理返回的已登记工具标识。
  */
 function openToolById(id: string) {
-  if (locked.value) {
+  if (
+    locked.value ||
+    props.excluded?.includes(id) ||
+    (props.dedicated && props.dedicated !== id)
+  ) {
     return
   }
 
@@ -785,7 +819,11 @@ watch(
 
     config.value = {}
 
-    choosing.value = true
+    choosing.value = !props.dedicated
+
+    if (props.dedicated) {
+      selected.value = props.dedicated
+    }
 
     search.value = ''
   },
@@ -824,9 +862,12 @@ onBeforeUnmount(() => {
     @close="close"
   >
     <view v-if="opened" class="plugin-panel">
-      <view v-if="!choosing || error" class="plugin-toolbar plugin-navigation">
+      <view
+        v-if="(!choosing && !dedicated) || error"
+        class="plugin-toolbar plugin-navigation"
+      >
         <button
-          v-if="!choosing"
+          v-if="!choosing && !dedicated"
           class="plugin-nav-button plugin-back workspace-surface-control"
           hover-class="none"
           :disabled="locked"

@@ -35,6 +35,9 @@ import { AssistantTeam } from '../src/services/AssistantTeam'
 import { PersonalAssistant } from '../src/services/PersonalAssistant'
 import { PromptLibrary } from '../src/services/PromptLibrary'
 import { UnifiedWorkspace } from '../src/services/UnifiedWorkspace'
+import { TaskSchedules } from '../src/services/TaskSchedules'
+import { nextChinaCalendarTime } from '../src/services/TaskScheduleCalendar'
+import { taskScheduleAttachmentScope, type TaskSchedule } from '@coder/protocol/taskSchedule'
 import { WorkspaceHistory } from '../src/services/WorkspaceHistory'
 import { mixedAnswerVersion } from '@coder/protocol/mixedAnswer'
 import { mixedAnswerExamples } from '@coder/mixed-answer/source'
@@ -543,6 +546,336 @@ function fixture(
     knowledge,
   }
 }
+
+test('法定工作日包含补班，节假日只包含公布的假期，按北京时间排程', () => {
+  const time = (value: string) => Date.parse(value + '+08:00')
+
+  for (const [repeat, anchor, expected] of [
+    ['workday', '2026-10-01T09:30', '2026-10-08T09:30'],
+    ['workday', '2026-10-10T09:30', '2026-10-10T09:30'],
+    ['workday', '2027-01-30T00:30', '2027-01-31T00:30'],
+    ['holiday', '2027-01-30T09:30', '2027-02-05T09:30'],
+    ['holiday', '2026-12-31T09:30', '2027-01-01T09:30'],
+  ] as const) {
+    assert.equal(nextChinaCalendarTime(time(anchor), repeat, time(anchor) - 1), time(expected))
+  }
+
+  const target = time('2027-10-07T09:30')
+
+  assert.equal(nextChinaCalendarTime(target, 'holiday', target), null)
+
+  assert.equal(nextChinaCalendarTime(time('2027-02-05T09:30'), 'holiday', time('2027-02-06T09:30')), time('2027-02-07T09:30'))
+})
+
+test('自定义定时任务重启后按顺序执行每个日期，补跑时不会重复或漏跑', async (context) => {
+  const f = fixture(context)
+  const path = join(f.root, 'custom-schedules.json')
+  const provider = { provider: 'codex' as const }
+  const started: number[] = []
+  const port = {
+    ready: async () => {},
+    start: async (_task: TaskSchedule, run: TaskSchedule['runs'][number]) => {
+      started.push(run.at)
+
+      return run.id
+    },
+    status: () => ({ state: 'completed' as const }),
+    changed: () => {},
+  }
+  let schedules = new TaskSchedules(path, port)
+
+  context.after(() => schedules.close())
+  const request = (action: string, input?: unknown) =>
+    schedules.handle(action, input, provider)
+  const first = Date.now() + 60_000
+  const second = first + 60_000
+  const input = {
+    id: 'custom-schedule',
+    name: '整理笔记',
+    text: '整理工作目录的笔记',
+    at: first,
+    repeat: 'custom',
+    dates: [second, first],
+  }
+
+  assert.throws(
+    () => request('create', { ...input, dates: [first, first] }),
+    new RegExp('不同'),
+  )
+
+  assert.throws(
+    () => request('create', { ...input, dates: [second] }),
+    new RegExp('第一个'),
+  )
+
+  assert.throws(
+    () =>
+      request('create', {
+        ...input,
+        at: first - 180_000,
+        dates: [first - 180_000, second],
+      }),
+    new RegExp('未来'),
+  )
+
+  assert.throws(
+    () =>
+      request('create', {
+        ...input,
+        dates: Array.from({ length: 31 }, (_, i) => first + i * 60_000),
+      }),
+    new RegExp('最多 30 个'),
+  )
+
+  assert.deepEqual(request('list').tasks, [])
+
+  const task = request('create', input).tasks[0]
+
+  assert.deepEqual(task.dates, [first, second])
+
+  assert.equal(task.nextAt, first)
+
+  assert.equal(
+    request('create', { ...input, dates: [first, second] }).tasks.length,
+    1,
+  )
+
+  schedules.close()
+
+  schedules = new TaskSchedules(path, port)
+
+  await schedules.tick(first - 1)
+
+  assert.deepEqual(started, [])
+
+  await schedules.tick(second + 1)
+
+  assert.deepEqual(started, [first])
+
+  assert.equal(request('list').tasks[0].nextAt, second)
+
+  await schedules.tick(second + 2)
+
+  await schedules.tick(second + 3)
+
+  await schedules.tick(second + 4)
+
+  await schedules.tick(second + 5)
+
+  const completed = request('list').tasks[0]
+
+  assert.deepEqual(started, [first, second])
+
+  assert.deepEqual(
+    completed.runs.map(({ state }) => state),
+    ['completed', 'completed'],
+  )
+
+  assert.equal(completed.nextAt, null)
+
+  assert.equal(completed.enabled, false)
+})
+
+test('定时任务在小 R 目录执行，未登录不发送，附件重启后仍随任务执行', async (context) => {
+  const f = fixture(context)
+  const provider = { provider: 'codex' as const }
+  const file = join(f.root, 'task-schedules.json')
+  const port = {
+    start: (task: TaskSchedule, run: { id: string }) =>
+      f.workspace.startScheduledTask(provider, { ...task, id: run.id }),
+    ready: () => f.workspace.requireScheduledTaskAccess(provider),
+    status: (threadId: string) => f.workspace.scheduledTaskStatus(threadId),
+    changed: () => {},
+  }
+  const engine = f.engines.get('codex')!
+  const original = engine.handle.bind(engine)
+  const queue = new PromptQueue(
+    undefined,
+    (snapshot) => engine.changed('promptQueue.updated', { ...snapshot }),
+    () => true,
+    async (entry) =>
+      original('turn.start', {
+        ...entry,
+        attachmentIds: entry.attachments.map(({ id }) => id),
+      }, f.phone),
+  )
+
+  engine.handle = async (action, payload, client) => {
+    if (action !== 'promptQueue.enqueue') {
+      return original(action, payload, client)
+    }
+
+    engine.calls.push({ action, payload: structuredClone(payload) })
+    const { id, threadId, projectId, text } = payload as Record<
+      'id' | 'threadId' | 'projectId' | 'text',
+      string
+    >
+
+    assert.ok(client.threads.has(threadId))
+
+    queue.enqueue({
+      id,
+      threadId,
+      projectId,
+      text,
+      settings: userSettings(payload.settings),
+      attachments: (payload.attachmentIds as string[]).map((id) => {
+        const { name, mime, size } = engine.files.get(id)!
+
+        return { id, name, mime, size, kind: mime.startsWith('image/') ? 'image' : 'file' }
+      }),
+      status: 'pending',
+      error: '',
+    })
+
+    return { ...queue.snapshot(threadId), acceptedId: id }
+  }
+  let schedules = new TaskSchedules(file, port, f.workspace.attachments)
+
+  context.after(() => schedules.close())
+  const request = (action: string, payload?: unknown) =>
+    schedules.handle(action, payload, provider, f.phone)
+  const projectId = taskScheduleAttachmentScope
+  const uploaded = []
+
+  for (const [name, mime, data] of [
+    ['reference.png', 'image/png', 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV9sAAAAASUVORK5CYII='],
+    ['notes.txt', 'text/plain', Buffer.from('附件正文').toString('base64')],
+  ]) {
+    const { id } = (await f.request('attachment.begin', {
+      projectId, name, mime, size: Buffer.from(data, 'base64').length,
+    })) as { id: string }
+
+    await f.request('attachment.chunk', { projectId, id, offset: 0, data })
+
+    await f.request('attachment.finish', { projectId, id })
+
+    uploaded.push({ id, data })
+  }
+  const at = Date.now() + 1000
+  const input = {
+    id: 'task-schedule-test',
+    name: '整理笔记',
+    text: '整理工作目录的笔记',
+    at,
+    repeat: 'daily',
+    attachmentIds: uploaded.map(({ id }) => id),
+  }
+
+  assert.throws(
+    () => request('create', { ...input, at: Date.now() - 1 }),
+    new RegExp('未来'),
+  )
+  const task = request('create', input).tasks[0]
+
+  assert.deepEqual(task.attachments?.map(({ kind }) => kind), ['image', 'file'])
+
+  assert.throws(() => request('create', { ...input, id: 'another-task' }), new RegExp('附件已失效'))
+
+  assert.equal(request('create', input).tasks.length, 1)
+
+  schedules.close()
+
+  schedules = new TaskSchedules(file, port, f.workspace.attachments)
+
+  assert.throws(
+    () => request('pause', { id: task.id, revision: 0 }),
+    new RegExp('任务已变化'),
+  )
+
+  await schedules.tick(at - 1)
+
+  assert.equal(engine.sessions.size, 0)
+
+  engine.authenticationRequired = true
+
+  await assert.rejects(schedules.runNow(task, provider), new RegExp('请先登录'))
+
+  await schedules.tick(at + 16000)
+
+  assert.equal(engine.sessions.size, 0)
+
+  assert.equal(request('list').tasks[0].nextAt, at)
+
+  assert.deepEqual(request('list').tasks[0].runs, [])
+
+  assert.ok(!engine.calls.some(({ action }) => action === 'promptQueue.enqueue'))
+
+  engine.authenticationRequired = false
+
+  await schedules.tick(at + 32000)
+  const first = request('list').tasks[0].runs[0]
+
+  assert.equal(first.state, 'queued')
+
+  assert.ok(first.threadId)
+  const record = f.workspace.history.conversations.get(first.threadId)!
+
+  assert.equal(record.projectId, assistantWorkProject.id)
+
+  assert.equal(record.permissionMode, 'ask')
+
+  const sent = engine.calls.find(({ action }) => action === 'promptQueue.enqueue')!.payload
+  const sentAttachments = sent.attachmentIds as string[]
+
+  assert.deepEqual(sentAttachments.map((id) => engine.files.get(id)?.data), uploaded.map(({ data }) => data))
+
+  assert.match(
+    f.registry.resolve(record.projectId),
+    new RegExp('assistant-workspace.*tasks'),
+  )
+
+  assert.throws(() => request('remove', task), new RegExp('执行结束'))
+
+  await assert.rejects(schedules.runNow(task, provider), new RegExp('正在进行'))
+
+  schedules.close()
+
+  schedules = new TaskSchedules(file, port, f.workspace.attachments)
+
+  assert.equal(request('list').tasks[0].runs[0].id, first.id)
+
+  for (
+    let i = 0;
+    i < 50 && !engine.sessions.get(record.bindings[0].threadId)?.running;
+    i++
+  ) {
+    await delay(10)
+  }
+
+  await schedules.tick(at)
+
+  assert.equal(request('list').tasks[0].runs[0].state, 'running')
+
+  assert.deepEqual(
+    engine.calls.find(({ action }) => action === 'turn.start')?.payload.attachmentIds,
+    sentAttachments,
+  )
+
+  engine.complete(record.bindings[0].threadId)
+
+  await schedules.tick(at)
+  const updated = request('list').tasks[0]
+
+  assert.equal(updated.runs[0].state, 'completed')
+
+  assert.ok(updated.nextAt! > at)
+
+  assert.equal(engine.sessions.size, 1)
+  const paused = request('pause', updated).tasks[0]
+
+  assert.equal(paused.nextAt, null)
+
+  await schedules.tick(updated.nextAt!)
+
+  assert.equal(engine.sessions.size, 1)
+
+  assert.deepEqual(request('remove', paused).tasks, [])
+
+  assert.throws(() => f.workspace.attachments.queued(projectId, uploaded.map(({ id }) => id)))
+
+  assert.ok(sentAttachments.every((id) => engine.files.has(id)))
+})
 
 test('查询指定会话额度使用该会话的接入，归属错误或模型已切换时拒绝结果', async (context) => {
   const f = fixture(context, true)

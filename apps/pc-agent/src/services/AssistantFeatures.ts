@@ -311,6 +311,39 @@ function prepareFeature(raw: unknown, text: string) {
   const missing = (key: string) =>
     args[key] == null || (typeof args[key] === 'string' && !args[key].trim())
   switch (raw.id) {
+    case 'mcp.manage':
+      if (missing('operation')) {
+        return '你想对 MCP 连接做什么？'
+      }
+
+      if (args.operation !== 'import' && missing('name')) {
+        return '要管理哪个 MCP？请提供服务名称。'
+      }
+
+      if (
+        ['add', 'edit', 'import'].includes(String(args.operation)) &&
+        missing('configuration')
+      ) {
+        return '请提供 MCP 的连接地址或配置。认证信息可以在 MCP 连接界面填写。'
+      }
+      break
+    case 'schedule.create':
+      if (missing('text')) {
+        return '定时任务要让小 R 做什么？'
+      }
+
+      if (missing('at')) {
+        return '你希望什么时候开始执行？'
+      }
+
+      if (missing('repeat')) {
+        args.repeat = 'once'
+      }
+
+      if (missing('name')) {
+        args.name = String(args.text).slice(0, 40)
+      }
+      break
     case 'project.remove':
       if (missing('project')) {
         return '要移除哪个项目？发个项目名或关键词就行。'

@@ -2889,6 +2889,13 @@ export class PersonalAssistant {
           automaticCalls([fallbackCall], userRequest)
         const workspaceState = modern
           ? {
+              ...(workspaceFeatures?.some(
+                ({ id }) => id === 'schedule.create',
+              ) && {
+                computerTime: new Date().toISOString(),
+                computerTimeZone:
+                  Intl.DateTimeFormat().resolvedOptions().timeZone,
+              }),
               currentProject: turn.workspace?.projectId,
               currentThread: turn.workspace?.threadId,
               lastTask: previousTask && {

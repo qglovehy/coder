@@ -34,6 +34,8 @@ import {
 } from './project'
 import { interruptTurn } from './turn'
 import { transport } from './transport'
+import { usesChinaCalendar, type TaskScheduleList } from '@coder/protocol/taskSchedule'
+import type { PluginInfo } from '../../../../packages/plugin-sdk/src/index'
 import { downloadKnowledgeBackup, restoreKnowledgeFile } from './knowledgeFiles'
 import type { PickedAttachment } from './attachmentPicker'
 import { readThreadUsage } from './usage'
@@ -125,6 +127,7 @@ export async function compactConversation(
 
 export interface WorkspaceActions {
   active: () => boolean
+  operationId?: string
   choose?: (title: string, options: string[]) => Promise<number>
   confirmSkill?: (target: string, remove: boolean) => Promise<boolean>
   saveAgent?: () => Promise<void>
@@ -236,6 +239,63 @@ export function workspaceActions(ui: WorkspaceActions): WorkspaceHandlers {
     if (!ui.active()) {
       throw new Error('工作区已变化，请重新发起')
     }
+  }
+  const mcp = async (
+    action: 'assistant-list' | 'assistant-manage',
+    input?: object,
+  ) => {
+    const pluginId = 'mcp-connector'
+    const list = (await transport.request('plugins.list')) as PluginInfo[]
+
+    check()
+    const plugin = list.find(({ manifest }) => manifest.id === pluginId)
+
+    if (!plugin) {
+      throw new Error('当前电脑没有 MCP 连接模块')
+    }
+
+    if (!plugin.enabled) {
+      if (action === 'assistant-list') {
+        return 'MCP 连接模块尚未启用'
+      }
+
+      await transport.request('plugins.enable', { pluginId, enabled: true })
+
+      check()
+    }
+    const result = (await transport.request('plugins.invoke', {
+      pluginId,
+      action,
+      input,
+    })) as {
+      servers: { name: string; status: string; tools: number }[]
+    }
+
+    check()
+    const labels: Record<string, string> = {
+      connecting: '正在连接',
+      ready: '已连接',
+      disabled: '已停用',
+      error: '连接失败',
+    }
+
+    return (
+      result.servers
+        .map(
+          ({ name, status, tools }) =>
+            `${name} · ${labels[status] || '状态未知'}${status === 'ready' ? ` · ${tools} 个已启用工具` : ''}`,
+        )
+        .join('\n') || '暂无 MCP 服务'
+    )
+  }
+  const schedules = async () => {
+    const list = (await transport.request(
+      'taskSchedules.list',
+    )) as TaskScheduleList
+
+    check()
+
+    return list
   }
   const skillLabel = (item: ManagedSkillSummary) =>
     item.name + ' · ' + sources[item.source]
@@ -622,6 +682,76 @@ export function workspaceActions(ui: WorkspaceActions): WorkspaceHandlers {
   }
 
   return {
+    'mcp.list': async () => mcp('assistant-list'),
+    'mcp.manage': async (args) =>
+      mcp('assistant-manage', { ...args, operationId: ui.operationId }),
+    'schedule.list': async () => {
+      const { tasks } = await schedules()
+
+      return (
+        tasks
+          .map(
+            (task) =>
+              `${task.name} · ${task.nextAt ? '下次 ' + new Date(task.nextAt).toLocaleString() : task.enabled && usesChinaCalendar(task.repeat) ? '等待节假日安排更新' : '已停止排程'}${task.runBlocked ? ' · ' + task.runBlocked : ''}${task.runs[0] ? ' · ' + { starting: '正在提交', queued: '已排队', running: '执行中', completed: '已完成', failed: '执行失败' }[task.runs[0].state] : ''}`,
+          )
+          .join('\n') || '暂无定时任务'
+      )
+    },
+    'schedule.create': async ({ name, text, at, repeat }) => {
+      check()
+
+      if (
+        !new RegExp('(?:Z|[+-]\\d{2}:\\d{2})$').test(at) ||
+        !Number.isFinite(Date.parse(at))
+      ) {
+        throw new Error('请提供带时区的首次执行时间')
+      }
+
+      if (!ui.operationId) {
+        throw new Error('本次操作已失效，请重新发起')
+      }
+
+      if (usesChinaCalendar(repeat) && !(await schedules()).calendarYears?.length) {
+        throw new Error('电脑代理需要更新后才能按法定工作日或节假日排程')
+      }
+      const { tasks } = (await transport.request('taskSchedules.create', {
+        id: ui.operationId,
+        name,
+        text,
+        at: Date.parse(at),
+        repeat,
+      })) as TaskScheduleList
+
+      check()
+      const task = tasks.find(({ id }) => id === ui.operationId)
+
+      if (!task) {
+        throw new Error('未确认定时任务已保存')
+      }
+
+      return '已保存定时任务「' + task.name + '」'
+    },
+    'schedule.manage': async ({ name, operation }) => {
+      const { tasks } = await schedules()
+      const matches = tasks.filter((task) => task.name === name)
+
+      if (matches.length !== 1) {
+        throw new Error(
+          matches.length
+            ? '有多个同名任务，请到定时任务面板选择'
+            : '找不到此定时任务',
+        )
+      }
+      const [{ id, revision }] = matches
+
+      await transport.request('taskSchedules.' + operation, { id, revision })
+
+      check()
+
+      return operation === 'run'
+        ? `已提交「${name}」，请查看执行记录`
+        : `已${{ pause: '暂停', resume: '启用', remove: '删除' }[operation]}「${name}」`
+    },
     'project.list': async () => {
       check()
       const projects = await listProjects()

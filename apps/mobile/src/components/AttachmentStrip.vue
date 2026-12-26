@@ -128,7 +128,7 @@ function fileSize(size: number) {
   gap: 10px;
   max-height: 190px;
   overflow-y: auto;
-  padding: 4px 4px 2px 0;
+  padding: 6px 6px 2px 0;
 }
 .screenshot-strip {
   max-height: none;

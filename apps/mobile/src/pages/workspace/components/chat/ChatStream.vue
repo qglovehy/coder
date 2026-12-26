@@ -20,12 +20,12 @@ import ChatScroll from './ChatScroll.vue'
 import { chatConversationRows, type ChatItemRow } from '@/services/chatRows'
 import ActivityGroup from './ActivityGroup.vue'
 import TurnDuration from './TurnDuration.vue'
+import ExecutionSource from './ExecutionSource.vue'
 import FileChangesSummary from './FileChangesSummary.vue'
 import { turnFileChanges } from '@/services/fileChanges'
 import { messageNavigationIndex } from '@/services/messageNavigation'
 import {
   cliConnectionIcon,
-  cliConnectionLabel,
   cliLabel,
   type CliProvider,
 } from '@/services/cliProfiles'
@@ -589,16 +589,10 @@ watch(
 
           <TurnDuration :turn="row.turn" />
 
-          <text
-            v-if="row.turn.execution"
-            class="execution-source"
-            :title="
-              cliConnectionLabel(row.turn.execution.provider, connections)
-            "
-            >{{
-              cliConnectionLabel(row.turn.execution.provider, connections)
-            }}</text
-          >
+          <ExecutionSource
+            :provider="row.turn.execution?.provider"
+            :connections="connections"
+          />
         </view>
 
         <text
@@ -946,17 +940,6 @@ watch(
   font-size: 13px;
   font-weight: 500;
   line-height: 20px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.execution-source {
-  flex-shrink: 0;
-  max-width: 40%;
-  margin-left: auto;
-  overflow: hidden;
-  color: var(--neutral-88);
-  font-size: 12px;
-  line-height: 18px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }

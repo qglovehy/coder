@@ -11,6 +11,7 @@ import { repairActions } from './repair-policy.mjs'
  * @param automationStatus 各后台监听的最近状态。
  * @param projectName 当前项目的显示名称。
  * @param projects 用于显示绑定名称的项目列表。
+ * @param drawer 是否显示独立 MCP 抽屉。
  */
 export function connectionView(
   servers,
@@ -21,6 +22,7 @@ export function connectionView(
   automationStatus = new Map(),
   projectName,
   projects = [],
+  drawer = false,
 ) {
   /** 获取对应服务，拒绝失效的界面操作。
    * @param id 持久化服务标识。
@@ -99,9 +101,10 @@ export function connectionView(
       actions: [
         { id: 'save', label: '保存并连接', input: { id: page.id, type } },
         {
-          id: 'home',
+          id: drawer && server ? 'tools' : 'home',
           label: server ? '取消' : '重新选择方式',
           submitForm: false,
+          ...(drawer && server && { input: { id: server.id } }),
         },
       ],
     }
@@ -197,8 +200,9 @@ export function connectionView(
         : [
             {
               id: 'empty',
-              title:
-                state?.status === 'ready'
+              title: !server.enabled
+                ? '服务已停用'
+                : state?.status === 'ready'
                   ? page.query
                     ? '没有匹配的工具'
                     : '暂无工具'
@@ -310,7 +314,7 @@ export function connectionView(
       }
     }
 
-    return {
+    const home = {
       title: 'MCP 连接',
       actions: [
         { id: 'add-http', label: '添加 HTTP', input: { type: 'http' } },
@@ -369,16 +373,25 @@ export function connectionView(
                 : undefined,
               error: server.enabled ? retryError || state?.error : '',
               actionsAlign: 'end',
-              disclosure: server.enabled
+              disclosure: drawer
                 ? {
                     action: {
-                      id: expanded ? 'home' : 'tools',
-                      label: expanded ? '收起工具' : '展开工具',
+                      id: 'tools',
+                      label: '查看接入',
                       input: { id: server.id },
+                      submitForm: false,
                     },
-                    content: expanded ? toolList(server, state) : undefined,
                   }
-                : undefined,
+                : server.enabled
+                  ? {
+                      action: {
+                        id: expanded ? 'home' : 'tools',
+                        label: expanded ? '收起工具' : '展开工具',
+                        input: { id: server.id },
+                      },
+                      content: expanded ? toolList(server, state) : undefined,
+                    }
+                  : undefined,
               actions: [
                 {
                   id: 'toggle',
@@ -416,6 +429,51 @@ export function connectionView(
             }
           })
         : [{ id: 'empty', title: '暂无 MCP 服务' }],
+    }
+
+    if (!drawer) {
+      return home
+    }
+    const server =
+      page.kind === 'tools' && servers.find(({ id }) => id === page.id)
+
+    if (!server) {
+      return {
+        ...home,
+        cardLayout: 'grid',
+        cards: home.cards.map((card) => ({ ...card, actions: undefined })),
+      }
+    }
+
+    const state = connections.get(server.id)?.state
+    const card = home.cards.find(({ id }) => id === server.id)
+    const tools = toolList(server, state)
+    let configuration = ''
+
+    try {
+      const config = connectionConfig(unseal(server.connection))
+
+      configuration = `连接方式 ${config.type} · 超时 ${config.timeoutSeconds} 秒`
+    } catch {
+      configuration = '连接配置暂时无法读取'
+    }
+
+    return {
+      ...tools,
+      title: server.name,
+      actions: [
+        { id: 'home', label: '全部 MCP', submitForm: false },
+        ...tools.actions,
+      ],
+      cards: [
+        {
+          ...card,
+          title: '接入配置',
+          text: [configuration, card.text].filter(Boolean).join('\n'),
+          disclosure: undefined,
+        },
+        ...tools.cards,
+      ],
     }
   }
 

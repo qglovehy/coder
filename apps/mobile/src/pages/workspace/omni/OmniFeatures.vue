@@ -2,10 +2,14 @@
 import { reactive } from 'vue'
 import AppIcon from '@/components/AppIcon.vue'
 import OmniSideDrawer from './OmniSideDrawer.vue'
-import { featurePromptGroups } from './featurePrompts'
+import { featurePromptGroups, isManagementFeature } from './featurePrompts'
 
-defineProps<{ open: boolean; disabled: boolean }>()
-const emit = defineEmits<{ close: []; select: [prompt: string] }>()
+defineProps<{
+  open: boolean
+  disabled: boolean
+  managementAvailable?: boolean
+}>()
+const emit = defineEmits<{ close: []; select: [prompt: string, id: string] }>()
 const collapsed = reactive(new Set<string>())
 
 /** 展开或收起一组内置功能。
@@ -59,11 +63,22 @@ function toggle(group: string) {
             hover-class="none"
             role="button"
             data-omni-keyboard
-            :tabindex="disabled ? -1 : 0"
-            :aria-disabled="disabled"
-            :disabled="disabled"
+            :tabindex="
+              disabled ||
+              (isManagementFeature(feature.id) && !managementAvailable)
+                ? -1
+                : 0
+            "
+            :aria-disabled="
+              disabled ||
+              (isManagementFeature(feature.id) && !managementAvailable)
+            "
+            :disabled="
+              disabled ||
+              (isManagementFeature(feature.id) && !managementAvailable)
+            "
             :aria-label="feature.title"
-            @click="emit('select', feature.prompt)"
+            @click="emit('select', feature.prompt, feature.id)"
           >
             <text>{{ feature.title }}</text>
             <text class="omni-menu-note">{{ feature.purpose }}</text>

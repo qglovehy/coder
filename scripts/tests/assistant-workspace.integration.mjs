@@ -3517,7 +3517,7 @@ async function verifyWorkspace(t, scenario) {
         })
       }
 
-      await runningRows.first().getByText('小R会话', { exact: true }).waitFor()
+      await runningRows.first().getByText('?R会话', { exact: true }).waitFor()
 
       await runningDirectory.locator('.loading-orbit').waitFor()
 
@@ -3873,7 +3873,13 @@ async function verifyWorkspace(t, scenario) {
       const badgeBounds = await pendingStatus.boundingBox()
       const lineBounds = await pendingRow.locator('.omni-task-line').boundingBox()
 
-      assert.ok(titleBounds.x + titleBounds.width <= badgeBounds.x)
+      assert.ok(titleBounds.y >= lineBounds.y + lineBounds.height)
+
+      assert.ok(badgeBounds.y >= lineBounds.y)
+
+      assert.ok(
+        badgeBounds.y + badgeBounds.height <= lineBounds.y + lineBounds.height + 1,
+      )
 
       assert.ok(
         Math.abs(

@@ -154,6 +154,10 @@ const labels: Record<string, string> = {
   captureResult: '整理后归档',
   title: '标题',
   markdown: '正文',
+  operation: '操作',
+  configuration: '连接配置',
+  at: '首次执行时间',
+  repeat: '重复频率',
 }
 const working = computed(() => props.control.running.value === props.turn.id)
 const showRunning = computed(

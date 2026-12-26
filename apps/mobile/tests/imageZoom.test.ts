@@ -31,6 +31,7 @@ function fixture(context: TestContext, platform: 'h5' | 'app') {
     new URL('../src/components/AttachmentPreview.vue', import.meta.url),
     {
       './AppIcon.vue': { render: () => null },
+      './ImageCopyMenu.vue': { render: () => null },
       './MotionPresence.vue': {
         props: ['visible'],
         setup:

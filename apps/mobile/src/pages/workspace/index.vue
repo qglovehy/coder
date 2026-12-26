@@ -22,6 +22,7 @@ import { defineAsyncComponent } from 'vue'
 import { taskModelPickerActions } from '@/services/taskModelPicker'
 import { openImageTaskKey } from '@/composables/useRichTextFormat'
 import { modelEfforts } from '@/services/modelSettings'
+import { isDesktopWorkspace } from '@/services/platform'
 import { useWebPage } from '@/composables/useWebPage'
 import { onBackPress } from '@dcloudio/uni-app'
 import { useWorkspace } from '@/composables/useWorkspace'
@@ -47,8 +48,13 @@ import AppIcon from '@/components/AppIcon.vue'
 import DockerUninstallDialog from './components/settings/DockerUninstallDialog.vue'
 // #endif
 // #ifdef APP-PLUS
-import { onMounted, onUpdated } from 'vue'
+import { onMounted, onUpdated, shallowRef } from 'vue'
 import { onReady } from '@dcloudio/uni-app'
+import AttachmentPreview from '@/components/AttachmentPreview.vue'
+import {
+  attachmentPreviewTarget,
+  type AttachmentPreviewRequest,
+} from '@/services/attachmentPreview'
 import AppAssistantPage from './components/assistant/AssistantPage.vue'
 import AppAssistantSettings from './components/assistant/AssistantSettings.vue'
 import AppKnowledgeCitationDialog from './components/knowledge/KnowledgeCitationDialog.vue'
@@ -918,7 +924,21 @@ async function openCliLogin(provider: CliProvider) {
 
 onBeforeUnmount(webPage.close)
 
+// #ifdef APP-PLUS
+const attachmentPreview = shallowRef<AttachmentPreviewRequest>()
+
+provide(attachmentPreviewTarget, attachmentPreview)
+// #endif
+
 onBackPress(() => {
+  // #ifdef APP-PLUS
+  if (!appLock.locked && attachmentPreview.value) {
+    attachmentPreview.value.close()
+
+    return true
+  }
+
+  // #endif
   if (schedulesOpen.value) {
     taskSchedules.value?.close()
 
@@ -3039,7 +3059,7 @@ async function insertFeaturePrompt(prompt: string, id: string) {
  * @param entry 选中的功能。
  */
 function openCollapsedFeature(
-  entry: 'mcp' | 'schedules' | 'features' | 'tools' | 'settings',
+  entry: 'mcp' | 'features' | 'tools' | 'settings',
 ) {
   collapsedFeaturesOpen.value = false
 
@@ -3063,11 +3083,18 @@ function openCollapsedFeature(
 
   closeOmniFloatingPanel('features')
 
-  if (entry === 'mcp') {
-    mcpOutlet.value?.toggle()
-  } else {
-    schedulesOpen.value = !schedulesOpen.value
-  }
+  mcpOutlet.value?.toggle()
+}
+
+/** 收起入口菜单并打开定时任务面板。 */
+function openTaskSchedules() {
+  collapsedFeaturesOpen.value = false
+
+  omniPanel.value = null
+
+  omniTemporaryPanel.value = null
+
+  schedulesOpen.value = true
 }
 
 /** 从执行记录打开小 R 工作目录里的任务会话。
@@ -4004,7 +4031,7 @@ async function resetUsage() {
         </view>
 
         <DesktopNetworkStatus
-          v-if="desktopNetworkVisible"
+          v-if="desktopNetworkVisible && !isDesktopWorkspace()"
           :traffic="desktopNetworkRates"
           @open="resourceDetailsSection = 'network'"
         />
@@ -4090,47 +4117,19 @@ async function resetUsage() {
             <AppIcon v-else name="plus" :size="19" />
           </button>
 
-          <view class="header-tool-actions">
-            <button
-              v-if="mode === 'compact' && workspace.supports('plugins')"
-              hover-class="none"
-              class="icon-button plugins-trigger"
-              aria-label="打开工具抽屉"
-              aria-haspopup="dialog"
-              data-tooltip="工具"
-              :aria-expanded="pluginOutlet?.opened || false"
-              :disabled="pluginOutlet?.busy"
-              @click="pluginOutlet?.toggle()"
-            >
-              <AppIcon name="plugin" :size="18" />
-            </button>
-
-            <button
-              :id="collapsedFeaturesPosition.anchorId"
-              hover-class="none"
-              class="icon-button collapsed-features-trigger"
-              aria-label="收起的功能"
-              aria-haspopup="true"
-              aria-controls="collapsed-feature-menu"
-              :aria-expanded="collapsedFeaturesOpen"
-              data-tooltip="收起的功能"
-              @click="collapsedFeaturesOpen = !collapsedFeaturesOpen"
-            >
-              <AppIcon name="menu" :size="18" svg />
-            </button>
-
-            <button
-              v-if="mode === 'compact'"
-              hover-class="none"
-              class="icon-button settings-trigger"
-              aria-label="打开设置"
-              aria-haspopup="dialog"
-              :aria-expanded="settingsVisible"
-              @click="toggleSettings"
-            >
-              <AppIcon name="settings" :size="18" />
-            </button>
-          </view>
+          <button
+            :id="collapsedFeaturesPosition.anchorId"
+            hover-class="none"
+            class="icon-button collapsed-features-trigger"
+            aria-label="收起的功能"
+            aria-haspopup="true"
+            aria-controls="collapsed-feature-menu"
+            :aria-expanded="collapsedFeaturesOpen"
+            data-tooltip="收起的功能"
+            @click="collapsedFeaturesOpen = !collapsedFeaturesOpen"
+          >
+            <AppIcon name="menu" :size="18" svg />
+          </button>
         </view>
       </view>
 
@@ -4798,7 +4797,7 @@ async function resetUsage() {
         @reload-projects="projects.refresh(false)"
         @tools="pluginOutlet?.toggle()"
         @mcp="openCollapsedFeature('mcp')"
-        @schedules="openCollapsedFeature('schedules')"
+        @schedules="openTaskSchedules"
         @knowledge="toggleKnowledgeArea"
         @speech="openOmniSpeech"
         @select="selectOmniProvider"
@@ -4992,7 +4991,7 @@ async function resetUsage() {
       >
         <view class="collapsed-feature-actions">
           <button
-            v-if="mode !== 'compact' && workspace.supports('plugins')"
+            v-if="workspace.supports('plugins')"
             class="workspace-surface-control"
             :disabled="!pluginOutlet || pluginOutlet.busy"
             @click="openCollapsedFeature('tools')"
@@ -5000,7 +4999,6 @@ async function resetUsage() {
             <AppIcon name="plugin" :size="18" svg /> 工具
           </button>
           <button
-            v-if="mode !== 'compact'"
             class="workspace-surface-control"
             @click="openCollapsedFeature('settings')"
           >
@@ -5021,7 +5019,7 @@ async function resetUsage() {
           </button>
           <button
             class="workspace-surface-control"
-            @click="openCollapsedFeature('schedules')"
+            @click="openTaskSchedules"
           >
             <AppIcon name="calendar" :size="18" svg /> 定时任务
           </button>
@@ -5278,6 +5276,14 @@ async function resetUsage() {
       :context-key="preferences.agentContext"
       @close="knowledgeCitation = undefined"
     />
+    <!-- #ifdef APP-PLUS -->
+    <AttachmentPreview
+      :source="attachmentPreview?.source || ''"
+      :name="attachmentPreview?.name || ''"
+      fullscreen
+      @close="attachmentPreview?.close()"
+    />
+    <!-- #endif -->
     <AppDialog />
   </view>
 </template>
@@ -5387,12 +5393,6 @@ async function resetUsage() {
 }
 .workspace-header.with-plugins {
   height: auto;
-}
-.header-tool-actions {
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: inherit;
 }
 .collapsed-feature-dismiss {
   position: fixed;

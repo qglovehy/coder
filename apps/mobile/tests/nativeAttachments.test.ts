@@ -2,11 +2,64 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readNativeAttachment } from '../src/services/nativeAttachmentReader'
 import { cacheAndroidAttachment } from '../src/services/androidAttachmentCache'
+import { copyNativeImage } from '../src/services/nativeImageClipboard'
 
 Object.defineProperty(globalThis, 'plus', {
   value: undefined,
   writable: true,
   configurable: true,
+})
+
+test('Android 和 iOS 将原始图片写入系统剪贴板，保留 MIME 和内容', async (context) => {
+  const image = 'data:image/png;base64,iVBORw0KGgo='
+  const bytes = Buffer.from('iVBORw0KGgo=', 'base64')
+  const calls: unknown[][] = []
+  const invoke = context.mock.fn((object: string, method: string, ...args: unknown[]) => {
+    calls.push([object, method, ...args])
+
+    return {
+      createTempFile: 'cache-image',
+      getPackageName: 'com.coder.app',
+      getExternalCacheDir: 'cache',
+      decode: bytes,
+      getContentResolver: 'resolver',
+      getUriForFile: 'content://com.coder.app.dc.fileprovider/cache/image.png',
+      getType: 'image/png',
+      newUri: 'image-clip',
+      getSystemService: 'android-clipboard',
+      alloc: 'byte-container',
+      'initWithBase64EncodedString:options:': 'image-data',
+      'imageWithData:': 'image',
+      generalPasteboard: 'ios-clipboard',
+    }[method]
+  })
+  const os = { name: 'Android' }
+
+  globalThis.plus = {
+    os,
+    android: { invoke, runtimeMainActivity: () => 'activity', newObject: () => 'output' },
+    ios: { invoke, deleteObject: () => {} },
+  } as unknown as typeof plus
+
+  context.after(() => {
+    Reflect.set(globalThis, 'plus', undefined)
+  })
+
+  await copyNativeImage(image, 'image.png')
+
+  assert.ok(calls.some(([, method, ...args]) =>
+    method === 'createTempFile' && args[1] === '.png'))
+
+  assert.ok(calls.some(([object, method, arg]) =>
+    object === 'output' && method === 'write' && arg === bytes))
+
+  assert.deepEqual(calls.at(-1), ['android-clipboard', 'setPrimaryClip', 'image-clip'])
+
+  os.name = 'iOS'
+
+  await copyNativeImage(image, 'image.png')
+
+  assert.deepEqual(calls.at(-1), ['ios-clipboard', 'setImage:', 'image'])
 })
 
 /** 创建文件读取替身，验证 App 回调格式与失败顺序。

@@ -20,15 +20,16 @@ function text(root: HostNode): string {
   return root.text + root.children.map(text).join('')
 }
 
-test('基础模式使用真实顶栏和菜单模板，双屏收起工具设置，选中后关闭菜单', async () => {
+test('基础模式单屏和双屏都从三横杠菜单打开工具、设置和定时任务', async () => {
   const source = readFileSync(
     new URL('../src/pages/workspace/index.vue', import.meta.url),
     'utf8',
   )
-  const toolbarStart = source.indexOf('<view class="header-tool-actions">')
+  const anchor = source.indexOf(':id="collapsedFeaturesPosition.anchorId"')
+  const toolbarStart = source.lastIndexOf('<button', anchor)
   const toolbar = source.slice(
     toolbarStart,
-    source.indexOf('</view>', toolbarStart) + 7,
+    source.indexOf('</button>', toolbarStart) + 9,
   )
   const menuStart = source.indexOf(
     '<template v-if="collapsedFeaturesOpen && !omniActive">',
@@ -54,10 +55,11 @@ test('基础模式使用真实顶栏和菜单模板，双屏收起工具设置�
     const emit = defineEmits<{ select: [name: string] }>()
     const collapsedFeaturesOpen = ref(false)
     const schedulesOpen = ref(false)
+    const omniPanel = ref(null)
+    const omniTemporaryPanel = ref(null)
     const omniActive = false
     const workspace = { supports: () => true }
-    const settingsVisible = false
-    const pluginOutlet = ref({ busy: false, opened: false, toggle: () => emit('select', 'tools') })
+    const pluginOutlet = ref({ busy: false, toggle: () => emit('select', 'tools') })
     const mcpOutlet = ref({ busy: false, toggle: () => emit('select', 'mcp') })
     const collapsedFeaturesPosition = { anchorId: 'anchor', style: ref({ position: 'fixed' }) }
     const AppIcon = { render: () => null }
@@ -65,7 +67,9 @@ test('基础模式使用真实顶栏和菜单模板，双屏收起工具设置�
     const showOmniFloatingPanel = () => emit('select', 'features')
     const closeOmniFloatingPanel = () => {}
     ${handler}
-    </script><template>${toolbar}${menu}</template>`,
+    </script><template><view :class="mode">${toolbar}${menu}
+    <view v-if="schedulesOpen" id="schedule-drawer" />
+    </view></template>`,
   )
   const root = node('root')
   const mode = ref('expanded')
@@ -87,63 +91,54 @@ test('基础模式使用真实顶栏和菜单模板，双屏收起工具设置�
     )!
   const popup = () =>
     find(root, (item) => item.props.id === 'collapsed-feature-menu')
+  const scheduleDrawer = () =>
+    find(root, (item) => item.props.id === 'schedule-drawer')
 
   try {
-    assert.equal(
-      find(root, (item) => item.props['aria-label'] === '打开工具抽屉'),
-      undefined,
-    )
+    const openMenu = trigger().props.onClick as () => void
 
-    assert.equal(
-      find(root, (item) => item.props['aria-label'] === '打开设置'),
-      undefined,
-    )
-
-    for (const [label, event] of [
-      ['工具', 'tools'],
-      ['设置', 'settings'],
-      ['MCP 连接', 'mcp'],
-      ['功能清单', 'features'],
-      ['定时任务', undefined],
-    ]) {
-      const openMenu = trigger().props.onClick as () => void
-
-      openMenu()
+    for (const layout of ['expanded', 'compact']) {
+      mode.value = layout
 
       await nextTick()
 
-      assert.ok(popup())
-      const item = find(
-        popup()!,
-        (entry) => entry.type === 'button' && text(entry).trim() === label,
-      )!
+      for (const [label, event] of [
+        ['工具', 'tools'],
+        ['设置', 'settings'],
+        ['MCP 连接', 'mcp'],
+        ['功能清单', 'features'],
+        ['定时任务', undefined],
+      ]) {
+        openMenu()
 
-      assert.ok(item, label)
+        await nextTick()
 
-      ;(item.props.onClick as () => void)()
+        assert.ok(popup())
+        const item = find(
+          popup()!,
+          (entry) => entry.type === 'button' && text(entry).trim() === label,
+        )!
 
-      await nextTick()
+        assert.ok(item, label)
 
-      assert.equal(popup(), undefined)
+        ;(item.props.onClick as () => void)()
 
-      if (event) {
-        assert.equal(events.at(-1), event)
+        await nextTick()
+
+        assert.equal(popup(), undefined)
+
+        if (event) {
+          assert.equal(events.at(-1), event)
+        } else {
+          assert.ok(scheduleDrawer())
+        }
       }
     }
 
-    mode.value = 'compact'
+    openMenu()
 
     await nextTick()
 
-    assert.ok(find(root, (item) => item.props['aria-label'] === '打开工具抽屉'))
-
-    assert.ok(find(root, (item) => item.props['aria-label'] === '打开设置'))
-
-    ;(trigger().props.onClick as () => void)()
-
-    await nextTick()
-
-    assert.ok(!text(popup()!).includes('设置'))
     const dismiss = find(
       root,
       (item) => item.props.class === 'collapsed-feature-dismiss',
@@ -163,7 +158,7 @@ test('基础模式使用真实顶栏和菜单模板，双屏收起工具设置�
   }
 })
 
-test('宽屏 APP 开启监控时显示网速，关闭监控和窄屏时隐藏', () => {
+test('基础模式在宽屏 APP 开启监控时显示网速，电脑端隐藏', () => {
   const source = readFileSync(
     new URL('../src/pages/workspace/index.vue', import.meta.url),
     'utf8',
@@ -173,26 +168,37 @@ test('宽屏 APP 开启监控时显示网速，关闭监控和窄屏时隐藏', 
     start,
     source.indexOf('const desktopNetworkRates', start),
   )
+  const basicNetworkCondition = source.match(
+    new RegExp('<DesktopNetworkStatus\\s+v-if="([^"]+)"'),
+  )?.[1]
+
+  assert.ok(basicNetworkCondition)
+
   const visible = new Function(
     'computed',
     'width',
     'resourceMonitorEnabled',
-    declaration + ';return desktopNetworkVisible',
+    'isDesktopWorkspace',
+    declaration + ';return ' + basicNetworkCondition,
   )
 
-  for (const [width, enabled, expected] of [
-    [840, true, true],
-    [1200, true, true],
-    [390, true, false],
-    [840, false, false],
-  ]) {
+  for (const [width, enabled, desktop, expected] of [
+    [840, true, false, true],
+    [1200, true, false, true],
+    [600, true, false, false],
+    [840, false, false, false],
+    [840, true, true, false],
+    [1200, true, true, false],
+  ] as const) {
     assert.equal(
       visible(
         (read: () => boolean) => read(),
         { value: width },
         { value: enabled },
+        () => desktop,
       ),
       expected,
+      `width=${width}, enabled=${enabled}, desktop=${desktop}`,
     )
   }
 })

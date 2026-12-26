@@ -1,6 +1,38 @@
 import { resourceType } from '@coder/protocol/resources'
 import { message } from './message'
 
+/** 将 Base64 分段写入 Android 文件，限制原生解码占用的内存。
+ * @param file Java File 对象或绝对文件路径。
+ * @param base64 完整文件内容。
+ */
+export function writeAndroidBase64File(file: unknown, base64: string) {
+  const invoke = plus.android.invoke as unknown as (
+    object: unknown,
+    method: string,
+    ...args: unknown[]
+  ) => unknown
+  const construct = plus.android.newObject as unknown as (
+    name: string,
+    ...args: unknown[]
+  ) => unknown
+  const output = construct('java.io.FileOutputStream', file)
+
+  try {
+    for (let offset = 0; offset < base64.length; offset += 87380) {
+      const bytes = invoke(
+        'android.util.Base64',
+        'decode',
+        base64.slice(offset, offset + 87380),
+        2,
+      )
+
+      invoke(output, 'write', bytes)
+    }
+  } finally {
+    invoke(output, 'close')
+  }
+}
+
 /** 为原生文档创建带真实扩展名的私有缓存；H5 使用可下载 Blob。
  * @param name 原始文件名。
  * @param base64 通过电脑分块校验后的完整文件内容。
@@ -41,23 +73,8 @@ export async function cacheResourceFile(
     const folder = construct('java.io.File', directory)
 
     invoke(folder, 'mkdirs')
-    const output = construct('java.io.FileOutputStream', path)
 
-    try {
-      // 分块解码，避免 20 MB 文档一次产生多个原生内存副本。
-      for (let offset = 0; offset < base64.length; offset += 87380) {
-        const bytes = invoke(
-          'android.util.Base64',
-          'decode',
-          base64.slice(offset, offset + 87380),
-          2,
-        )
-
-        invoke(output, 'write', bytes)
-      }
-    } finally {
-      invoke(output, 'close')
-    }
+    writeAndroidBase64File(path, base64)
 
     return path
   }

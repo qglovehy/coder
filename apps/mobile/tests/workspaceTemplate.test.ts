@@ -118,7 +118,7 @@ test('基础模式保留左上角接入切换，全能模式独立提供接入�
   assert.ok(elements.some((node) => node.tag === 'OmniDock'))
 })
 
-test('顶部设置保持最右侧，工作区保留内存与会话提示词右栏', () => {
+test('顶部收起菜单保持最右侧，工作区保留内存与会话提示词右栏', () => {
   const { descriptor } = parseVue(readFileSync(path, 'utf8'))
   const elements: { node: ElementNode; parent?: ElementNode }[] = []
 
@@ -159,38 +159,22 @@ test('顶部设置保持最右侧，工作区保留内存与会话提示词右�
   const children = actions.children.filter(
     (node): node is ElementNode => node.type === NodeTypes.ELEMENT,
   )
-  const tools = children
-    .at(-1)!
-    .children.filter(
-      (node): node is ElementNode => node.type === NodeTypes.ELEMENT,
-    )
+  const menu = children.at(-1)!
 
-  assert.equal(tools.length, 2)
+  assert.equal(menu.tag, 'button')
+
+  assert.ok(
+    menu.props.some(
+      (prop) =>
+        prop.type === NodeTypes.ATTRIBUTE &&
+        prop.name === 'aria-controls' &&
+        prop.value?.content === 'collapsed-feature-menu',
+    ),
+  )
 
   assert.equal(
     elements.some(({ node }) => node.tag === 'BrowserPanel'),
     false,
-  )
-
-  const settings = tools.at(-1)!
-
-  assert.ok(
-    settings.props.some(
-      (prop) =>
-        prop.type === NodeTypes.ATTRIBUTE &&
-        prop.name === 'class' &&
-        prop.value?.content.includes('settings-trigger'),
-    ),
-  )
-
-  assert.ok(
-    settings.props.some(
-      (prop) =>
-        prop.type === NodeTypes.DIRECTIVE &&
-        prop.name === 'on' &&
-        prop.arg?.loc.source === 'click' &&
-        prop.exp?.loc.source === 'toggleSettings',
-    ),
   )
 
   const main = elements.find(({ node }) =>

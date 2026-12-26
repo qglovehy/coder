@@ -10,6 +10,9 @@ import {
 import MotionPresence from './MotionPresence.vue'
 import AppIcon from './AppIcon.vue'
 import { useImageZoom } from '../composables/useImageZoom'
+// #ifdef APP-PLUS
+import { useAppImagePreview } from '../composables/useAppImagePreview'
+// #endif
 // #ifdef H5
 import ImageCopyMenu from './ImageCopyMenu.vue'
 // #endif
@@ -18,12 +21,18 @@ const props = defineProps<{
   source: string
   name: string
   flowchart?: boolean
+  fullscreen?: boolean
 }>()
 const emit = defineEmits<{ close: [] }>()
 const instance = getCurrentInstance()
 const imageStyle = ref<Record<string, string>>({})
 const stage = ref<HTMLElement | { $el?: HTMLElement }>()
 const zoom = useImageZoom()
+let appPreview: ReturnType<typeof useAppImagePreview> | undefined
+
+// #ifdef APP-PLUS
+appPreview = useAppImagePreview(props, () => emit('close'))
+// #endif
 // #ifdef H5
 const overlayTarget = ref<HTMLElement>()
 const copyMenu = ref<InstanceType<typeof ImageCopyMenu>>()
@@ -164,6 +173,17 @@ function copyContext(event: MouseEvent) {
   // #endif
 }
 
+/** 利用 App 的长按事件提供图片复制菜单。
+ * @param event 图片收到的长按事件。
+ */
+function copyOnLongPress(event: Event) {
+  if (appPreview && !props.flowchart) {
+    event.stopPropagation()
+
+    appPreview.showCopyMenu()
+  }
+}
+
 onMounted(() => {
   // #ifdef H5
   if (typeof document !== 'undefined') {
@@ -187,9 +207,12 @@ onBeforeUnmount(() => {
   <Teleport :to="overlayTarget" :disabled="!overlayTarget || flowchart">
     <!-- #endif -->
     <MotionPresence
-      :visible="Boolean(source)"
+      :visible="!appPreview?.delegated && Boolean(source)"
       class="dialog-backdrop attachment-preview"
-      :class="{ 'attachment-preview-flowchart': flowchart }"
+      :class="{
+        'attachment-preview-flowchart': flowchart,
+        'attachment-preview-fullscreen': fullscreen,
+      }"
       @click="closePreview"
     >
       <view class="attachment-preview-body">
@@ -268,6 +291,7 @@ onBeforeUnmount(() => {
             @click.stop
             @dragstart.prevent
             @contextmenu="copyContext"
+            @longpress="copyOnLongPress"
           />
         </view>
       </view>
@@ -282,6 +306,10 @@ onBeforeUnmount(() => {
 .attachment-preview {
   z-index: 130;
 }
+.attachment-preview.attachment-preview-fullscreen {
+  padding: var(--safe-inset-top, 0px) max(12px, var(--safe-inset-right, 0px))
+    var(--safe-inset-bottom, 0px) max(12px, var(--safe-inset-left, 0px));
+}
 .attachment-preview.attachment-preview-flowchart {
   padding: max(12px, var(--safe-inset-top, 0px))
     max(12px, var(--safe-inset-right, 0px))
@@ -289,7 +317,8 @@ onBeforeUnmount(() => {
     max(12px, var(--safe-inset-left, 0px));
   background: var(--surface-canvas);
 }
-.attachment-preview-flowchart .attachment-preview-body {
+:is(.attachment-preview-flowchart, .attachment-preview-fullscreen)
+  .attachment-preview-body {
   max-width: none;
   max-height: none;
 }

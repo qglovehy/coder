@@ -8,8 +8,14 @@ import {
 } from '../services/usage'
 import { availableResetCredits } from '@coder/protocol/usageResets'
 
-/** 管理额度快照、更新时间以及服务返回的不可用原因。 */
-export const useUsageStore = defineStore('usage', () => {
+/** 管理单个接入的额度、刷新状态和重置资格。
+ * @param read 读取当前状态所对应的接入额度。
+ * @param consume 使用同一接入的额度重置资格。
+ */
+export function createUsageState(
+  read: () => Promise<RemoteUsage> = readUsage,
+  consume: typeof consumeUsageReset = consumeUsageReset,
+) {
   const snapshot = ref<RemoteUsage>({ buckets: [], fetchedAt: 0 })
   const loading = ref(false)
   const error = ref('')
@@ -46,7 +52,7 @@ export const useUsageStore = defineStore('usage', () => {
     const previous = snapshot.value
 
     try {
-      const usage = await readUsage()
+      const usage = await read()
 
       if (ticket !== revision) {
         return
@@ -175,7 +181,7 @@ export const useUsageStore = defineStore('usage', () => {
       'reset-' + Date.now() + '-' + Math.random().toString(36).slice(2)
 
     try {
-      const result = await consumeUsageReset(
+      const result = await consume(
         resetKey.value,
         resetCreditId.value,
       )
@@ -207,7 +213,7 @@ export const useUsageStore = defineStore('usage', () => {
     }
   }
 
-  /** 切换电脑时清除上一账户的额度信息。 */
+  /** 切换电脑或接入时清除上一账户的额度信息。 */
   function reset() {
     revision++
 
@@ -249,4 +255,6 @@ export const useUsageStore = defineStore('usage', () => {
     resetPending,
     redeemReset,
   }
-})
+}
+
+export const useUsageStore = defineStore('usage', () => createUsageState())

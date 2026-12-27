@@ -607,6 +607,8 @@ function fixture(
     path,
     mocks,
     {
+      setInterval,
+      clearInterval,
       uni: {
         createSelectorQuery: () => {
           const selectors: string[] = []
@@ -792,6 +794,144 @@ test('App 从定时任务按钮打开真实抽屉，加载空列表并可关闭�
         undefined,
       )
     }
+  } finally {
+    f.app.unmount()
+  }
+})
+
+test('小R从底部菜单切换 Codex 账号后读取对应额度，旧请求晚到也不会串号', async (context) => {
+  const f = fixture('app', context, true, true)
+  const assistant = f.assistant!
+  const accounts = ['codex', 'codex2'] as const
+  const catalog = accounts.map((provider) => ({
+    id: `cli:${provider}:gpt`,
+    label: 'GPT · ' + provider,
+  }))
+  let state = {
+    revision: 1,
+    model: { id: catalog[0].id, effort: '' },
+    turns: [],
+    reminders: [],
+  }
+  let finishFirst!: (value: unknown) => void
+  const first = new Promise((resolve) => {
+    finishFirst = resolve
+  })
+  const quota = (usedPercent: number) => ({
+    fetchedAt: 1,
+    buckets: [
+      {
+        id: 'codex',
+        name: 'Codex',
+        secondary: null,
+        primary: { usedPercent, windowDurationMins: 300 },
+      },
+    ],
+  })
+  const calls: string[] = []
+
+  context.mock.method(
+    transport,
+    'request',
+    async (
+      action: string,
+      payload: { provider?: string; model?: typeof state.model },
+    ) => {
+      if (action === 'assistant.state') {
+        return state
+      }
+
+      if (action === 'assistant.models') {
+        return catalog
+      }
+
+      if (action === 'assistant.apply' && payload.model) {
+        state = { ...state, revision: state.revision + 1, model: payload.model }
+
+        return state
+      }
+
+      if (action === 'usage.readProvider') {
+        calls.push(payload.provider!)
+
+        return payload.provider === 'codex' ? first : quota(20)
+      }
+
+      return []
+    },
+  )
+  const reading = () =>
+    find(f.root, (item) => item.props.class === 'quota-percent')?.text
+  const settle = async () => {
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    await nextTick()
+  }
+
+  try {
+    f.workspace.cliProviders.value = [...accounts]
+
+    f.workspace.cliAuthentication.value = {
+      codex: 'authenticated',
+      codex2: 'authenticated',
+    }
+
+    f.workspace.cliCapabilities.value = ['assistant', 'usage.readProvider']
+
+    f.workspace.usageAvailable.value = true
+
+    f.workspace.usage.update(quota(62))
+
+    assistant.models.value = catalog
+
+    assistant.state.value = state
+
+    await click(
+      find(f.root, (item) => item.props['aria-label'] === '开启小R全能模式')!,
+    )
+
+    await settle()
+
+    await click(
+      find(
+        f.root,
+        (item) =>
+          item.props['aria-label'] === '模型与接入' && item.type === 'button',
+      )!,
+    )
+    const menu = find(
+      f.root,
+      (item) =>
+        item.props.role === 'region' &&
+        item.props['aria-label'] === '模型与接入',
+    )!
+
+    await click(
+      find(
+        menu,
+        (item) =>
+          item.props.role === 'menuitemradio' &&
+          item.props['aria-checked'] === false,
+      )!,
+    )
+
+    await settle()
+
+    assert.equal(assistant.active.value.id, catalog[1].id)
+
+    assert.equal(f.preferences.cliProvider, 'codex')
+
+    assert.deepEqual(calls, [...accounts])
+
+    assert.equal(reading(), '80%')
+
+    finishFirst(quota(90))
+
+    await settle()
+
+    assert.equal(reading(), '80%')
+
+    assert.equal(f.workspace.usage.snapshot.buckets[0].primary?.usedPercent, 62)
   } finally {
     f.app.unmount()
   }

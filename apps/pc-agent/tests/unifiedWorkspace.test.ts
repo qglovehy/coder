@@ -7340,9 +7340,21 @@ test('真实 WebSocket 下同一聊天切换，额度随接入变化，另一手
   const codex2 = new Engine('codex2')
   const upstream = new AgentGateway(0, 'test-token')
 
-  upstream.listen((message, client) =>
-    codex2.handle(message.action, (message.payload || {}) as Payload, client),
-  )
+  let resetPayload: unknown
+
+  upstream.listen((message, client) => {
+    if (message.action === 'usage.reset') {
+      resetPayload = message.payload
+
+      return { outcome: 'reset' }
+    }
+
+    return codex2.handle(
+      message.action,
+      (message.payload || {}) as Payload,
+      client,
+    )
+  })
 
   await upstream.ready()
   const gateway = new ProviderGateway(0, 'test-token', 'codex', {
@@ -7449,6 +7461,34 @@ test('真实 WebSocket 下同一聊天切换，额度随接入变化，另一手
   }
   const first = await phone()
   const second = await phone()
+  const selectedUsage = (await first.request('usage.readProvider', {
+    provider: 'codex2',
+  })) as { buckets: { id: string }[] }
+
+  assert.equal(selectedUsage.buckets[0].id, 'codex2')
+  const regularUsage = (await first.request('usage.read')) as typeof selectedUsage
+
+  assert.equal(regularUsage.buckets[0].id, 'codex')
+
+  await assert.rejects(
+    first.request('usage.readProvider', { provider: 'codex3' }),
+    new RegExp('请选择当前入口支持的接入'),
+  )
+
+  assert.deepEqual(
+    await first.request('usage.resetProvider', {
+      provider: 'codex2',
+      idempotencyKey: 'assistant-reset-fixture',
+      creditId: 'credit-fixture',
+    }),
+    { outcome: 'reset' },
+  )
+
+  assert.deepEqual(resetPayload, {
+    idempotencyKey: 'assistant-reset-fixture',
+    creditId: 'credit-fixture',
+  })
+
   const project = (await first.request('project.add', {
     path,
     name: '项目',

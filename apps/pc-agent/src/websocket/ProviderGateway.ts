@@ -1205,6 +1205,7 @@ export class ProviderGateway extends AgentGateway {
               )
             : []),
           ...(isApiProvider(provider) ? ['usage.read'] : []),
+          'usage.readProvider',
           ...(this.providers.length > 1 ? ['device.switchCli'] : []),
           ...(this.restart ? ['device.restart'] : []),
           ...(this.api ? ['api.connections'] : []),
@@ -2847,6 +2848,37 @@ export class ProviderGateway extends AgentGateway {
 
     if (this.stopped || state.closed || state.switching) {
       throw new Error('电脑代理已关闭或正在切换 CLI，请稍后重试')
+    }
+
+    if (
+      message.action === 'usage.readProvider' ||
+      message.action === 'usage.resetProvider'
+    ) {
+      const { provider, ...payload } =
+        (message.payload as { provider?: CliProvider } | null) ?? {}
+
+      if (
+        !client.authenticated ||
+        !provider ||
+        !this.providers.includes(provider)
+      ) {
+        throw new Error('请选择当前入口支持的接入')
+      }
+
+      const reset = message.action === 'usage.resetProvider'
+
+      if (reset && !isCodexProvider(provider)) {
+        throw new Error('当前接入不支持重置订阅额度')
+      }
+
+      return this.dispatch(
+        provider,
+        { ...message, action: reset ? 'usage.reset' : 'usage.read', payload },
+        client,
+        state,
+        local,
+        reset,
+      )
     }
 
     if (message.action === 'device.cliActivity') {

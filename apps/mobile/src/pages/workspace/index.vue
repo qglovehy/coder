@@ -13,13 +13,25 @@ import {
   nextTick,
   onBeforeUnmount,
   provide,
+  reactive,
+  shallowRef,
   watch,
   watchEffect,
 } from 'vue'
 // #ifndef APP-PLUS
 import { defineAsyncComponent } from 'vue'
 // #endif
-import { taskModelPickerActions } from '@/services/taskModelPicker'
+import {
+  taskModelPickerActions,
+  taskModelSource,
+} from '@/services/taskModelPicker'
+import { createUsageState } from '@/store/usage'
+import {
+  consumeUsageReset,
+  isLocalModelUsage,
+  readUsage,
+} from '@/services/usage'
+import { applicationVisible, pageVisible } from '@/services/platform'
 import { openImageTaskKey } from '@/composables/useRichTextFormat'
 import { modelEfforts } from '@/services/modelSettings'
 import { useWebPage } from '@/composables/useWebPage'
@@ -47,7 +59,7 @@ import AppIcon from '@/components/AppIcon.vue'
 import DockerUninstallDialog from './components/settings/DockerUninstallDialog.vue'
 // #endif
 // #ifdef APP-PLUS
-import { onMounted, onUpdated, shallowRef } from 'vue'
+import { onMounted, onUpdated } from 'vue'
 import { onReady } from '@dcloudio/uni-app'
 import AttachmentPreview from '@/components/AttachmentPreview.vue'
 import {
@@ -834,7 +846,6 @@ const cliSwitchVisible = computed(
 const resetConfirming = ref(false)
 const manuallyRefreshingProjects = ref(false)
 const projectSidebar = ref<InstanceType<typeof ProjectSidebar> | null>(null)
-const manuallyRefreshingUsage = ref(false)
 const webPage = useWebPage()
 const pluginOutlet = ref<InstanceType<typeof PluginOutlet> | null>(null)
 const mcpOutlet = ref<InstanceType<typeof PluginOutlet> | null>(null)
@@ -1261,20 +1272,111 @@ useMessageError(attachments.error, '附件处理失败，请查看错误详情�
 
 useMessageError(skillCatalog.error, '技能读取失败，请重试')
 const usagePosition = usePopoverPosition(usageVisible, 300, 'below')
+const providerUsageSupported = computed(() =>
+  workspace.cliCapabilities.value.includes('usage.readProvider'),
+)
+const assistantQuotaProvider = computed(() => {
+  const provider =
+    omniAssistant.value && taskModelSource(assistant.active.value.id)
+
+  return provider &&
+    (providerUsageSupported.value || provider !== preferences.cliProvider)
+    ? provider
+    : undefined
+})
+const assistantQuota = reactive(
+  createUsageState(
+    async () => {
+      if (!providerUsageSupported.value) {
+        throw new Error('请更新电脑代理后读取所选账号的额度')
+      }
+
+      return readUsage(assistantQuotaProvider.value)
+    },
+    (key, credit) => consumeUsageReset(key, credit, assistantQuotaProvider.value),
+  ),
+)
+const assistantLocalConnection = computed(() =>
+  apiConnections.localConnections.value.some(
+    ({ id }) => id === assistantQuotaProvider.value,
+  ),
+)
+const assistantQuotaRevision = ref(0)
+
+watch(
+  [
+    assistantQuotaProvider,
+    () => preferences.agentContext,
+    () => preferences.agentToken,
+    connected,
+    assistantLocalConnection,
+    providerUsageSupported,
+  ],
+  ([provider, , , online, local], _previous, onCleanup) => {
+    assistantQuotaRevision.value++
+
+    assistantQuota.reset()
+
+    if (!provider || !online || local) {
+      return
+    }
+
+    void assistantQuota.refresh()
+    const timer = setInterval(
+      () => {
+        if (!appLock.locked && applicationVisible.value && pageVisible()) {
+          void assistantQuota.refresh()
+        }
+      },
+      isApiProvider(provider) ? 300000 : 60000,
+    )
+
+    onCleanup(() => clearInterval(timer))
+  },
+  { immediate: true, flush: 'sync' },
+)
+
+const quota = computed(() =>
+  assistantQuotaProvider.value ? assistantQuota : usage,
+)
+const quotaProvider = computed(
+  () => assistantQuotaProvider.value ?? preferences.cliProvider,
+)
+const quotaAvailable = computed(() =>
+  assistantQuotaProvider.value ? connected.value : usageAvailable.value,
+)
+const quotaLocalModel = computed(() =>
+  assistantQuotaProvider.value
+    ? assistantLocalConnection.value ||
+      isLocalModelUsage(assistantQuota.snapshot)
+    : localModel.value,
+)
+const manualUsage = shallowRef<{
+  target: typeof quota.value
+  revision: number
+}>()
+const manuallyRefreshingUsage = computed(
+  () =>
+    manualUsage.value?.target === quota.value &&
+    manualUsage.value.revision === assistantQuotaRevision.value,
+)
 const remainingUsage = computed(() => {
-  if (localModel.value) {
+  const { snapshot } = quota.value
+  const provider = quotaProvider.value
+
+  if (quotaLocalModel.value) {
     return { period: '', label: '不限额', color: 'var(--neutral-aa)' }
   }
 
-  if (isApiProvider(preferences.cliProvider)) {
+  if (isApiProvider(provider)) {
     return {
-      ...apiUsageRemaining(usage.snapshot),
+      ...apiUsageRemaining(snapshot),
       color: 'var(--neutral-aa)',
     }
   }
 
-  if (preferences.cliProvider === 'deepseek') {
-    const balance = usage.snapshot.balances?.[0]
+  if (provider === 'deepseek') {
+    const balance = snapshot.balances?.[0]
 
     return {
       period: '余额',
@@ -1283,17 +1385,17 @@ const remainingUsage = computed(() => {
           formatDecimal(Number(balance.total), 2, 2)
         : '—',
       color:
-        usage.snapshot.accountAvailable === false
+        snapshot.accountAvailable === false
           ? 'var(--text-warning)'
           : 'var(--neutral-aa)',
     }
   }
 
-  const entry = usageWindows(usage.snapshot, preferences.cliProvider)[0]
+  const entry = usageWindows(snapshot, provider)[0]
   const window = entry?.window
   const remaining =
     window?.usedPercent != null
-      ? usageRemainingPercent(window.usedPercent, preferences.cliProvider)
+      ? usageRemainingPercent(window.usedPercent, provider)
       : null
 
   return {
@@ -3538,34 +3640,42 @@ async function refreshProjects() {
 
 /** 用户主动刷新额度时显示转圈动画并反馈结果。 */
 async function refreshUsage() {
+  const target = quota.value
+
   if (
-    localModel.value ||
-    usage.loading ||
-    usage.redeeming ||
+    quotaLocalModel.value ||
+    target.loading ||
+    target.redeeming ||
     manuallyRefreshingUsage.value
   ) {
     return
   }
 
-  manuallyRefreshingUsage.value = true
   const context = preferences.agentContext
-  const provider = preferences.cliProvider
+  const provider = quotaProvider.value
+  const operation = { target, revision: assistantQuotaRevision.value }
+
+  manualUsage.value = operation
 
   try {
-    await usage.refresh(true)
+    await target.refresh(true)
   } finally {
-    manuallyRefreshingUsage.value = false
+    if (manualUsage.value === operation) {
+      manualUsage.value = undefined
+    }
   }
 
   if (
-    localModel.value ||
+    quotaLocalModel.value ||
+    target !== quota.value ||
+    operation.revision !== assistantQuotaRevision.value ||
     preferences.agentContext !== context ||
-    preferences.cliProvider !== provider
+    quotaProvider.value !== provider
   ) {
     return
   }
 
-  if (usage.error) {
+  if (target.error) {
     message.error('额度读取失败，请检查连接后重试')
   } else {
     message.success('使用额度已刷新')
@@ -3574,17 +3684,30 @@ async function refreshUsage() {
 
 /** 用户确认后使用一次额度重置，失败重试沿用同一次操作标识。 */
 async function resetUsage() {
+  const target = quota.value
+  const provider = quotaProvider.value
+  const context = preferences.agentContext
+  const token = preferences.agentToken
+  const revision = assistantQuotaRevision.value
+  const sameAccount = () =>
+    connected.value &&
+    quota.value === target &&
+    quotaProvider.value === provider &&
+    preferences.agentContext === context &&
+    preferences.agentToken === token &&
+    assistantQuotaRevision.value === revision
+
   if (
     !connected.value ||
-    usage.loading ||
-    usage.redeeming ||
+    target.loading ||
+    target.redeeming ||
     resetConfirming.value
   ) {
     return
   }
-  const credit = availableResetCredits(usage.snapshot.rateLimitResetCredits)[0]
+  const credit = availableResetCredits(target.snapshot.rateLimitResetCredits)[0]
 
-  if (!usage.resetPending) {
+  if (!target.resetPending) {
     resetConfirming.value = true
 
     try {
@@ -3600,7 +3723,7 @@ async function resetUsage() {
         cancelText: '取消',
       })
 
-      if (!result.confirm || !connected.value) {
+      if (!result.confirm || !sameAccount()) {
         return
       }
     } catch {
@@ -3611,7 +3734,11 @@ async function resetUsage() {
       resetConfirming.value = false
     }
   }
-  const outcome = await usage.redeemReset(credit?.id ?? null)
+  const outcome = await target.redeemReset(credit?.id ?? null)
+
+  if (!sameAccount()) {
+    return
+  }
 
   if (outcome === 'reset' || outcome === 'alreadyRedeemed') {
     message.success('Codex 额度已重置')
@@ -3619,7 +3746,7 @@ async function resetUsage() {
     message.info('当前没有符合条件的额度可重置')
   } else if (outcome === 'noCredit') {
     message.warning('当前账户没有可用重置次数')
-  } else if (usage.resetError) {
+  } else if (target.resetError) {
     message.error('重置结果未确认，请点击重试确认')
   }
 }
@@ -3925,10 +4052,10 @@ async function resetUsage() {
             </text>
           </button>
           <UsageTrigger
-            v-if="usageAvailable"
+            v-if="quotaAvailable"
             omni
             :anchor-id="usagePosition.anchorId"
-            :local-model="localModel"
+            :local-model="quotaLocalModel"
             :expanded="usageVisible"
             :remaining="remainingUsage"
             @toggle="toggleQuota"
@@ -4210,17 +4337,17 @@ async function resetUsage() {
       </view>
 
       <view
-        v-if="usageAvailable && usageVisible"
+        v-if="quotaAvailable && usageVisible"
         class="popover-dismiss"
         :class="{ 'omni-quota-dismiss': omniActive }"
         @click="usageVisible = false"
       />
 
       <MotionPresence
-        :visible="usageAvailable && usageVisible"
+        :visible="quotaAvailable && usageVisible"
         class="quota-popover"
         :class="{
-          'quota-popover--billing': preferences.cliProvider === 'deepseek',
+          'quota-popover--billing': quotaProvider === 'deepseek',
           'omni-quota-popover': omniActive,
           'workspace-surface': omniActive,
         }"
@@ -4232,15 +4359,15 @@ async function resetUsage() {
           aria-hidden="true"
         />
         <UsagePanel
-          :provider="preferences.cliProvider"
-          :local-model="localModel"
-          :snapshot="usage.snapshot"
-          :loading="usage.loading"
+          :provider="quotaProvider"
+          :local-model="quotaLocalModel"
+          :snapshot="quota.snapshot"
+          :loading="quota.loading"
           :manually-refreshing="manuallyRefreshingUsage"
-          :error="usage.error"
-          :redeeming="usage.redeeming"
-          :reset-error="usage.resetError"
-          :reset-pending="usage.resetPending"
+          :error="quota.error"
+          :redeeming="quota.redeeming"
+          :reset-error="quota.resetError"
+          :reset-pending="quota.resetPending"
           :reset-disabled="!connected || resetConfirming"
           @refresh="refreshUsage"
           @reset="resetUsage"

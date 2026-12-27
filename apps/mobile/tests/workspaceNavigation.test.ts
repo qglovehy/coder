@@ -17,6 +17,7 @@ import { useProjectStore } from '../src/store/project'
 import { useThreadStore } from '../src/store/thread'
 import { useUsageStore } from '../src/store/usage'
 import { message } from '../src/services/message'
+import { transport } from '../src/services/transport'
 import { useRelaySecret } from '../src/composables/useRelaySecret'
 import { useAssistant } from '../src/pages/workspace/components/assistant/useAssistant'
 import {
@@ -54,12 +55,14 @@ async function click(element: HostNode) {
  * @param context 当前测试生命周期，用于恢复帧调度环境。
  * @param connected 页面启动时的连接状态。
  * @param realOmni 是否使用真实的全能模式控件和设置面板。
+ * @param realSchedules 是否使用真实定时任务抽屉和动画。
  */
 function fixture(
   platform: 'h5' | 'app',
   context: TestContext,
   connected = true,
   realOmni = false,
+  realSchedules = false,
 ) {
   const previousFrame = Object.getOwnPropertyDescriptor(
     globalThis,
@@ -334,6 +337,7 @@ function fixture(
           './components/battery/ComputerBattery.vue',
           './components/temperature/ComputerTemperature.vue',
           './components/memory/ComputerMemory.vue',
+          './components/memory/DesktopNetworkStatus.vue',
         ].map((component) => [
           component,
           compileComponent(new URL(component, path), {}, {}, platform),
@@ -590,6 +594,15 @@ function fixture(
       )
     }
   }
+
+  if (realSchedules) {
+    mocks['./components/TaskSchedules.vue'] = compileComponent(
+      new URL('./components/TaskSchedules.vue', path),
+      {},
+      { setInterval, clearInterval },
+      platform,
+    )
+  }
   const component = compileComponent(
     path,
     mocks,
@@ -689,6 +702,100 @@ function fixture(
     activityRefreshes: () => activityRefreshes,
   }
 }
+
+test('App 从定时任务按钮打开真实抽屉，加载空列表并可关闭后重开', async (context) => {
+  const requests: string[] = []
+
+  context.mock.method(transport, 'request', async (action: string) => {
+    requests.push(action)
+
+    return { tasks: [] }
+  })
+  const f = fixture('app', context, true, true, true)
+
+  try {
+    f.workspace.cliCapabilities.value = ['taskSchedules']
+
+    await click(
+      find(f.root, (item) => item.props['aria-label'] === '开启小R全能模式')!,
+    )
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt < 2) {
+        await click(
+          find(f.root, (item) => item.props['aria-label'] === '收起的功能')!,
+        )
+      } else {
+        await click(
+          find(f.root, (item) => item.props['aria-label'] === '收起的功能')!,
+        )
+
+        await click(
+          find(
+            f.root,
+            (item) => item.props['aria-label'] === '恢复到底栏：定时任务',
+          )!,
+        )
+      }
+
+      const button = find(
+        f.root,
+        (item) =>
+          item.type === 'button' &&
+          Boolean(find(item, (child) => child.text === '定时任务')),
+      )!
+
+      assert.ok(button)
+
+      await click(button)
+
+      await new Promise((resolve) => setTimeout(resolve, 30))
+
+      const dialog = find(
+        f.root,
+        (item) =>
+          item.props.role === 'dialog' &&
+          item.props['aria-label'] === '定时任务',
+      )
+
+      assert.ok(dialog)
+
+      assert.ok(
+        find(
+          f.root,
+          (item) =>
+            String(item.props.class).includes('app-form-dialog-backdrop') &&
+            String(item.props.class).includes('shown'),
+        ),
+      )
+
+      assert.ok(find(dialog, (item) => item.text.includes('暂无定时任务')))
+
+      assert.equal(
+        requests.filter((action) => action === 'taskSchedules.list').length,
+        attempt + 1,
+      )
+
+      await click(
+        find(dialog, (item) => item.props['aria-label'] === '关闭定时任务')!,
+      )
+
+      await new Promise((resolve) => setTimeout(resolve, 200))
+
+      assert.equal(
+        find(
+          f.root,
+          (item) =>
+            item.props.role === 'dialog' &&
+            item.props['aria-label'] === '定时任务',
+        ),
+        undefined,
+      )
+    }
+  } finally {
+    f.app.unmount()
+  }
+})
 
 for (const platform of ['h5', 'app'] as const) {
   test(platform + ' 全能模式先选接入，关闭登录后仍可重新查看并保留草稿', async (context) => {
@@ -2503,6 +2610,111 @@ test('App 可反复切换模式，顶部只保留当前入口，草稿和输入�
       assert.ok(control('开启小R全能模式'))
 
       assert.ok(control('测试输入框选择项目') === composer)
+
+      assert.equal(f.workspace.draft.value, '未发送草稿')
+    }
+  } finally {
+    f.app.unmount()
+  }
+})
+
+test('App 基础模式不渲染网速及容器，全能模式按宽度和监控状态显示实时网速', async (context) => {
+  const f = fixture('app', context)
+  const byClass = (name: string) =>
+    find(f.root, (element) =>
+      String(element.props.class).split(' ').includes(name),
+    )
+  const control = (label: string) =>
+    find(f.root, (element) => element.props['aria-label'] === label)
+  const assertNoTraffic = () => {
+    for (const name of [
+      'desktop-network',
+      'desktop-network-down',
+      'desktop-network-up',
+      'desktop-network-indicator',
+      'omni-header-leading',
+      'omni-header-with-network',
+    ]) {
+      assert.equal(Boolean(byClass(name)), false, name)
+    }
+  }
+
+  try {
+    f.resourceEnabled.value = true
+
+    f.memory.value = {
+      totalBytes: 1000,
+      availableBytes: 670,
+      bandwidth: null,
+      network: {
+        downloadBytesPerSecond: 249,
+        uploadBytesPerSecond: 168,
+        receivedBytes: 2490,
+        sentBytes: 1680,
+      },
+      updatedAt: f.metricsNow,
+    }
+
+    for (const width of [601, 820, 1200, 600, 360, 1024]) {
+      f.viewportWidth.value = width
+
+      f.mode.value = width >= 1100 ? 'expanded' : width >= 700 ? 'medium' : 'compact'
+
+      await nextTick()
+
+      assertNoTraffic()
+      const header = byClass('workspace-header')!
+
+      assert.ok(
+        header.children.filter((item) => item.type !== '#comment').at(-1) ===
+          byClass('header-actions'),
+      )
+
+      assert.ok(control('开启小R全能模式'))
+
+      assert.ok(byClass('memory-symbol'))
+
+      await click(control('开启小R全能模式')!)
+
+      if (width > 600) {
+        assert.equal(byClass('desktop-network-down')?.text, '↓ 249 B/s')
+
+        assert.equal(byClass('desktop-network-up')?.text, '↑ 168 B/s')
+
+        assert.ok(byClass('omni-header-with-network'))
+
+        assert.ok(byClass('omni-device-link'))
+
+        assert.ok(byClass('memory-symbol'))
+
+        f.memory.value.network!.downloadBytesPerSecond = 512
+
+        await nextTick()
+
+        assert.equal(byClass('desktop-network-down')?.text, '↓ 512 B/s')
+
+        f.resourceEnabled.value = false
+
+        await nextTick()
+
+        assertNoTraffic()
+
+        f.resourceEnabled.value = true
+
+        f.memory.value.network!.downloadBytesPerSecond = 249
+
+        await nextTick()
+
+        assert.equal(byClass('desktop-network-down')?.text, '↓ 249 B/s')
+      } else {
+        assertNoTraffic()
+      }
+
+      await click(control('返回基础模式')!)
+
+      assertNoTraffic()
+
+      assert.ok(control('开启小R全能模式'))
 
       assert.equal(f.workspace.draft.value, '未发送草稿')
     }

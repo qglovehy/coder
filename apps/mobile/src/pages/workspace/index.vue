@@ -22,7 +22,6 @@ import { defineAsyncComponent } from 'vue'
 import { taskModelPickerActions } from '@/services/taskModelPicker'
 import { openImageTaskKey } from '@/composables/useRichTextFormat'
 import { modelEfforts } from '@/services/modelSettings'
-import { isDesktopWorkspace } from '@/services/platform'
 import { useWebPage } from '@/composables/useWebPage'
 import { onBackPress } from '@dcloudio/uni-app'
 import { useWorkspace } from '@/composables/useWorkspace'
@@ -4030,11 +4029,6 @@ async function resetUsage() {
           >
         </view>
 
-        <DesktopNetworkStatus
-          v-if="desktopNetworkVisible && !isDesktopWorkspace()"
-          :traffic="desktopNetworkRates"
-          @open="resourceDetailsSection = 'network'"
-        />
         <view class="header-actions">
           <button
             class="icon-button omni-mode-entry"

@@ -194,7 +194,7 @@ watch(
       tabindex="0"
       @scroll="updateScroll"
     >
-      <template v-if="expanded">
+      <view v-if="expanded" class="task-progress-records">
         <AppNotice v-if="task?.earlierProgressCount" title="早期进展">
           <text selectable>
             还有 {{ task.earlierProgressCount }} 条早期进展，可在项目会话查看。
@@ -213,7 +213,7 @@ watch(
         <!-- #ifndef H5 -->
         <view :id="tailId" aria-hidden="true" />
         <!-- #endif -->
-      </template>
+      </view>
     </component>
     <view
       v-if="(expanded && preferences.mixedAnswerEnabled) || $slots.status"
@@ -300,7 +300,13 @@ watch(
   scrollbar-width: thin;
   gap: 8px;
   min-width: 0;
-  padding-right: 4px;
+}
+
+.task-progress-records {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-inline-end: 12px;
 }
 
 /* #ifdef H5 */

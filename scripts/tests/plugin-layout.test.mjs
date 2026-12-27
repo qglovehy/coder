@@ -359,6 +359,31 @@ async function fixture() {
           }
           createApp({render:()=>h(PersonalKnowledgePage,{page,connected:true})}).use(createApplicationPinia()).mount(container)
         }
+        window.showNoteLibrary = () => {
+          const container = document.createElement('main')
+          document.getElementById('app').replaceChildren(container)
+          const newline = String.fromCharCode(10)
+          const notes = [{id:'existing-note',title:'已有笔记',category:'knowledge',section:'学习',date:'2026-12-27',text:['# 已有笔记','','## 正文小节','','**原始重点**'].join(newline),formattedMarkdown:['# 已有笔记','','## 整理结果','','**格式化重点**'].join(newline)}]
+          window.noteCalls = []
+          window.failNoteSave = false
+          transport.request = async (action, payload) => {
+            window.noteCalls.push({action,payload})
+            if (action === 'knowledge.embeddingStatus') return {active:true}
+            if (action === 'knowledge.models' || action === 'editor.models') return []
+            if (action === 'knowledge.status') return {models:[],settings:{dailyEnabled:false,dailyTime:'21:00',modelId:''},sources:[],documents:notes.map(note=>({...note}))}
+            if (action === 'knowledge.document') return {...notes.find(note=>note.id===payload.id)}
+            if (action === 'knowledge.editNote' || action === 'knowledge.createNote') {
+              if (window.failNoteSave) throw new Error('保存失败，请重试')
+              const existing = notes.find(note=>note.id===payload.id)
+              const saved = {...payload,id:existing?.id || 'created-note',category:existing?.category || payload.category,date:'2026-12-27',text:payload.markdown}
+              if (existing) Object.assign(existing,saved)
+              else notes.push(saved)
+              return {id:saved.id,images:[]}
+            }
+            throw new Error(action)
+          }
+          createApp({render:()=>h(PersonalKnowledgePage,{page:'notes',connected:true})}).use(createApplicationPinia()).mount(container)
+        }
         window.showKnowledgeImport = (source) => {
           const container = document.createElement('main')
           document.getElementById('app').replaceChildren(container)
@@ -1188,6 +1213,241 @@ async function openFixturePage(browser, width, theme, hasTouch = false, origin =
 
   return { page, errors, height }
 }
+
+test(
+  '知识库已有笔记默认只读预览，编辑保存重开及新建流程正常',
+  { timeout: 90000 },
+  async (context) => {
+    const browser = await launchBrowser(context)
+
+    for (const width of [390, 1200]) {
+      const { page, errors } = await openFixturePage(
+        browser,
+        width,
+        'dark',
+        true,
+      )
+
+      await page.evaluate(() => window.showNoteLibrary())
+
+      await page.getByRole('button', { name: '已有笔记', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: '已有笔记', exact: true })
+
+      await dialog.getByRole('heading', { name: '整理结果' }).waitFor()
+
+      await page.waitForFunction(() =>
+        getComputedStyle(document.querySelector('.knowledge-preview')).opacity === '1',
+      )
+
+      assert.equal(
+        await dialog.locator('.rich-text-preview strong').textContent(),
+        '格式化重点',
+      )
+
+      assert.equal(
+        await dialog
+          .locator('input, textarea, [contenteditable="true"]')
+          .count(),
+        0,
+      )
+
+      assert.equal(
+        await page.evaluate(() =>
+          document.activeElement.matches(
+            'input, textarea, [contenteditable="true"]',
+          ),
+        ),
+        false,
+      )
+
+      assert.ok(
+        await dialog.evaluate((element) => {
+          const bounds = element.getBoundingClientRect()
+
+          return (
+            bounds.left >= 0 &&
+            bounds.right <= innerWidth &&
+            bounds.top >= 0 &&
+            bounds.bottom <= innerHeight &&
+            element.scrollWidth <= element.clientWidth + 1
+          )
+        }),
+      )
+
+      await mkdir(resolve(root, '.cache/knowledge-note-preview'), {
+        recursive: true,
+      })
+
+      await page.screenshot({
+        path: resolve(
+          root,
+          `.cache/knowledge-note-preview/preview-${width}.png`,
+        ),
+      })
+
+      await dialog
+        .getByRole('button', { name: '关闭已有笔记', exact: true })
+        .click()
+
+      await dialog.waitFor({ state: 'hidden' })
+
+      assert.equal(
+        await page.evaluate(
+          () =>
+            window.noteCalls.filter(({ action }) =>
+              ['knowledge.editNote', 'knowledge.createNote'].includes(action),
+            ).length,
+        ),
+        0,
+      )
+
+      await page.getByRole('button', { name: '已有笔记', exact: true }).click()
+
+      await dialog
+        .getByRole('button', { name: '继续编辑', exact: true })
+        .click()
+      const body = dialog.locator('.tiptap[contenteditable="true"]')
+
+      await body.waitFor()
+
+      assert.equal(await body.locator('strong').textContent(), '原始重点')
+
+      await dialog
+        .getByRole('textbox', { name: '条目标题', exact: true })
+        .fill('更新后的笔记')
+
+      await body.fill('更新正文与保存重试')
+
+      await page.evaluate(() => {
+        window.failNoteSave = true
+      })
+
+      await dialog
+        .getByRole('button', { name: '保存并关闭', exact: true })
+        .click()
+
+      await dialog
+        .getByRole('alert')
+        .getByText('保存失败，请重试', { exact: true })
+        .waitFor()
+
+      assert.equal(await body.textContent(), '更新正文与保存重试')
+
+      await page.evaluate(() => {
+        window.failNoteSave = false
+      })
+
+      await dialog
+        .getByRole('button', { name: '保存并关闭', exact: true })
+        .click()
+
+      await dialog.waitFor({ state: 'hidden' })
+
+      await page
+        .getByRole('button', { name: '更新后的笔记', exact: true })
+        .click()
+      const updated = page.getByRole('dialog', {
+        name: '更新后的笔记',
+        exact: true,
+      })
+
+      await updated
+        .locator('.rich-text-preview')
+        .getByText('更新正文与保存重试', { exact: true })
+        .waitFor()
+
+      assert.equal(
+        await updated
+          .locator('input, textarea, [contenteditable="true"]')
+          .count(),
+        0,
+      )
+
+      assert.equal(
+        await page.evaluate(() =>
+          document.activeElement.matches(
+            'input, textarea, [contenteditable="true"]',
+          ),
+        ),
+        false,
+      )
+      const saved = await page.evaluate(
+        () =>
+          window.noteCalls
+            .filter(({ action }) => action === 'knowledge.editNote')
+            .at(-1).payload,
+      )
+
+      assert.equal(saved.id, 'existing-note')
+
+      assert.equal(saved.title, '更新后的笔记')
+
+      assert.equal(saved.markdown, '## 更新正文与保存重试')
+
+      assert.equal(saved.formattedMarkdown, undefined)
+
+      await updated
+        .getByRole('button', { name: '关闭更新后的笔记', exact: true })
+        .click()
+
+      await updated.waitFor({ state: 'hidden' })
+
+      await page.getByRole('button', { name: '新增条目', exact: true }).click()
+      const created = page.getByRole('dialog', {
+        name: '新增条目',
+        exact: true,
+      })
+
+      await created.locator('.tiptap[contenteditable="true"]').waitFor()
+
+      await created
+        .getByRole('textbox', { name: '条目标题', exact: true })
+        .fill('新建验收笔记')
+
+      await created.locator('.tiptap[contenteditable="true"]').fill('新建正文')
+
+      await created
+        .getByRole('button', { name: '保存并关闭', exact: true })
+        .click()
+
+      await created.waitFor({ state: 'hidden' })
+
+      await page
+        .getByRole('button', { name: '新建验收笔记', exact: true })
+        .click()
+      const reopened = page.getByRole('dialog', {
+        name: '新建验收笔记',
+        exact: true,
+      })
+
+      await reopened
+        .locator('.rich-text-preview')
+        .getByText('新建正文', { exact: true })
+        .waitFor()
+
+      assert.equal(
+        await reopened
+          .locator('input, textarea, [contenteditable="true"]')
+          .count(),
+        0,
+      )
+
+      assert.equal(
+        await page.evaluate(
+          () =>
+            window.noteCalls.filter(
+              ({ action }) => action === 'knowledge.createNote',
+            ).length,
+        ),
+        1,
+      )
+
+      assert.deepEqual(errors, [])
+
+      await page.close()
+    }
+  },
+)
 
 test(
   '定时任务窄屏抽屉可以填写保存并跟随主题特效',

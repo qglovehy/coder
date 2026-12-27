@@ -327,7 +327,7 @@ watch(
 
     creatingSection.value = false
 
-    formatted.value = false
+    formatted.value = !!entry.documentId
   },
   { immediate: true },
 )
@@ -391,7 +391,9 @@ watch(
         class="note-heading"
         :class="{ 'note-heading-new-group': creatingSection }"
       >
+        <text v-if="formatted" class="note-title">{{ noteTitle }}</text>
         <AppInput
+          v-else
           v-model="noteTitle"
           class="note-title"
           underline
@@ -404,8 +406,9 @@ watch(
           class="note-group"
           :class="{ 'note-group-split': creatingSection }"
         >
+          <text v-if="formatted">{{ section || '未分组' }}</text>
           <AppSelect
-            v-if="showGroupPicker"
+            v-if="!formatted && showGroupPicker"
             inline
             floating
             :align-end="!creatingSection"
@@ -418,7 +421,7 @@ watch(
             @update:model-value="chooseSection"
           />
           <AppInput
-            v-if="!showGroupPicker || creatingSection"
+            v-if="!formatted && (!showGroupPicker || creatingSection)"
             v-model="section"
             label="自定义分组"
             placeholder="自定义分组"

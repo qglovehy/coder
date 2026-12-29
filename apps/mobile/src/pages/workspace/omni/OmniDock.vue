@@ -1048,12 +1048,12 @@ watch(
             class="omni-dock-knowledge-icon"
             aria-hidden="true"
           />
+          <view
+            v-if="action.id === 'more' && props.fast"
+            class="fast-icon fast-icon-active omni-dock-fast-icon"
+            aria-hidden="true"
+          />
         </view>
-        <view
-          v-if="action.id === 'more' && props.fast"
-          class="fast-icon fast-icon-active omni-dock-fast-icon"
-          aria-hidden="true"
-        />
         <view
           v-if="
             modelEffortDots.length &&

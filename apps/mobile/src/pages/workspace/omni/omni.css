@@ -1519,11 +1519,14 @@
   pointer-events: none;
 }
 
-.omni-dock-fast-icon {
+.omni-dock-action-icon > .omni-dock-fast-icon {
   position: absolute;
   z-index: 1;
-  top: 26%;
-  left: 63%;
+  top: 50%;
+  left: 50%;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
   pointer-events: none;
 }
 

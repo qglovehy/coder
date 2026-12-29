@@ -800,19 +800,31 @@ test('全能模式保存选项、保留草稿、发送到选中项目并打开�
 
     assert.ok(viewport)
 
+    const assertFastCentered = async () => {
+      const { width, height, x, y } = await fastIcon.evaluate((element) => {
+        const marker = element.getBoundingClientRect()
+        const icon = element
+          .closest('.omni-more-trigger')
+          .querySelector('.omni-dock-action-icon > .app-icon')
+          .getBoundingClientRect()
+
+        return {
+          x: marker.x + marker.width / 2 - icon.x - icon.width / 2,
+          y: marker.y + marker.height / 2 - icon.y - icon.height / 2,
+          width: marker.width,
+          height: marker.height,
+        }
+      })
+
+      assert.deepEqual([width, height], [18, 18])
+      assert.ok(Math.abs(x) < 0.5 && Math.abs(y) < 0.5)
+    }
+
+    await assertFastCentered()
     await page.setViewportSize({ width: 390, height: 740 })
 
     try {
-      const { marker, icon, width } = await fastIcon.evaluate((el) => {
-        const lightning = el.getBoundingClientRect()
-        const mainIcon = el.parentElement
-          .querySelector('.app-icon, .context-ring')
-          .getBoundingClientRect()
-
-        return { marker: lightning.toJSON(), icon: mainIcon.toJSON(), width: innerWidth }
-      })
-
-      assert.ok(marker.left >= 0 && marker.right <= width && marker.bottom <= icon.top)
+      await assertFastCentered()
 
       await mkdir('.cache/omni-ui', { recursive: true })
 
@@ -827,7 +839,7 @@ test('全能模式保存选项、保留草稿、发送到选中项目并打开�
     const button = await trigger.boundingBox()
     const centerY = (box) => box.y + box.height / 2
     const iconBoxes = async () =>
-      trigger.locator('.app-icon, svg').evaluateAll((icons) =>
+      trigger.locator('.app-icon, svg, .omni-dock-fast-icon').evaluateAll((icons) =>
         icons.map((icon) => {
           const { x, y, width, height } = icon.getBoundingClientRect()
 

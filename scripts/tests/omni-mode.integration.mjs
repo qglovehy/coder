@@ -676,6 +676,7 @@ test('全能模式保存选项、保留草稿、发送到选中项目并打开�
     const modelMenu = panel.locator('.model-settings-panel')
     const dots = trigger.locator('.omni-dock-effort-dot')
     const fastIcon = trigger.locator('.omni-dock-fast-icon')
+    const settingsIcon = trigger.locator('.omni-dock-action-icon > .app-icon')
 
     await trigger.click()
     const panelBox = await panel.boundingBox()
@@ -689,6 +690,7 @@ test('全能模式保存选项、保留草稿、发送到选中项目并打开�
     assert.equal(await dots.count(), 0)
 
     assert.equal(await fastIcon.count(), 0)
+    assert.equal(await settingsIcon.isVisible(), true)
 
     await panel.locator('.model-settings-trigger').click()
 
@@ -721,6 +723,7 @@ test('全能模式保存选项、保留草稿、发送到选中项目并打开�
     await modelMenu.locator('[aria-label="开启 Fast 模式"]').click()
 
     await fastIcon.waitFor()
+    assert.equal(await settingsIcon.isVisible(), false)
 
     for (const icon of [
       fastIcon,
@@ -754,6 +757,7 @@ test('全能模式保存选项、保留草稿、发送到选中项目并打开�
     await modelMenu.locator('[aria-label="关闭 Fast 模式"]').click()
 
     await fastIcon.waitFor({ state: 'detached' })
+    assert.equal(await settingsIcon.isVisible(), true)
 
     await modelMenu.locator('[aria-label="开启 Fast 模式"]').click()
 
@@ -816,7 +820,8 @@ test('全能模式保存选项、保留草稿、发送到选中项目并打开�
         }
       })
 
-      assert.deepEqual([width, height], [18, 18])
+      assert.equal(await settingsIcon.isVisible(), false)
+      assert.deepEqual([width, height], [22, 22])
       assert.ok(Math.abs(x) < 0.5 && Math.abs(y) < 0.5)
     }
 

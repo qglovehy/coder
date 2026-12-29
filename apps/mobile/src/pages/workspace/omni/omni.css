@@ -1507,6 +1507,10 @@
   clip-path: polygon(0 0, 100% 0, 100% 55%, 38% 55%, 38% 100%, 0 100%);
 }
 
+.omni-dock-action-icon--fast > .app-icon {
+  visibility: hidden;
+}
+
 .omni-dock-knowledge-icon {
   position: absolute;
   top: 70.83%;
@@ -1524,8 +1528,8 @@
   z-index: 1;
   top: 50%;
   left: 50%;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   transform: translate(-50%, -50%);
   pointer-events: none;
 }

@@ -1035,7 +1035,10 @@ watch(
         />
         <view
           class="omni-dock-action-icon"
-          :class="{ 'omni-dock-action-icon--knowledge': action.knowledgeBadge }"
+          :class="{
+            'omni-dock-action-icon--knowledge': action.knowledgeBadge,
+            'omni-dock-action-icon--fast': action.id === 'more' && props.fast,
+          }"
         >
           <AppIcon
             :name="action.loading ? 'loading' : action.icon"

@@ -53,6 +53,8 @@ export function apiConnectionEnvironment(
   const cli = join(directory, 'cli', connection.id)
   const data = join(directory, 'agent', connection.id)
   const provider = connection.type
+  const apiKey =
+    connection.apiKey || (connection.kind === 'local' ? 'local-model' : '')
 
   mkdirSync(cli, { recursive: true, mode: 0o700 })
 
@@ -75,7 +77,7 @@ export function apiConnectionEnvironment(
       DEEPCODE_AGENT_TOKEN: inherited.AGENT_TOKEN,
       DEEPCODE_AGENT_HOME: data,
       DEEPCODE_AGENT_CLI_HOME: cli,
-      DEEPCODE_API_KEY: connection.apiKey,
+      DEEPCODE_API_KEY: apiKey,
       DEEPCODE_BASE_URL: connection.baseUrl,
       DEEPCODE_MODEL: connection.model,
       DEEPCODE_RELAY_URL: '',
@@ -88,8 +90,11 @@ export function apiConnectionEnvironment(
       join(cli, '.deepcode/settings.json'),
       JSON.stringify({
         model: connection.model,
+        ...(connection.kind === 'local' && connection.contextWindow
+          ? { contextWindow: connection.contextWindow }
+          : {}),
         env: {
-          API_KEY: connection.apiKey,
+          API_KEY: apiKey,
           BASE_URL: connection.baseUrl,
           MODEL: connection.model,
         },
@@ -109,7 +114,7 @@ export function apiConnectionEnvironment(
       GEMINI_AGENT_TOKEN: inherited.AGENT_TOKEN,
       GEMINI_AGENT_HOME: data,
       GEMINI_AGENT_CLI_HOME: cli,
-      GEMINI_API_KEY: connection.apiKey,
+      GEMINI_API_KEY: apiKey,
       GEMINI_MODEL: connection.model,
       GEMINI_AGENT_AUTH_METHOD: 'gemini-api-key',
       GOOGLE_GEMINI_BASE_URL: url.href.replace(new RegExp('\\/$'), ''),
@@ -138,7 +143,7 @@ export function apiConnectionEnvironment(
         new RegExp('\\/v1\\/?$'),
         '',
       ),
-      [authKey]: connection.apiKey,
+      [authKey]: apiKey,
     })
   } else if (provider === 'grok') {
     Object.assign(env, {
@@ -148,7 +153,7 @@ export function apiConnectionEnvironment(
       GROK_AGENT_CLI_HOME: cli,
       GROK_RELAY_URL: '',
       GROK_RELAY_SECRET: '',
-      XAI_API_KEY: connection.apiKey,
+      XAI_API_KEY: apiKey,
     })
 
     const directory = join(cli, '.grok')
@@ -156,9 +161,10 @@ export function apiConnectionEnvironment(
     const official =
       endpoint.hostname === 'api.x.ai' ||
       endpoint.hostname.endsWith('.api.x.ai')
-    const backend = official ? 'responses' : 'chat_completions'
+    const backend =
+      connection.localProtocol ?? (official ? 'responses' : 'chat_completions')
 
-    if (official && endpoint.pathname === '/') {
+    if ((official || backend === 'messages') && endpoint.pathname === '/') {
       endpoint.pathname = '/v1'
     }
     const model = JSON.stringify(connection.model)
@@ -177,6 +183,15 @@ export function apiConnectionEnvironment(
         JSON.stringify(endpoint.href) +
         '\nenv_key = "XAI_API_KEY"\napi_backend = ' +
         JSON.stringify(backend) +
+        (backend === 'messages'
+          ? '\nextra_headers = { "anthropic-version" = "2023-06-01" }' +
+            (endpoint.hostname === 'api.anthropic.com'
+              ? '\nenv_http_headers = { "x-api-key" = "XAI_API_KEY" }'
+              : '')
+          : '') +
+        (connection.kind === 'local' && connection.contextWindow
+          ? '\ncontext_window = ' + connection.contextWindow
+          : '') +
         '\n',
       { mode: 0o600 },
     )
@@ -185,7 +200,7 @@ export function apiConnectionEnvironment(
       AGENT_PORT: String(port),
       CODER_CODEX_HOME: cli,
       CODEX_HOME: cli,
-      OPENAI_API_KEY: connection.apiKey || 'local-model',
+      OPENAI_API_KEY: apiKey,
     })
 
     writeFileSync(

@@ -72,7 +72,7 @@ export async function generateMultimodalImages(
 ) {
   const { baseUrl, type, model, apiKey, kind, localProtocol } = connection
 
-  if (type === 'claude') {
+  if (type === 'claude' || (kind === 'local' && localProtocol === 'messages')) {
     throw new Error(
       '当前模型接入不支持生图，请在 AI 格式化中选择支持生图的 API 模型',
     )

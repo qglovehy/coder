@@ -8,6 +8,19 @@ export type DownloadableCliType = (typeof downloadableCliTypes)[number]
 export const apiCliTypes = ['codex', ...downloadableCliTypes] as const
 export const imagePromptCommand = new RegExp('^\\/生图(?=\\s|$)', 'u')
 export type ApiCliType = (typeof apiCliTypes)[number]
+export type LocalModelProtocol =
+  'chat_completions' | 'responses' | 'messages' | 'generate_content'
+
+export const localModelProtocols: Record<
+  ApiCliType,
+  readonly [LocalModelProtocol, ...LocalModelProtocol[]]
+> = {
+  codex: ['chat_completions', 'responses'],
+  deepseek: ['chat_completions'],
+  grok: ['chat_completions', 'responses', 'messages'],
+  claude: ['messages'],
+  gemini: ['generate_content'],
+}
 export const apiModelTypeRequiredMessage =
   '此 Key 返回多种模型类型，请在更多设置中选择模型类型后保存'
 export type ApiProvider = `api-${string}`
@@ -46,7 +59,7 @@ export interface ApiConnection {
   model: string
   /** 省略时为历史 API Key 接入；本地服务独立管理。 */
   kind?: 'local'
-  localProtocol?: 'responses' | 'chat_completions'
+  localProtocol?: LocalModelProtocol
   /** 本地服务的上下文窗口；Ollama 请求同时设置 num_ctx。 */
   contextWindow?: number
   /** 自定义额度查询路径或同源完整 URL；省略时使用默认接口。 */

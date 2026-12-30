@@ -56,7 +56,7 @@ async function fixture() {
       import {usePreferencesStore} from './apps/mobile/src/store/preferences'
       window.uni={getWindowInfo:()=>({windowWidth:innerWidth,windowHeight:innerHeight}),onWindowResize:()=>{},offWindowResize:()=>{},onKeyboardHeightChange:()=>{},offKeyboardHeightChange:()=>{}}
       const mode=ref('local');window.showApi=()=>{mode.value='api'}
-      const state={visible:ref(true),localVisible:ref(true),saving:ref(false),loading:ref(false),error:ref(''),connections:ref([]),clearError:()=>{},close:()=>{},closeLocal:()=>{state.localVisible.value=false},readLocalModels:async()=>({models:['qwen:8b','qwen:9b','qwen:10b','qwen:11b','qwen:12b','qwen:14b']}),save:async(value)=>{window.saved=value;return {id:'api-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}},remove:async()=>{}}
+      const state={visible:ref(true),localVisible:ref(true),saving:ref(false),loading:ref(false),error:ref(''),connections:ref([]),clearError:()=>{},close:()=>{},closeLocal:()=>{state.localVisible.value=false},readLocalModels:async(value)=>{window.probed=value;return {models:['qwen:8b','qwen:9b','qwen:10b','qwen:11b','qwen:12b','qwen:14b']}},save:async(value)=>{window.saved=value;return {id:'api-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}},remove:async()=>{}}
       const provider = 'api-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
       const models = [
         {id:'qwen4:35b-a3b',name:'qwen4:35b-a3b',isDefault:true,efforts:['off','low','high','xhigh'],defaultEffort:'high'},
@@ -235,6 +235,67 @@ test(
 
       assert.notEqual(localStyle.radius, '0px')
 
+      const cli = page.getByRole('button', { name: 'CLI 工具' })
+      const cliList = page.getByRole('listbox', { name: 'CLI 工具' })
+      const protocols = page.getByRole('group', { name: '接口协议' })
+
+      assert.equal((await cli.textContent()).trim(), 'Codex CLI')
+
+      assert.equal(
+        await protocols
+          .getByRole('button', { name: 'Chat Completions' })
+          .getAttribute('aria-pressed'),
+        'true',
+      )
+
+      await cli.click()
+
+      await cliList.getByRole('option', { name: 'Gemini CLI' }).click()
+
+      assert.deepEqual(await protocols.getByRole('button').allTextContents(), [
+        'Gemini generateContent',
+      ])
+
+      assert.equal(
+        await page.getByLabel('服务地址', { exact: true }).inputValue(),
+        '',
+      )
+
+      await cli.click()
+
+      await cliList.getByRole('option', { name: 'Grok' }).click()
+
+      assert.deepEqual(await protocols.getByRole('button').allTextContents(), [
+        'Chat Completions',
+        'Responses',
+        'Anthropic Messages',
+      ])
+
+      await protocols
+        .getByRole('button', { name: 'Anthropic Messages' })
+        .click()
+
+      await cli.click()
+
+      await cliList.getByRole('option', { name: 'Codex CLI' }).click()
+
+      assert.equal(await protocols.getByRole('button').count(), 2)
+      const savedType = width === 390 ? 'claude' : 'codex'
+      const savedProtocol = width === 390 ? 'messages' : 'responses'
+
+      if (savedType === 'claude') {
+        await cli.click()
+
+        await cliList.getByRole('option', { name: 'Claude CLI' }).click()
+
+        assert.deepEqual(
+          await protocols.getByRole('button').allTextContents(),
+          ['Anthropic Messages'],
+        )
+      } else {
+        await protocols.getByRole('button', { name: 'Responses' }).click()
+      }
+
       await page.getByLabel('接入名称', { exact: true }).fill('本机 Qwen')
 
       await page
@@ -301,6 +362,18 @@ test(
       assert.equal(await page.evaluate(() => window.saved.model), 'qwen:14b')
 
       assert.equal(await page.evaluate(() => window.saved.apiKey), '')
+
+      assert.equal(
+        await page.evaluate(() => window.probed.localProtocol),
+        savedProtocol,
+      )
+
+      assert.equal(await page.evaluate(() => window.saved.type), savedType)
+
+      assert.equal(
+        await page.evaluate(() => window.saved.localProtocol),
+        savedProtocol,
+      )
 
       assert.equal(await page.evaluate(() => window.used), true)
 

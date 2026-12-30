@@ -7,12 +7,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ApiConnectionStore } from '../src/api/ApiConnectionStore'
 import { ApiConnections } from '../src/api/ApiConnections'
-import { readLocalModels } from '../src/api/localModels'
+import { readLocalModels, readLocalModelCatalog } from '../src/api/localModels'
 import {
   localChatRequest,
   relayLocalChat,
   startLocalChatBridge,
 } from '../src/api/localChatBridge'
+import { ollamaRequest } from '../src/api/ollamaChat'
 import { KnowledgeModels } from '../src/services/KnowledgeModels'
 import { apiConnectionEnvironment } from '../src/api/environment'
 import { CodexAdapter } from '../src/codex/CodexAdapter'
@@ -115,6 +116,178 @@ test('本地配置允许空密钥、局域网及任意模型名，隔离类别�
   await api.remove({ id: result.id, revision: 4 })
 
   assert.equal(store.list().connections.length, 0)
+})
+
+test('本地接入按 CLI 校验协议并生成正确的独立运行配置', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'coder-local-cli-config-'))
+  const store = new ApiConnectionStore(join(root, 'connections.json'))
+  const api = new ApiConnections(
+    { CODER_CONFIG_DIR: root },
+    'fixture',
+    8787,
+    store,
+  )
+
+  t.after(() => {
+    api.close()
+
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  const cases = [
+    ['codex', 'responses', '/proxy/v1', 'OPENAI_API_KEY'],
+    ['deepseek', 'chat_completions', '/proxy/v1', 'DEEPCODE_API_KEY'],
+    ['grok', 'chat_completions', '/proxy/v1', 'XAI_API_KEY'],
+    ['grok', 'responses', '/proxy/v1', 'XAI_API_KEY'],
+    ['grok', 'messages', '/v1', 'XAI_API_KEY'],
+    ['claude', 'messages', '/proxy/v1', 'ANTHROPIC_AUTH_TOKEN'],
+    ['gemini', 'generate_content', '/proxy/v1beta', 'GEMINI_API_KEY'],
+  ] as const
+
+  for (const [type, localProtocol, suffix, keyEnv] of cases) {
+    const baseUrl = 'http://127.0.0.1:8088' + suffix
+    const revision = store.list().revision
+    const saved = await api.save({
+      ...input,
+      type,
+      localProtocol,
+      baseUrl,
+      revision,
+    })
+    const connection = new ApiConnectionStore(store.file).get(saved.id)
+    const env = apiConnectionEnvironment(connection, root, {}, 12345)
+    const cli = join(root, 'cli', saved.id)
+
+    assert.equal(connection.type, type)
+
+    assert.equal(connection.localProtocol, localProtocol)
+
+    assert.equal(connection.apiKey, '')
+
+    assert.equal(env[keyEnv], 'local-model')
+
+    assert.equal(env.CODER_API_MODEL, input.model)
+
+    if (type === 'codex') {
+      const config = readFileSync(join(cli, 'config.toml'), 'utf8')
+
+      assert.ok(config.includes('base_url = ' + JSON.stringify(baseUrl)))
+
+      assert.ok(config.includes('wire_api = "responses"'))
+    } else if (type === 'grok') {
+      const config = readFileSync(join(cli, '.grok/config.toml'), 'utf8')
+
+      assert.ok(
+        config.includes('api_backend = ' + JSON.stringify(localProtocol)),
+      )
+    } else if (type === 'deepseek') {
+      assert.equal(env.DEEPCODE_BASE_URL, baseUrl)
+    } else if (type === 'claude') {
+      assert.equal(env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:8088/proxy')
+    } else {
+      assert.equal(env.GOOGLE_GEMINI_BASE_URL, 'http://127.0.0.1:8088/proxy')
+
+      assert.equal(env.GOOGLE_GENAI_API_VERSION, 'v1beta')
+    }
+  }
+
+  const revision = store.list().revision
+  const claude = store.list().connections.find(({ type }) => type === 'claude')!
+
+  await assert.rejects(
+    api.save({ ...input, type: 'claude', revision }),
+    new RegExp('不支持此接口协议'),
+  )
+
+  await assert.rejects(
+    api.save({ ...input, id: claude.id, revision }),
+    new RegExp('不能更改 CLI'),
+  )
+
+  await assert.rejects(
+    api.save({
+      ...input,
+      type: 'gemini',
+      localProtocol: 'generate_content',
+      revision,
+    }),
+    new RegExp('其他地址请使用 HTTPS'),
+  )
+
+  assert.equal(store.list().revision, revision)
+})
+
+test('按本地协议读取 Anthropic 和 Gemini 模型目录，手填模型可用于没有目录的服务', async (t) => {
+  const server = createServer((req, res) => {
+    if (req.url === '/proxy/v1/models' && req.headers['anthropic-version']) {
+      res.end(JSON.stringify({ data: [{ id: 'local-claude' }] }))
+    } else if (req.url === '/proxy/v1beta/models') {
+      res.end(
+        JSON.stringify({
+          models: [
+            null,
+            {
+              name: 'models/local-gemini',
+              supportedGenerationMethods: ['generateContent'],
+            },
+            {
+              name: 'models/local-embedding',
+              supportedGenerationMethods: ['embedContent'],
+            },
+          ],
+        }),
+      )
+    } else {
+      res.writeHead(404).end()
+    }
+  })
+
+  server.listen(0, '127.0.0.1')
+
+  t.after(() => {
+    server.close()
+  })
+
+  await once(server, 'listening')
+  const baseUrl =
+    'http://127.0.0.1:' + (server.address() as { port: number }).port + '/proxy'
+
+  assert.deepEqual(
+    await readLocalModels({ baseUrl, localProtocol: 'messages' }),
+    { models: ['local-claude'] },
+  )
+
+  assert.deepEqual(
+    await readLocalModels({
+      baseUrl: baseUrl + '/v1beta/',
+      localProtocol: 'generate_content',
+    }),
+    { models: ['local-gemini'] },
+  )
+
+  await assert.rejects(readLocalModels({ baseUrl }), new RegExp('HTTP 404'))
+
+  assert.deepEqual(
+    await readLocalModelCatalog({
+      id: 'api-ffffffffffffffffffffffffffffffff',
+      name: 'Responses',
+      model: 'manual-local-model',
+      type: 'codex',
+      kind: 'local',
+      localProtocol: 'responses',
+      baseUrl,
+      apiKey: '',
+    }),
+    [
+      {
+        id: 'manual-local-model',
+        name: 'manual-local-model',
+        isDefault: true,
+        efforts: [],
+        defaultEffort: '',
+      },
+    ],
+  )
 })
 
 test('模型目录真实读取、去重、过滤无效记录，不跟随重定向或泄露密钥', async () => {
@@ -242,6 +415,72 @@ test('协议转换保留并行工具调用、自由文本工具、图片及工�
     ),
     new RegExp('中断'),
   )
+})
+
+test('本地模型收到工具返回的图片，图片排在整组工具结果之后', () => {
+  const first = 'data:image/png;base64,aW1hZ2Ux'
+  const second = 'data:image/jpeg;base64,aW1hZ2Uy'
+  const converted = localChatRequest({
+    input: [
+      {
+        type: 'function_call',
+        call_id: 'screenshot',
+        name: 'computer',
+        arguments: '{}',
+      },
+      {
+        type: 'custom_tool_call',
+        call_id: 'other',
+        name: 'preview',
+        input: '',
+      },
+      {
+        type: 'function_call_output',
+        call_id: 'screenshot',
+        output: [
+          { type: 'input_text', text: '{"screenshotId":"fixture"}' },
+          { type: 'input_image', image_url: first },
+        ],
+      },
+      {
+        type: 'custom_tool_call_output',
+        call_id: 'other',
+        output: [{ type: 'input_image', image_url: second }],
+      },
+      { role: 'user', content: '继续' },
+    ],
+  })
+  const { messages } = converted
+
+  assert.deepEqual(
+    messages.map(({ role }) => role),
+    ['assistant', 'tool', 'tool', 'user', 'user'],
+  )
+
+  assert.equal(messages[1].content, '{"screenshotId":"fixture"}')
+
+  assert.equal(messages[1].tool_call_id, 'screenshot')
+
+  assert.equal(messages[2].tool_call_id, 'other')
+
+  assert.equal(typeof messages[2].content, 'string')
+
+  assert.ok(!String(messages[2].content).includes('base64'))
+
+  assert.deepEqual(
+    (messages[3].content as { type: string; image_url?: { url: string } }[])
+      .filter(({ type }) => type === 'image_url')
+      .map(({ image_url }) => image_url?.url),
+    [first, second],
+  )
+
+  assert.equal(messages[4].content, '继续')
+
+  const native = ollamaRequest({ ...converted, model: 'qwen3.5:4b' }, 16384)
+
+  assert.deepEqual(native.messages[3].images, ['aW1hZ2Ux', 'aW1hZ2Uy'])
+
+  assert.equal(native.messages[1].tool_name, 'computer')
 })
 
 test('旧会话中的服务端搜索声明不阻断本地对话，函数搜索工具仍保留', () => {

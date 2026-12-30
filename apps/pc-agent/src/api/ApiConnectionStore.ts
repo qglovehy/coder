@@ -14,6 +14,7 @@ import { apiUsageEndpoint } from './usageEndpoint'
 import {
   isApiProvider,
   isApiCliType,
+  localModelProtocols,
   type ApiConnection,
   type ApiConnectionsSnapshot,
 } from '@coder/protocol/apiConnections'
@@ -162,18 +163,18 @@ export class ApiConnectionStore {
       throw new Error('已有接入不能更改类别，请新建接入')
     }
 
-    if (
-      local &&
-      (type !== 'codex' ||
-        !['responses', 'chat_completions'].includes(
-          String(value.localProtocol),
-        ))
-    ) {
-      throw new Error('请选择有效的本地模型接口协议')
-    }
-
     if (!isApiCliType(type) || !isApiProvider(value.id)) {
       throw new Error('接入类型或标识无效')
+    }
+
+    const localProtocol = local
+      ? localModelProtocols[type].find(
+          (protocol) => protocol === value.localProtocol,
+        )
+      : undefined
+
+    if (local && !localProtocol) {
+      throw new Error('所选 CLI 不支持此接口协议，请重新选择')
     }
 
     if (previous && type !== previous.type) {
@@ -203,6 +204,18 @@ export class ApiConnectionStore {
           : '远程服务必须使用 HTTPS，地址不能包含账号、密钥或查询参数',
       )
     }
+
+    if (
+      local &&
+      type === 'gemini' &&
+      url.protocol === 'http:' &&
+      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    ) {
+      throw new Error(
+        'Gemini CLI 只允许本机地址使用 HTTP，其他地址请使用 HTTPS',
+      )
+    }
+
     const apiKey =
       local && value.clearApiKey === true && !value.apiKey
         ? ''
@@ -229,7 +242,7 @@ export class ApiConnectionStore {
 
     return {
       id: value.id,
-      type: type as StoredApiConnection['type'],
+      type,
       name: text('name', 80),
       baseUrl: url.href.replace(new RegExp('\\/$'), ''),
       model,
@@ -237,8 +250,7 @@ export class ApiConnectionStore {
       ...(local
         ? {
             kind: 'local' as const,
-            localProtocol: value.localProtocol as
-              'responses' | 'chat_completions',
+            localProtocol,
             ...(contextWindow !== undefined
               ? { contextWindow: contextWindow as number }
               : {}),

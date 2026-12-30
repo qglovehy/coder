@@ -4,8 +4,17 @@ import AppFormDialog from '@/components/AppFormDialog.vue'
 import AppInput from '@/components/AppInput.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import AppIcon from '@/components/AppIcon.vue'
-import type { ApiConnection, CliProvider } from '@coder/protocol/apiConnections'
+import {
+  apiCliTypes,
+  isApiCliType,
+  localModelProtocols,
+  type ApiCliType,
+  type ApiConnection,
+  type CliProvider,
+  type LocalModelProtocol,
+} from '@coder/protocol/apiConnections'
 import type { useApiConnections } from '@/composables/useApiConnections'
+import { cliToolLabel } from '@/services/cliProfiles'
 import { showDialog } from '@/services/dialog'
 import { message } from '@/services/message'
 
@@ -15,13 +24,32 @@ const props = defineProps<{
   stacked?: boolean
 }>()
 const emit = defineEmits<{ use: [id: CliProvider] }>()
+const defaultBaseUrl = 'http://127.0.0.1:11434/v1'
+const cliOptions = apiCliTypes.map((value) => ({
+  value,
+  label: cliToolLabel(value),
+}))
+const protocolLabels: Record<LocalModelProtocol, string> = {
+  chat_completions: 'Chat Completions',
+  responses: 'Responses',
+  messages: 'Anthropic Messages',
+  generate_content: 'Gemini generateContent',
+}
 const editing = ref<ApiConnection | null>(null)
 const name = ref('')
-const baseUrl = ref('http://127.0.0.1:11434/v1')
+const type = ref<ApiCliType>('codex')
+const baseUrl = ref(defaultBaseUrl)
 const model = ref('')
 const apiKey = ref('')
 const clearApiKey = ref(false)
-const localProtocol = ref('chat_completions')
+const localProtocol = ref<LocalModelProtocol>(localModelProtocols.codex[0])
+const protocolOptions = computed(() => localModelProtocols[type.value])
+const hasContextWindow = computed(
+  () =>
+    type.value === 'codex' ||
+    type.value === 'deepseek' ||
+    type.value === 'grok',
+)
 const defaultContextWindow = '262144'
 const contextWindow = ref(defaultContextWindow)
 const models = ref<string[]>([])
@@ -44,11 +72,13 @@ function edit(value: ApiConnection | null = null) {
 
   name.value = value?.name || ''
 
-  baseUrl.value = value?.baseUrl || 'http://127.0.0.1:11434/v1'
+  type.value = value?.type ?? 'codex'
+
+  baseUrl.value = value?.baseUrl ?? defaultBaseUrl
 
   model.value = value?.model || ''
 
-  localProtocol.value = value?.localProtocol || 'chat_completions'
+  localProtocol.value = value?.localProtocol ?? protocolOptions.value[0]
 
   contextWindow.value = value
     ? String(value.contextWindow ?? 32768)
@@ -67,6 +97,29 @@ function edit(value: ApiConnection | null = null) {
   probeSuccess.value = false
 
   props.state.clearError()
+}
+
+/** 切换 CLI 时选择它支持的协议，并保留用户填写的服务地址。
+ * @param value 用户选择的 CLI。
+ */
+function selectCli(value: string) {
+  if (!isApiCliType(value) || value === type.value || editing.value) {
+    return
+  }
+
+  const previous = type.value
+
+  type.value = value
+
+  if (!protocolOptions.value.includes(localProtocol.value)) {
+    localProtocol.value = protocolOptions.value[0]
+  }
+
+  if (value === 'gemini' && baseUrl.value === defaultBaseUrl) {
+    baseUrl.value = ''
+  } else if (previous === 'gemini' && !baseUrl.value.trim()) {
+    baseUrl.value = defaultBaseUrl
+  }
 }
 
 /** 关闭弹窗并清理本次输入的密钥。 */
@@ -95,6 +148,7 @@ async function probe() {
     const result = await props.state.readLocalModels({
       ...(editing.value ? { id: editing.value.id } : {}),
       baseUrl: baseUrl.value.trim(),
+      localProtocol: localProtocol.value,
       apiKey: apiKey.value.trim(),
       clearApiKey: clearApiKey.value,
     })
@@ -138,13 +192,15 @@ async function save() {
     const result = await props.state.save({
       ...(editing.value ? { id: editing.value.id } : {}),
       kind: 'local',
-      type: 'codex',
+      type: type.value,
       name: name.value.trim(),
       baseUrl: baseUrl.value.trim(),
       model: model.value.trim(),
       apiKey: apiKey.value.trim(),
       localProtocol: localProtocol.value,
-      contextWindow: Number(contextWindow.value),
+      ...(hasContextWindow.value
+        ? { contextWindow: Number(contextWindow.value) }
+        : {}),
       clearApiKey: clearApiKey.value,
     })
 
@@ -189,7 +245,7 @@ async function remove(value: ApiConnection) {
 }
 
 watch(
-  [baseUrl, apiKey, clearApiKey],
+  [type, localProtocol, baseUrl, apiKey, clearApiKey],
   () => {
     generation++
 
@@ -246,6 +302,15 @@ watch(
 
               <text class="api-model">{{ item.model }}</text>
 
+              <text class="api-model"
+                >{{ cliToolLabel(item.type) }} ·
+                {{
+                  protocolLabels[
+                    item.localProtocol ?? localModelProtocols[item.type][0]
+                  ]
+                }}</text
+              >
+
               <text class="api-model">{{ item.baseUrl }}</text>
 
               <text v-if="item.id === activeProvider" class="api-active"
@@ -301,10 +366,41 @@ watch(
             :disabled="busy"
           />
 
+          <text class="api-model">CLI 工具</text>
+          <AppSelect
+            :model-value="type"
+            :options="cliOptions"
+            label="CLI 工具"
+            inline
+            floating
+            positioning="fixed"
+            :disabled="busy || Boolean(editing)"
+            @update:model-value="selectCli"
+          />
+
+          <view class="api-types" role="group" aria-label="接口协议">
+            <button
+              v-for="protocol in protocolOptions"
+              :key="protocol"
+              class="api-type-button"
+              :class="{ selected: localProtocol === protocol }"
+              :aria-pressed="localProtocol === protocol"
+              :disabled="busy"
+              hover-class="none"
+              @click="localProtocol = protocol"
+            >
+              {{ protocolLabels[protocol] }}
+            </button>
+          </view>
+
           <AppInput
             v-model="baseUrl"
             label="服务地址"
-            placeholder="http://127.0.0.1:11434/v1"
+            :placeholder="
+              type === 'gemini'
+                ? 'http://127.0.0.1:8000/v1beta'
+                : defaultBaseUrl
+            "
             :disabled="busy"
           />
 
@@ -331,24 +427,6 @@ watch(
           >
             {{ clearApiKey ? '保留已有密钥' : '清除已存密钥' }}
           </button>
-
-          <view class="api-types" role="group" aria-label="接口协议">
-            <button
-              v-for="option in [
-                { value: 'chat_completions', label: 'Chat Completions' },
-                { value: 'responses', label: 'Responses' },
-              ]"
-              :key="option.value"
-              class="api-type-button"
-              :class="{ selected: localProtocol === option.value }"
-              :aria-pressed="localProtocol === option.value"
-              :disabled="busy"
-              hover-class="none"
-              @click="localProtocol = option.value"
-            >
-              {{ option.label }}
-            </button>
-          </view>
 
           <button
             class="secondary-button"
@@ -394,9 +472,12 @@ watch(
             手动填写模型名称
           </button>
 
-          <text class="api-model">上下文窗口（Token）</text>
+          <text v-if="hasContextWindow" class="api-model"
+            >上下文窗口（Token）</text
+          >
 
           <AppInput
+            v-if="hasContextWindow"
             v-model="contextWindow"
             label="上下文窗口（Token）"
             :placeholder="

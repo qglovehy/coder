@@ -196,6 +196,7 @@ export class ApiConnections {
 
     return readLocalModels({
       ...input,
+      localProtocol: input.localProtocol ?? previous?.localProtocol,
       apiKey:
         input.apiKey ||
         (input.clearApiKey === true ? '' : previous?.apiKey || ''),
@@ -437,7 +438,10 @@ export class ApiConnections {
           return this.store.save({
             ...previous,
             ...value,
-            type: 'codex',
+            type:
+              value.type === undefined
+                ? (previous?.type ?? 'codex')
+                : value.type,
             kind: 'local',
           })
         }

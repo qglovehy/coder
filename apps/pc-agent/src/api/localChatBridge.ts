@@ -85,12 +85,54 @@ interface ResponseInput {
   reasoning?: { effort?: string }
 }
 
+/** 把 Responses 图片转换成 Chat Completions 图片内容。
+ * @param part Responses 的图片内容。
+ */
+function chatImage(part: Item) {
+  return {
+    type: 'image_url',
+    image_url: {
+      url: part.image_url,
+      ...(part.detail ? { detail: part.detail } : {}),
+    },
+  }
+}
+
+/** 保留工具的原始文本和其他结构化结果。
+ * @param output 已移出图片的工具结果。
+ */
+function toolOutputText(output: unknown) {
+  if (typeof output === 'string') {
+    return output
+  }
+
+  if (
+    Array.isArray(output) &&
+    output.length > 0 &&
+    output.every(
+      (part) => part?.type === 'input_text' && typeof part.text === 'string',
+    )
+  ) {
+    return output.map((part) => part.text).join('\n')
+  }
+
+  return JSON.stringify(output)
+}
+
 /** 将 Responses 历史转换为 Chat Completions，保留工具结果和图片。
  * @param body Codex 提交的完整历史。
  */
 export function localChatRequest(body: ResponseInput) {
   const messages: Item[] = []
   const definitions = flatTools(body.tools || [])
+  const toolImages: Item[] = []
+
+  // Chat Completions 的工具消息只接受文本，且并行工具结果之间不能插入用户消息。
+  const flushToolImages = () => {
+    if (toolImages.length) {
+      messages.push({ role: 'user', content: toolImages.splice(0) })
+    }
+  }
 
   if (body.instructions) {
     messages.push({ role: 'system', content: body.instructions })
@@ -99,6 +141,14 @@ export function localChatRequest(body: ResponseInput) {
   for (const item of typeof body.input === 'string'
     ? [{ role: 'user', content: body.input }]
     : body.input) {
+    const toolOutput =
+      item.type === 'function_call_output' ||
+      item.type === 'custom_tool_call_output'
+
+    if (!toolOutput) {
+      flushToolImages()
+    }
+
     if (item.type === 'reasoning' && Array.isArray(item.summary)) {
       messages.push({
         role: 'assistant',
@@ -137,37 +187,44 @@ export function localChatRequest(body: ResponseInput) {
       } else {
         messages.push({ role: 'assistant', content: null, tool_calls: [call] })
       }
-    } else if (
-      item.type === 'function_call_output' ||
-      item.type === 'custom_tool_call_output'
-    ) {
+    } else if (toolOutput) {
+      const parts = Array.isArray(item.output) ? item.output : []
+      const images = parts.filter(
+        (part) =>
+          part?.type === 'input_image' &&
+          typeof part.image_url === 'string' &&
+          part.image_url,
+      )
+      let content: string | undefined
+
+      if (images.length) {
+        const other = parts.filter((part) => !images.includes(part))
+
+        content = other.length
+          ? toolOutputText(other)
+          : '工具返回了图片，见随后的图片内容。'
+
+        toolImages.push(
+          {
+            type: 'text',
+            text: '以下是工具调用 ' + item.call_id + ' 返回的图片。',
+          },
+          ...images.map(chatImage),
+        )
+      } else {
+        content = toolOutputText(item.output)
+      }
+
       messages.push({
         role: 'tool',
         tool_call_id: item.call_id,
-        content:
-          typeof item.output === 'string'
-            ? item.output
-            : Array.isArray(item.output) &&
-                item.output.length > 0 &&
-                item.output.every(
-                  (part) =>
-                    part?.type === 'input_text' &&
-                    typeof part.text === 'string',
-                )
-              ? item.output.map((part) => part.text).join('\n')
-              : JSON.stringify(item.output),
+        content,
       })
     } else if (item.role) {
       const content = Array.isArray(item.content)
         ? item.content.map((part: Item) => {
             if (part.type === 'input_image') {
-              return {
-                type: 'image_url',
-                image_url: {
-                  url: part.image_url,
-                  ...(part.detail ? { detail: part.detail } : {}),
-                },
-              }
+              return chatImage(part)
             }
 
             return { type: 'text', text: String(part.text || '') }
@@ -191,6 +248,9 @@ export function localChatRequest(body: ResponseInput) {
       }
     }
   }
+
+  flushToolImages()
+
   const tools = definitions.map((tool) => {
     if (tool.type !== 'function' && tool.type !== 'custom') {
       throw new Error('本地模型暂不支持工具类型：' + tool.type)

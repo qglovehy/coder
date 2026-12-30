@@ -606,8 +606,12 @@ export class KnowledgeModels {
       endpoint.pathname = '/v1'
     }
 
-    const claude = type === 'claude'
-    const gemini = type === 'gemini'
+    const claude =
+      kind === 'local' ? localProtocol === 'messages' : type === 'claude'
+    const gemini =
+      kind === 'local'
+        ? localProtocol === 'generate_content'
+        : type === 'gemini'
     const miniMax = kind !== 'local' && !gemini && miniMaxEfforts(model)
     const level = miniMax ? effort || miniMax.defaultEffort : effort
     const profileAttempt = purpose === 'tool' ? undefined : purpose

@@ -3,13 +3,26 @@ import type { StoredApiConnection } from './ApiConnectionStore'
 import { directApiFetch } from './directFetch'
 import { ollamaEndpoint, ollamaThinking } from './ollamaChat'
 
+class ModelDirectoryUnsupported extends Error {}
+
 /** 补充本地模型的推理档位，供会话和任务的模型选择器共用。
  * @param connection 已保存的本地接入配置。
  */
 export async function readLocalModelCatalog(
   connection: StoredApiConnection,
 ): Promise<RemoteModel[]> {
-  const { models } = await readLocalModels({ ...connection })
+  const { models } = await readLocalModels({ ...connection }).catch((error) => {
+    if (!(error instanceof ModelDirectoryUnsupported)) {
+      throw error
+    }
+
+    return { models: [] as string[] }
+  })
+
+  // Some services accept inference requests without publishing a model list.
+  if (!models.includes(connection.model)) {
+    models.unshift(connection.model)
+  }
   const endpoint =
     connection.localProtocol === 'chat_completions'
       ? await ollamaEndpoint(connection.baseUrl, connection.apiKey)
@@ -62,27 +75,43 @@ export async function readLocalModels(
     throw new Error('API Key 格式无效')
   }
 
-  const gemini = input.type === 'gemini'
+  const gemini =
+    input.localProtocol === 'generate_content' || input.type === 'gemini'
+  const messages = input.localProtocol === 'messages'
+  const path = base.pathname.replace(new RegExp('\\/+$'), '')
 
   base.pathname =
-    base.pathname.replace(new RegExp('\\/+$'), '') +
-    (gemini && !new RegExp('\\/v1(?:beta)?$').test(base.pathname)
+    path +
+    (gemini && !new RegExp('\\/v1(?:beta)?$').test(path)
       ? '/v1beta'
-      : '') +
+      : messages && !path.endsWith('/v1')
+        ? '/v1'
+        : '') +
     '/models'
 
   try {
     const response = await request(base, {
-      headers: key
-        ? base.hostname === 'api.anthropic.com'
-          ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' }
-          : base.hostname === 'generativelanguage.googleapis.com'
-            ? { 'x-goog-api-key': key }
-            : { Authorization: 'Bearer ' + key }
-        : {},
+      headers: {
+        ...(messages || base.hostname === 'api.anthropic.com'
+          ? { 'anthropic-version': '2023-06-01' }
+          : {}),
+        ...(key
+          ? base.hostname === 'api.anthropic.com'
+            ? { 'x-api-key': key }
+            : base.hostname === 'generativelanguage.googleapis.com'
+              ? { 'x-goog-api-key': key }
+              : { Authorization: 'Bearer ' + key }
+          : {}),
+      },
       redirect: 'error',
       signal: AbortSignal.timeout(15000),
     })
+
+    if ([404, 405, 501].includes(response.status)) {
+      throw new ModelDirectoryUnsupported(
+        '读取模型失败（HTTP ' + response.status + '），可手动填写模型名称',
+      )
+    }
 
     if (!response.ok) {
       throw new Error(
@@ -125,8 +154,11 @@ export async function readLocalModels(
     const entries =
       gemini && Array.isArray(data?.models)
         ? data.models
-            .filter((item: { supportedGenerationMethods?: string[] }) =>
-              item.supportedGenerationMethods?.includes('generateContent'),
+            .filter(
+              (item) =>
+                typeof item?.name === 'string' &&
+                Array.isArray(item.supportedGenerationMethods) &&
+                item.supportedGenerationMethods.includes('generateContent'),
             )
             .map((item: { name: string }) => ({
               id: item.name.replace(new RegExp('^models\\/'), ''),
@@ -134,7 +166,9 @@ export async function readLocalModels(
         : data?.data
 
     if (!Array.isArray(entries)) {
-      throw new Error('服务未返回 OpenAI 兼容模型列表，请检查地址中的 /v1')
+      throw new Error(
+        '服务未返回所选协议的模型列表，请检查地址或手动填写模型名称',
+      )
     }
     const models = [
       ...new Set<string>(

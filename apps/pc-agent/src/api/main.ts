@@ -16,6 +16,7 @@ async function bootstrapApiConnection() {
   let runtimeConnection = connection
 
   if (
+    provider === 'codex' &&
     connection.kind === 'local' &&
     connection.localProtocol === 'chat_completions'
   ) {

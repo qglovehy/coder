@@ -1510,7 +1510,7 @@
   left: calc(62.5% + 2px);
   width: 11px;
   height: 11px;
-  background: var(--neutral-ff);
+  background: var(--omni-accent);
   mask: url('/static/icons/knowledge.svg') center / contain no-repeat;
   transform: translate(-50%, -50%);
   pointer-events: none;
@@ -1525,6 +1525,40 @@
   height: 22px;
   transform: translate(-50%, -50%);
   pointer-events: none;
+}
+
+.omni-dock-action-icon--knowledge.omni-dock-action-icon--fast {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 100%;
+  justify-content: center;
+  gap: 1px;
+  transform: translateY(-50%);
+}
+
+.omni-dock-action-icon--knowledge.omni-dock-action-icon--fast > .app-icon {
+  display: none;
+}
+
+.omni-dock-action-icon--knowledge.omni-dock-action-icon--fast
+  > :is(.omni-dock-fast-icon, .omni-dock-knowledge-icon) {
+  position: static;
+  width: min(15px, 44%);
+  height: auto;
+  aspect-ratio: 1;
+  transform: none;
+}
+
+.omni-dock-action-icon--knowledge.omni-dock-action-icon--fast
+  > .omni-dock-fast-icon {
+  /* 补齐闪电路径与书本路径的可见宽度差。 */
+  transform: scaleX(1.14);
+}
+
+.omni-dock-action-icon--knowledge.omni-dock-action-icon--fast
+  > .omni-dock-knowledge-icon {
+  transform: scale(0.8);
 }
 
 .omni-dock-effort-dots {

@@ -40,6 +40,7 @@ function fixture(
   const percentage = ref<number | null>(null)
   const effort = ref('')
   const fast = ref(false)
+  const knowledgeScopeEnabled = ref(false)
   const modelLoading = ref(false)
   const compactAvailable = ref(true)
   const canCompact = ref(true)
@@ -151,7 +152,7 @@ function fixture(
         toolsDisabled: false,
         mcpDisabled: false,
         knowledgeOpen: false,
-        knowledgeScopeEnabled: false,
+        knowledgeScopeEnabled: knowledgeScopeEnabled.value,
         speechDisabled: false,
         listening: false,
         connected: true,
@@ -218,6 +219,7 @@ function fixture(
     percentage,
     effort,
     fast,
+    knowledgeScopeEnabled,
     modelLoading,
     panel,
     compactAvailable,
@@ -752,6 +754,38 @@ test('App 重开底栏恢复本机顺序，忽略重复和已移除按钮并补�
     'task-schedules',
     'features',
   ])
+})
+
+test('底栏同时显示已开启的会话知识库和极速图标', async (t) => {
+  const { root, fast, knowledgeScopeEnabled } = fixture(t)
+  const moreButton = () =>
+    find(root, (item) =>
+      String(item.props.class).split(' ').includes('omni-more-trigger'),
+    )!
+  const withClass = (name: string) =>
+    find(moreButton(), (item) =>
+      String(item.props.class).split(' ').includes(name),
+    )
+  const knowledgeIcon = () => withClass('omni-dock-knowledge-icon')
+  const fastIcon = () => withClass('omni-dock-fast-icon')
+
+  assert.equal(Boolean(knowledgeIcon()), false)
+  assert.equal(Boolean(fastIcon()), false)
+
+  knowledgeScopeEnabled.value = true
+  await nextTick()
+  assert.ok(knowledgeIcon())
+  assert.equal(Boolean(fastIcon()), false)
+
+  fast.value = true
+  await nextTick()
+  assert.ok(knowledgeIcon())
+  assert.ok(fastIcon())
+
+  knowledgeScopeEnabled.value = false
+  await nextTick()
+  assert.equal(Boolean(knowledgeIcon()), false)
+  assert.ok(fastIcon())
 })
 
 test('收起按钮只接替已收起功能的运行数、用量边缘线和档位圆点', async (t) => {

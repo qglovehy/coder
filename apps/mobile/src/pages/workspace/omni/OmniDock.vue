@@ -1047,13 +1047,13 @@ watch(
             :svg="action.id === 'models'"
           />
           <view
-            v-if="action.knowledgeBadge"
-            class="omni-dock-knowledge-icon"
+            v-if="action.id === 'more' && props.fast"
+            class="fast-icon fast-icon-active omni-dock-fast-icon"
             aria-hidden="true"
           />
           <view
-            v-if="action.id === 'more' && props.fast"
-            class="fast-icon fast-icon-active omni-dock-fast-icon"
+            v-if="action.knowledgeBadge"
+            class="omni-dock-knowledge-icon"
             aria-hidden="true"
           />
         </view>

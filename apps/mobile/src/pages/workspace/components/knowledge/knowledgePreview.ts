@@ -21,6 +21,37 @@ export interface KnowledgePreviewEntry {
   folderEntry?: string
 }
 
+export type KnowledgeChapterDirection = 'previous' | 'next'
+
+type KnowledgeChapter = { id: string; title: string }
+
+export type KnowledgeChapters = Record<
+  KnowledgeChapterDirection,
+  KnowledgeChapter | undefined
+>
+
+/** Find neighbors in the current list without leaving the entry's category.
+ * @param entries Full filtered list, in display order.
+ * @param id Entry open in the preview.
+ * @param category Category used by the list.
+ */
+export function knowledgeChapters<T extends KnowledgeChapter>(
+  entries: readonly T[],
+  id: string,
+  category: (entry: T) => string,
+): KnowledgeChapters | undefined {
+  const current = entries.find((entry) => entry.id === id)
+
+  if (!current) {
+    return
+  }
+  const group = category(current)
+  const chapters = entries.filter((entry) => category(entry) === group)
+  const index = chapters.indexOf(current)
+
+  return { previous: chapters[index - 1], next: chapters[index + 1] }
+}
+
 /** Select the Markdown viewer for stored or registered Markdown files.
  * @param filename Original display filename, when known.
  */

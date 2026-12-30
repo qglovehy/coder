@@ -323,13 +323,6 @@ test('手机排队编辑回填后同步输入控件，连续编辑相同文字�
     ),
     { '../../../../components/AppIcon.vue': stub },
   )
-  const steerAllButton = compileComponent(
-    new URL(
-      '../src/pages/workspace/components/composer/QueueSteerAllButton.vue',
-      import.meta.url,
-    ),
-    { '@/components/AppIcon.vue': stub },
-  )
   const composer = compileComponent(
     new URL(
       '../src/pages/workspace/components/composer/ComposerBar.vue',
@@ -337,7 +330,6 @@ test('手机排队编辑回填后同步输入控件，连续编辑相同文字�
     ),
     {
       './PromptQueue.vue': queue,
-      './QueueSteerAllButton.vue': steerAllButton,
       './ComposerAttachmentMenu.vue': stub,
       '@/components/ModelControls.vue': stub,
       './PermissionControl.vue': stub,
@@ -373,13 +365,12 @@ test('手机排队编辑回填后同步输入控件，连续编辑相同文字�
   const remoteEntries = ref<RemoteQueuedPrompt[]>([])
   const remoteEvents: string[] = []
   const steeringAll = ref(false)
-  const input = ref<{ restoreInput: () => Promise<void> } | null>(null)
+  const input = ref<{
+    restoreInput: () => Promise<void>
+    showSteerAll: boolean
+    steerAllDisabled: boolean
+  } | null>(null)
   const root = node('root')
-  /** 查找输入框上方的批量引导按钮。 */
-  const findSteerAll = () =>
-    find(root, (item) =>
-      String(item.props.class).split(' ').includes('composer-steer-all'),
-    )
 
   const app = renderer().createApp({
     render: () =>
@@ -392,11 +383,6 @@ test('手机排队编辑回填后同步输入控件，连续编辑相同文字�
         queuedPrompts: entries.value,
         remotePrompts: remoteEntries.value,
         steeringAll: steeringAll.value,
-        onSteerAllQueued: () => {
-          remoteEvents.push('steer-all')
-
-          steeringAll.value = true
-        },
         onEditRemote: (id: string) => remoteEvents.push('edit:' + id),
         onSteerRemote: (id: string) => remoteEvents.push('steer:' + id),
         onEditQueued: async (id: string) => {
@@ -518,7 +504,7 @@ test('手机排队编辑回填后同步输入控件，连续编辑相同文字�
 
     assert.deepEqual(remoteEvents, ['edit:remote', 'steer:remote'])
 
-    assert.equal(findSteerAll(), undefined)
+    assert.equal(input.value?.showSteerAll, false)
 
     remoteEntries.value = [
       ...remoteEntries.value,
@@ -527,25 +513,21 @@ test('手机排队编辑回填后同步输入控件，连续编辑相同文字�
 
     await nextTick()
 
-    const sendAll = findSteerAll()
+    assert.equal(input.value?.showSteerAll, true)
 
-    assert.ok(sendAll)
+    assert.equal(input.value?.steerAllDisabled, false)
 
-    assert.ok(find(sendAll, (item) => item.text === '发送全部引导'))
-
-    clickQueueButton(sendAll)
+    steeringAll.value = true
 
     await nextTick()
 
-    assert.deepEqual(remoteEvents, ['edit:remote', 'steer:remote', 'steer-all'])
-
-    assert.equal(sendAll.props.disabled, true)
+    assert.equal(input.value?.steerAllDisabled, true)
 
     remoteEntries.value = remoteEntries.value.slice(1)
 
     await nextTick()
 
-    assert.equal(findSteerAll(), undefined)
+    assert.equal(input.value?.showSteerAll, false)
 
     assert.equal(
       find(root, (item) => item.props.class === 'queue-owner'),

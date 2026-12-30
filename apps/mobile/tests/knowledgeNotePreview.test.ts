@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { h, nextTick, onMounted, ref, type SetupContext } from 'vue'
+import { knowledgeSourceCategory } from '@coder/protocol/personalKnowledge'
+import { knowledgeChapters } from '../src/pages/workspace/components/knowledge/knowledgePreview'
 import type {
+  KnowledgeChapterDirection,
+  KnowledgeChapters,
   KnowledgeNoteDraft,
   KnowledgePreviewEntry,
 } from '../src/pages/workspace/components/knowledge/knowledgePreview'
@@ -42,6 +46,7 @@ const input = {
       }),
 }
 const component = compileComponent(new URL('KnowledgePreview.vue', directory), {
+  '@/components/AppIcon.vue': empty,
   '@/components/AppInput.vue': input,
   '@/components/AppLoadingState.vue': empty,
   '@/components/AppRichTextEditor.vue': richEditor,
@@ -52,6 +57,7 @@ const component = compileComponent(new URL('KnowledgePreview.vue', directory), {
       () =>
         h('dialog', { ...props, onClose: () => emit('close') }, [
           slots.heading?.() ?? h('text', props.title as string),
+          slots.toolbar?.(),
           slots.default?.(),
           slots.footer?.(),
         ]),
@@ -96,13 +102,19 @@ const component = compileComponent(new URL('KnowledgePreview.vue', directory), {
 /** Mount the real note dialog with platform controls and persistence isolated.
  * @param entry Note returned by the library read request.
  * @param loading Whether the body request is still pending.
+ * @param chapters Adjacent entries to show in the preview.
  */
-function mount(entry: KnowledgePreviewEntry, loading = false) {
+function mount(
+  entry: KnowledgePreviewEntry,
+  loading = false,
+  chapters?: KnowledgeChapters,
+) {
   const root = node('root')
   const preview = ref(entry)
   const pending = ref(loading)
   const connected = ref(true)
   const writes: { id?: string; draft: KnowledgeNoteDraft }[] = []
+  const openedChapters: KnowledgeChapterDirection[] = []
   let closes = 0
   let fail = false
   const app = renderer().createApp({
@@ -110,6 +122,7 @@ function mount(entry: KnowledgePreviewEntry, loading = false) {
       h(component, {
         preview: preview.value,
         loading: pending.value,
+        chapters,
         sections: ['学习'],
         sources: [],
         editingSource: false,
@@ -128,6 +141,8 @@ function mount(entry: KnowledgePreviewEntry, loading = false) {
           return { id: id || 'created-note' }
         },
         onClose: () => closes++,
+        onChapter: (direction: KnowledgeChapterDirection) =>
+          openedChapters.push(direction),
       }),
   })
 
@@ -139,6 +154,7 @@ function mount(entry: KnowledgePreviewEntry, loading = false) {
     pending,
     connected,
     writes,
+    openedChapters,
     get closes() {
       return closes
     },
@@ -427,6 +443,97 @@ test('新建笔记仍直接编辑，首次保存创建，后续保存复用新�
     assert.equal(fixture.writes[1].id, 'created-note')
 
     assert.equal(fixture.writes[1].draft.markdown, '第二版')
+  } finally {
+    fixture.unmount()
+  }
+})
+
+test('相邻章节按列表顺序留在同一分类，可跨过其他分类和分页边界', () => {
+  const sources = [
+    { id: 'series', title: '剧集', type: 'series' },
+    ...Array.from({ length: 15 }, (_, index) => ({
+      id: 'book-' + index,
+      title: '书籍',
+      type: 'book' as const,
+    })),
+    { id: 'film', title: '电影', type: 'film' },
+  ] as const
+  const sourceCategory = (entry: (typeof sources)[number]) =>
+    knowledgeSourceCategory(entry.type)
+
+  assert.equal(
+    knowledgeChapters(sources, 'series', sourceCategory)?.next?.id,
+    'film',
+  )
+
+  assert.equal(knowledgeChapters(sources, 'film', sourceCategory)?.next, undefined)
+
+  const notes = [
+    { id: 'note-a', title: '知识笔记', category: 'knowledge' },
+    { id: 'work', title: '项目笔记', category: 'work' },
+    { id: 'note-b', title: '下一条知识笔记', category: 'knowledge' },
+  ]
+  const noteCategory = ({ category }: (typeof notes)[number]) => category
+
+  assert.equal(
+    knowledgeChapters(notes, 'note-b', noteCategory)?.previous?.id,
+    'note-a',
+  )
+
+  assert.equal(knowledgeChapters(notes, 'work', noteCategory)?.next, undefined)
+
+  assert.equal(knowledgeChapters(notes, 'missing', noteCategory), undefined)
+})
+
+test('切章时先保存笔记，保存失败保留当前内容并可再次切换', async () => {
+  const fixture = mount(
+    { documentId: 'existing', title: '原标题', text: '原正文' },
+    false,
+    { previous: undefined, next: { id: 'next', title: '下一篇' } },
+  )
+  const chapterButton = (label: string) =>
+    find(fixture.root, (item) => item.props['aria-label'] === label)
+
+  try {
+    await settle()
+
+    assert.equal(chapterButton('上一章')?.props.disabled, true)
+
+    click(fixture.root, '继续编辑')
+
+    await settle()
+
+    assert.equal(chapterButton('下一章'), undefined)
+
+    ;(find(fixture.root, 'rich-editor')!.props.onChange as (value: string) => void)(
+      '尚未保存的正文',
+    )
+
+    click(fixture.root, '预览')
+
+    await settle()
+
+    fixture.fail = true
+
+    const next = chapterButton('下一章')!
+
+    assert.equal(next.props.disabled, false)
+
+    await (next.props.onClick as () => Promise<void>)()
+
+    await settle()
+
+    assert.deepEqual(fixture.openedChapters, [])
+
+    assert.ok(find(fixture.root, (item) => item.text.includes('保存失败')))
+
+    fixture.fail = false
+
+    await (next.props.onClick as () => Promise<void>)()
+
+    assert.deepEqual(fixture.openedChapters, ['next'])
+
+    assert.equal(fixture.writes[0]?.draft.markdown, '尚未保存的正文')
   } finally {
     fixture.unmount()
   }

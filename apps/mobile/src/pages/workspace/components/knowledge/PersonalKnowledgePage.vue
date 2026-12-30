@@ -68,6 +68,8 @@ import KnowledgeChatFolderDialog from './KnowledgeChatFolderDialog.vue'
 import KnowledgePreview from './KnowledgePreview.vue'
 import {
   isKnowledgeMarkdown,
+  knowledgeChapters,
+  type KnowledgeChapterDirection,
   type KnowledgePreviewEntry,
   type KnowledgeNoteDraft,
   type KnowledgeNoteSaveResult,
@@ -294,12 +296,17 @@ async function saveReflection(text: string) {
     }
   })
 }
+/** Return the category used in the source list and preview.
+ * @param source Material or registered project folder.
+ */
+function sourceCategory({ type, folder }: KnowledgeSource) {
+  return folder ? projectFilter : knowledgeSourceCategory(type)
+}
+
 const filteredSources = computed(() =>
   (results.value ?? sourceList.value).filter(
-    ({ type, folder }) =>
-      !sourceFilter.value ||
-      (folder ? projectFilter : knowledgeSourceCategory(type)) ===
-        sourceFilter.value,
+    (source) =>
+      !sourceFilter.value || sourceCategory(source) === sourceFilter.value,
   ),
 )
 
@@ -573,6 +580,27 @@ const filteredNotes = computed(() =>
       (!noteSearchTerm.value || title.toLowerCase().includes(noteSearchTerm.value)),
   ),
 )
+const previewChapters = computed(() => {
+  const entry = visiblePreview.value
+
+  if (props.page === 'sources' && entry?.sourceId && !entry.folderEntry) {
+    return knowledgeChapters(
+      filteredSources.value,
+      entry.sourceId,
+      sourceCategory,
+    )
+  }
+
+  if (notePage.value && entry?.documentId) {
+    return knowledgeChapters(
+      filteredNotes.value,
+      entry.documentId,
+      ({ category, section }) => JSON.stringify([category, section || '']),
+    )
+  }
+
+  return undefined
+})
 const recentDocuments = computed(
   () => snapshot.value?.documents.slice(0, 8) ?? [],
 )
@@ -1160,6 +1188,21 @@ function openPreview(kind: 'source' | 'document', id: string, title?: string) {
     },
     () => readPreviewEntry(kind, id),
   )
+}
+
+/** Open the adjacent entry through the regular preview reader.
+ * @param direction Direction within the current category.
+ */
+function openChapter(direction: KnowledgeChapterDirection) {
+  const chapter = previewChapters.value?.[direction]
+
+  if (chapter && props.connected && !busy.value && !editingSource.value) {
+    void openPreview(
+      props.page === 'sources' ? 'source' : 'document',
+      chapter.id,
+      chapter.title,
+    )
+  }
 }
 
 /** 从画像依据打开原始笔记或资料。
@@ -1887,7 +1930,7 @@ async function deleteSource(source: KnowledgeSource) {
   <AppScrollView
     ref="pageScroll"
     class="knowledge-scroll"
-    :inert="preview || importOpen ? true : undefined"
+    :inert="visiblePreview || importOpen ? true : undefined"
     :scroll-into-view="listScrollTarget"
     :scroll-y="!listPage"
   >
@@ -2916,6 +2959,7 @@ async function deleteSource(source: KnowledgeSource) {
     v-if="visiblePreview"
     :key="visiblePreview.folderEntry || visiblePreview.documentId || visiblePreview.sourceId || visiblePreview.title"
     :preview="visiblePreview"
+    :chapters="previewChapters"
     :loading="!!previewRead && !previewRead.error"
     :load-error="previewRead?.error"
     :sections="noteSections"
@@ -2947,6 +2991,7 @@ async function deleteSource(source: KnowledgeSource) {
     @editing="editingSource = $event"
     @close="closePreview"
     @retry="retryPreview"
+    @chapter="openChapter"
     @save-edit="saveSourceEdit"
     @delete-source="deleteSource"
     @source="openPreview('source', $event)"

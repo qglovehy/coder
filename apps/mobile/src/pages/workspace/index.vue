@@ -4562,7 +4562,7 @@ async function resetUsage() {
         @queue-choice="workspace.queueChoice"
         @open-citation="openKnowledgeCitation"
       >
-        <template v-if="omniActive && composer?.showSteerAll" #trailing-action>
+        <template v-if="composer?.showSteerAll" #trailing-action>
           <QueueSteerAllButton
             :disabled="composer?.steerAllDisabled ?? true"
             :sending="workspace.steeringAllPrompts.value"
@@ -4778,7 +4778,6 @@ async function resetUsage() {
         @access="openOmniAccess"
         @steer="sendMessage(true)"
         @send-queued="promptQueue.dispatch"
-        @steer-all-queued="workspace.steerAllQueuedPrompts"
         @remove-queued="promptQueue.remove"
         @edit-queued="editQueuedPrompt"
         @move-queued="promptQueue.move"

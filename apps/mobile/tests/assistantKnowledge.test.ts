@@ -18,9 +18,153 @@ import {
 import { knowledgeActivityLabel } from '../src/pages/workspace/components/knowledge/knowledgeActivityLabel'
 import type {
   AssistantRequest,
+  AssistantSessionSummary,
   AssistantState,
 } from '@coder/protocol/assistant'
 import { assistantSessionSummaries } from '@coder/protocol/assistant'
+
+test('空闲时预取历史会话，展开可立即读取，切换连接丢弃旧结果', async (t) => {
+  setActivePinia(createPinia())
+  const online = ref(false)
+  const idleTasks = new Map<number, () => void>()
+  let taskId = 0
+
+  Object.assign(globalThis, {
+    requestIdleCallback: (callback: () => void) => {
+      idleTasks.set(++taskId, callback)
+
+      return taskId
+    },
+    cancelIdleCallback: (id: number) => idleTasks.delete(id),
+  })
+
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'requestIdleCallback')
+
+    Reflect.deleteProperty(globalThis, 'cancelIdleCallback')
+  })
+
+  t.mock.method(transport, 'subscribe', () => () => {})
+  const requests: ReturnType<
+    typeof Promise.withResolvers<AssistantSessionSummary[]>
+  >[] = []
+  const summary = {
+    id: 'old',
+    title: '历史会话',
+    running: false,
+    confirmationExpiresAt: 0,
+    cliWorkspace: false,
+  }
+
+  t.mock.method(transport, 'request', async (action: string) => {
+    if (action === 'assistant.history') {
+      const request = Promise.withResolvers<AssistantSessionSummary[]>()
+
+      requests.push(request)
+
+      return request.promise
+    }
+
+    return { model: { id: '', effort: '' }, revision: 1, turns: [] }
+  })
+  let client!: AssistantClient
+  const app = renderer().createApp({
+    setup() {
+      client = useAssistant(
+        () => online.value,
+        () => false,
+      )
+
+      return () => h('view')
+    },
+  })
+
+  app.mount(node('root'))
+
+  t.after(() => app.unmount())
+
+  /** Run the latest idle callback as the browser would. */
+  function runIdle() {
+    const callback = idleTasks.get(taskId)
+
+    assert.ok(callback)
+
+    idleTasks.delete(taskId)
+
+    callback()
+  }
+
+  assert.equal(idleTasks.size, 0)
+
+  online.value = true
+
+  assert.equal(requests.length, 0)
+
+  runIdle()
+
+  assert.equal(requests.length, 1)
+
+  await client.loadHistory()
+
+  assert.equal(requests.length, 1)
+
+  requests[0].resolve([summary])
+
+  await settle()
+
+  assert.deepEqual(client.sessions.value.map(({ id }) => id), ['old'])
+
+  await client.loadHistory()
+
+  assert.equal(requests.length, 1)
+
+  online.value = false
+
+  assert.deepEqual(client.sessions.value, [])
+
+  online.value = true
+  const opening = client.loadHistory()
+
+  assert.equal(requests.length, 2)
+
+  runIdle()
+
+  assert.equal(requests.length, 2)
+
+  online.value = false
+
+  online.value = true
+
+  requests[1].resolve([summary])
+
+  await opening
+
+  assert.deepEqual(client.sessions.value, [])
+
+  runIdle()
+
+  requests[2].reject(new Error('暂时无法连接'))
+
+  await settle()
+
+  const retry = client.loadHistory()
+
+  requests[3].resolve([{ ...summary, id: 'new' }])
+
+  await retry
+
+  assert.deepEqual(client.sessions.value.map(({ id }) => id), ['new'])
+
+  online.value = false
+
+  online.value = true
+
+  assert.equal(idleTasks.size, 1)
+
+  online.value = false
+
+  assert.equal(idleTasks.size, 0)
+})
 
 test('小R正在回复时可选择模型档位，下一条消息使用已保存的档位', async (t) => {
   const pinia = createPinia()
@@ -557,7 +701,7 @@ test('小R知识库跟随草稿和会话，失败保留选择，切换电脑不�
   assert.notEqual(client.session.value, id)
 })
 
-test('小R展开历史时才读取会话摘要，运行状态以最新快照为准', async (t) => {
+test('小R展开历史可立即读取会话摘要，运行状态以最新快照为准', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
 
   setActivePinia(createPinia())

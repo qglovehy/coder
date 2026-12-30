@@ -24,7 +24,6 @@ import AttachmentPreview from '@/components/AttachmentPreview.vue'
 import type { AttachmentDraft } from '@/composables/useAttachments'
 import { useSpeechInput } from '@/composables/useSpeechInput'
 import PromptQueue from './PromptQueue.vue'
-import QueueSteerAllButton from './QueueSteerAllButton.vue'
 import {
   canSteerQueuedPrompt,
   type QueuedPrompt,
@@ -156,7 +155,6 @@ const emit = defineEmits<{
   loadSkills: [forceReload?: boolean]
   compact: []
   sendQueued: [id: string]
-  steerAllQueued: []
   removeQueued: [id: string]
   editQueued: [id: string]
   moveQueued: [id: string, targetId: string]
@@ -1080,14 +1078,6 @@ function onInput(event: Event) {
       @preview="previewAttachment"
     />
 
-    <QueueSteerAllButton
-      v-if="showSteerAll && !singleScreen"
-      class="composer-steer-all"
-      :disabled="steerAllDisabled"
-      :sending="steeringAll"
-      @send="emit('steerAllQueued')"
-    />
-
     <PromptQueue
       :entries="queueEntries"
       :busy="busy"
@@ -1524,21 +1514,15 @@ function onInput(event: Event) {
   line-height: 1.5;
 }
 .composer-wrap {
-  --composer-queue-inset: var(--omni-queue-inset, 12px);
   flex-shrink: 0;
   width: 100%;
   max-width: var(--chat-column-width, 780px);
   margin: 0 auto;
-  padding: 0 var(--chat-column-padding, 34px) 10px;
+  padding: 0 var(--composer-inline-padding) 10px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 9px;
-}
-@media (max-width: 699px) {
-  .composer-wrap {
-    --composer-queue-inset: var(--omni-queue-inset, 8px);
-  }
 }
 .single-screen-composer .single-screen-attachments {
   --attachment-tile-size: 56px;
@@ -1552,10 +1536,6 @@ function onInput(event: Event) {
   margin-block-end: 0;
   padding-block-end: 2px;
   border-radius: var(--radius-17);
-}
-.composer-steer-all {
-  align-self: flex-end;
-  margin-inline-end: var(--composer-queue-inset);
 }
 .composer {
   position: relative;
@@ -1770,7 +1750,7 @@ function onInput(event: Event) {
 }
 @media (max-width: 699px) {
   .composer-wrap {
-    padding: 0 12px 8px;
+    padding-bottom: 8px;
   }
   .composer {
     border-radius: var(--radius-18);

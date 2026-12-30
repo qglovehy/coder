@@ -1,7 +1,6 @@
 .workspace-main.omni-workspace {
   --chat-column-width: 960px;
   --chat-column-padding: clamp(14px, 5vw, 40px);
-  --omni-queue-inset: 12px;
   --omni-column: min(
     428px,
     calc(100% - 24px - var(--safe-inset-left) - var(--safe-inset-right))
@@ -923,12 +922,6 @@
   width: var(--omni-column);
   padding: 0;
   gap: 6px;
-}
-
-@media (max-width: 699px) {
-  .workspace-main.omni-workspace {
-    --omni-queue-inset: 8px;
-  }
 }
 
 .omni-workspace:has(> .single-screen-chat .chat-scroll-frame)

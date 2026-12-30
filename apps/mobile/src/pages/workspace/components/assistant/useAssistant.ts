@@ -497,8 +497,8 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
       void refresh(session.value)
     }, delay)
   }
-  /** 展开左侧小R历史时读取全部会话摘要。
-   * @param force 已展开后强制刷新。
+  /** 读取小R历史会话摘要，复用空闲预取或展开时已发出的请求。
+   * @param force 是否强制刷新已加载的列表。
    */
   async function loadHistory(force = false) {
     if (!online() || historyLoading.value || (historyLoaded.value && !force)) {
@@ -514,6 +514,10 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
     try {
       const summaries =
         await transport.request<AssistantSessionSummary[]>('assistant.history')
+
+      if (!Array.isArray(summaries)) {
+        throw new Error('历史会话读取失败')
+      }
 
       if (requestSequence === historySequence) {
         historySessions.value = summaries
@@ -923,7 +927,7 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
 
   watch(
     [online, identity],
-    () => {
+    ([connected], _previous, onCleanup) => {
       epoch++
 
       state.value = undefined
@@ -979,6 +983,20 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
       historySequence++
 
       void refresh(session.value)
+
+      if (connected) {
+        const prefetch = () => void loadHistory()
+
+        if (typeof globalThis.requestIdleCallback === 'function') {
+          const task = globalThis.requestIdleCallback(prefetch, { timeout: 2000 })
+
+          onCleanup(() => globalThis.cancelIdleCallback(task))
+        } else {
+          const timer = setTimeout(prefetch, 1000)
+
+          onCleanup(() => clearTimeout(timer))
+        }
+      }
     },
     { immediate: true, flush: 'sync' },
   )
@@ -1043,6 +1061,8 @@ export function useAssistant(online: () => boolean, visible: () => boolean) {
 
   onBeforeUnmount(() => {
     epoch++
+
+    historySequence++
 
     clearTimeout(confirmationTimer)
 

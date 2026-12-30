@@ -2956,7 +2956,7 @@ test('发送确认后停止转圈，等待首段输出时仍可停止', async (t
   ])
 })
 
-test('发送全部引导在文件变更一行，右边与队列对齐', async (t) => {
+test('基础和全能模式的发送全部引导与文件变更同行，右边与队列对齐', async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CODER_TEST_CHROME,
   })
@@ -3146,6 +3146,44 @@ test('发送全部引导在文件变更一行，右边与队列对齐', async (t
     .waitFor()
 
   await fileChanges.click()
+
+  await page.getByRole('button', { name: '返回基础模式', exact: true }).click()
+
+  await send.waitFor()
+
+  for (const width of [1366, 480, 390, 320]) {
+    await page.setViewportSize({ width, height: 794 })
+    const [buttonBox, fileBox, queueBox] = await Promise.all([
+      send.boundingBox(),
+      fileChanges.boundingBox(),
+      queue.boundingBox(),
+    ])
+
+    assert.ok(
+      Math.abs(
+        buttonBox.y + buttonBox.height / 2 - fileBox.y - fileBox.height / 2,
+      ) <= 1,
+      `基础模式的引导按钮应与文件变更同行，窗口 ${width}px`,
+    )
+
+    assert.ok(
+      Math.abs(buttonBox.x + buttonBox.width - queueBox.x - queueBox.width) <=
+        1,
+      `基础模式的引导按钮应与队列右边缘对齐，窗口 ${width}px，` +
+        JSON.stringify({ buttonBox, queueBox }),
+    )
+
+    assert.ok(fileBox.x + fileBox.width <= buttonBox.x)
+
+    assert.ok(buttonBox.y + buttonBox.height <= queueBox.y)
+
+    assert.equal(
+      await send.evaluate(
+        (button) => getComputedStyle(button.parentElement).position,
+      ),
+      'absolute',
+    )
+  }
 
   await send.click()
 

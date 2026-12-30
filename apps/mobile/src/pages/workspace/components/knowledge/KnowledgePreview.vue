@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import AppInput from '@/components/AppInput.vue'
+import AppIcon from '@/components/AppIcon.vue'
 import AppLoadingState from '@/components/AppLoadingState.vue'
 import AppRichTextEditor from '@/components/AppRichTextEditor.vue'
 import AppFormDialog from '@/components/AppFormDialog.vue'
@@ -22,6 +23,8 @@ import {
 import type { KnowledgeCapture } from './knowledgeCapture'
 import { notePreviewBody } from './knowledgePreview'
 import type {
+  KnowledgeChapterDirection,
+  KnowledgeChapters,
   KnowledgePreviewEntry,
   KnowledgeNoteDraft,
   KnowledgeNoteSaveResult,
@@ -37,6 +40,7 @@ type NoteEditor = InstanceType<typeof KnowledgeNoteEditor>
 
 const props = defineProps<{
   preview: KnowledgePreviewEntry
+  chapters?: KnowledgeChapters
   loading?: boolean
   loadError?: string
   sections: string[]
@@ -67,6 +71,7 @@ const emit = defineEmits<{
   editing: [value: boolean]
   close: []
   retry: []
+  chapter: [direction: KnowledgeChapterDirection]
   saveEdit: [source: KnowledgeCapture, options?: KnowledgeSourceSaveOptions]
   deleteSource: [source: KnowledgeSource]
   source: [id: string]
@@ -366,6 +371,62 @@ watch(
     historyLimit.value = 5
   },
 )
+
+const showChapters = computed(
+  () =>
+    Boolean(props.chapters?.previous || props.chapters?.next) &&
+    !props.editingSource &&
+    !writingReflection.value &&
+    (!props.notePage || formatted.value),
+)
+const noteHasChanges = computed(
+  () => props.notePage && editor.value?.ready && saved.value !== revision.value,
+)
+const chapterDisabled = computed(
+  () =>
+    disabled.value ||
+    saving.value ||
+    closing.value ||
+    !!props.segmenting ||
+    (noteHasChanges.value && !canSave.value),
+)
+const chapterButtons = computed(() =>
+  ([
+    { direction: 'previous', label: '上一章' },
+    { direction: 'next', label: '下一章' },
+  ] as const).map(({ direction, label }) => ({
+    direction,
+    label,
+    title: props.chapters?.[direction]?.title || label,
+    disabled: chapterDisabled.value || !props.chapters?.[direction],
+  })),
+)
+
+/** Save pending note edits before opening the adjacent entry.
+ * @param direction Direction selected in the preview.
+ */
+async function changeChapter(direction: KnowledgeChapterDirection) {
+  if (
+    !showChapters.value ||
+    chapterDisabled.value ||
+    !props.chapters?.[direction]
+  ) {
+    return
+  }
+
+  if (noteHasChanges.value) {
+    closing.value = true
+    const persisted = await save()
+
+    closing.value = false
+
+    if (!persisted) {
+      return
+    }
+  }
+
+  emit('chapter', direction)
+}
 </script>
 
 <template>
@@ -378,6 +439,7 @@ watch(
       'knowledge-editor-dialog': notePage || (canEditSource && editingSource),
       'knowledge-source-edit': canEditSource && editingSource,
       'knowledge-preview-reading': !editingSource && (!notePage || formatted),
+      'knowledge-preview-chapters': showChapters,
     }"
     :title="preview.title"
     :busy="!waitingForBody && (busy || saving || closing)"
@@ -439,6 +501,26 @@ watch(
         @update:title="sourceEditor && (sourceEditor.title = $event)"
         @update:url="sourceEditor && (sourceEditor.url = $event)"
       />
+    </template>
+    <template v-if="showChapters" #toolbar>
+      <button
+        v-for="{ direction, label, title: chapterTitle, disabled: unavailable } in chapterButtons"
+        :key="direction"
+        class="icon-button knowledge-chapter"
+        :class="'knowledge-chapter-' + direction"
+        hover-class="none"
+        role="button"
+        :tabindex="unavailable ? -1 : 0"
+        :aria-label="label"
+        :aria-disabled="unavailable"
+        :title="chapterTitle"
+        :disabled="unavailable"
+        @click="changeChapter(direction)"
+        @keydown.enter.prevent="changeChapter(direction)"
+        @keydown.space.prevent="changeChapter(direction)"
+      >
+        <AppIcon name="chevron" :size="22" svg />
+      </button>
     </template>
     <view v-if="waitingForBody" class="knowledge-preview-waiting">
       <AppLoadingState
@@ -762,6 +844,38 @@ watch(
   --app-form-dialog-gap: 12px;
   --knowledge-preview-inset: clamp(16px, 4vw, 20px);
 }
+.knowledge-preview-chapters {
+  --app-form-dialog-body-padding: 0 46px;
+  --knowledge-preview-inset: 8px;
+  --knowledge-note-content-inset: 8px;
+}
+.knowledge-preview-chapters:not(.knowledge-note-dialog)
+  :deep(.app-form-dialog-heading),
+.knowledge-preview-chapters:not(.knowledge-note-dialog)
+  :deep(.app-form-dialog-footer) {
+  --knowledge-preview-inset: clamp(16px, 4vw, 20px);
+}
+.knowledge-chapter.icon-button {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  width: 40px;
+  height: 44px;
+  padding: 0;
+  transform: translateY(-50%);
+}
+.knowledge-chapter-previous {
+  inset-inline-start: 3px;
+}
+.knowledge-chapter-previous :deep(.app-icon) {
+  transform: rotate(180deg);
+}
+.knowledge-chapter-next {
+  inset-inline-end: 3px;
+}
+.knowledge-chapter[disabled] {
+  opacity: 0.35;
+}
 .knowledge-preview:not(.knowledge-note-dialog) :deep(.app-form-dialog-heading),
 .knowledge-preview:not(.knowledge-note-dialog) :deep(.app-form-dialog-footer) {
   padding-inline: var(--knowledge-preview-inset);
@@ -858,7 +972,7 @@ watch(
 .knowledge-page.knowledge-detail-content.note-content {
   display: flex;
   flex-direction: column;
-  padding: 16px clamp(16px, 4vw, 32px);
+  padding: 16px var(--knowledge-note-content-inset, clamp(16px, 4vw, 32px));
 }
 .knowledge-note-dialog:not(.knowledge-preview-reading)
   .knowledge-detail-content.note-content {

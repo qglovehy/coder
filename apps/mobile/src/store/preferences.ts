@@ -1,4 +1,9 @@
 import { defineStore } from 'pinia'
+import { preferencesStorageError } from './preferencesPersistence'
+import {
+  defaultConversationKnowledgeScope,
+  type ConversationKnowledgeScope,
+} from '@coder/protocol/personalKnowledge'
 import type { RemoteUserSettings } from '../types/protocol'
 import { DEFAULT_MODEL, DEFAULT_EFFORT } from '../services/modelSettings'
 import {
@@ -66,6 +71,7 @@ export interface PreferencesState {
   assistantWorkspaceVisible: boolean
   completionNotificationsEnabled: boolean
   knowledgeRetrievalConfirmed: boolean
+  chatKnowledgeEnabled: Record<string, boolean>
   knowledgeAnalysisSelections: Record<string, KnowledgeAnalysisSelection>
   richTextFormat: {
     modelId: string
@@ -116,6 +122,7 @@ export const usePreferencesStore = defineStore('preferences', {
     assistantWorkspaceVisible: true,
     completionNotificationsEnabled: true,
     knowledgeRetrievalConfirmed: false,
+    chatKnowledgeEnabled: {},
     knowledgeAnalysisSelections: {},
     richTextFormat: { modelId: '', effort: '' },
     codexUsageWarningCycles: {},
@@ -139,6 +146,14 @@ export const usePreferencesStore = defineStore('preferences', {
     threadPromptCategories: {},
   }),
   getters: {
+    /** 读取当前电脑的知识库偏好。未设置时沿用会话原有范围。 */
+    chatKnowledgeScope: (state): ConversationKnowledgeScope | undefined => {
+      const enabled = state.chatKnowledgeEnabled[state.agentUrl]
+
+      if (typeof enabled === 'boolean') {
+        return enabled ? 'all' : defaultConversationKnowledgeScope
+      }
+    },
     /** 非默认特效复用输入框和底栏的透明装饰层。 */
     glassEnabled: (state): boolean => state.workspaceEffect !== 'default',
     /** 两档玻璃共用模糊背景和材质底色。 */
@@ -160,6 +175,24 @@ export const usePreferencesStore = defineStore('preferences', {
       (state.cliProvider === 'codex' ? '' : '#' + state.cliProvider),
   },
   actions: {
+    /** 保存当前电脑的新建及续聊知识库开关。
+     * @param enabled 是否使用本机知识库。
+     */
+    setChatKnowledgeEnabled(enabled: boolean) {
+      const previous = this.chatKnowledgeEnabled
+
+      this.chatKnowledgeEnabled = {
+        ...this.chatKnowledgeEnabled,
+        [this.agentUrl]: enabled,
+      }
+      const error = preferencesStorageError.value
+
+      if (error) {
+        this.chatKnowledgeEnabled = previous
+
+        throw new Error(error)
+      }
+    },
     /** 保存当前连接的画像分析选择，保留本次未编辑的字段。
      * @param selection 模型及推理强度，或智能体选择。
      */

@@ -69,6 +69,7 @@ import {
   richTextModelsAction,
 } from '@coder/protocol/richText'
 import { PersonalKnowledge } from '../services/PersonalKnowledge'
+import { turnKnowledgeScopeCapability } from '@coder/protocol/personalKnowledge'
 import { localEmbedding } from '../services/LocalEmbedding'
 import { PromptLibrary } from '../services/PromptLibrary'
 import { SkillManagement } from '../services/SkillManagement'
@@ -1210,7 +1211,7 @@ export class ProviderGateway extends AgentGateway {
           ...(this.restart ? ['device.restart'] : []),
           ...(this.api ? ['api.connections'] : []),
           ...(this.workspace && this.knowledge
-            ? ['thread.knowledgeScope']
+            ? ['thread.knowledgeScope', turnKnowledgeScopeCapability]
             : []),
           ...(this.plugins ? ['plugins'] : []),
           ...(this.taskSchedules ? [taskSchedulesCapability] : []),

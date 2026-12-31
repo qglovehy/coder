@@ -30,7 +30,11 @@ import {
 import { createTurnCompletionNotifier } from '../services/turnNotifications'
 import { createTurnTitleNotifier } from '../services/turnTitle'
 import { useCodexStream } from './useCodexStream'
-import { defaultConversationKnowledgeScope } from '@coder/protocol/personalKnowledge'
+import {
+  defaultConversationKnowledgeScope,
+  turnKnowledgeScopeCapability,
+} from '@coder/protocol/personalKnowledge'
+import { chatKnowledgeOptions } from '../services/turn'
 import type {
   RemoteConversation,
   RemoteMessage,
@@ -151,9 +155,6 @@ export function useWorkspace(
   const projects = useProjectStore()
   const threads = useThreadStore()
   const draftPromptCategories = ref(new Map<string, string>())
-  const draftKnowledgeScopes = ref(
-    new Map<string, NonNullable<RemoteConversation['knowledgeScope']>>(),
-  )
   const draftPromptContext = computed(() =>
     composerContext(preferences.agentContext, projects.currentProjectId),
   )
@@ -708,11 +709,13 @@ export function useWorkspace(
       unifiedWorkspace.value &&
       cliCapabilities.value.includes('thread.knowledgeScope'),
   )
-  const currentKnowledgeScope = computed(() =>
-    threads.current
-      ? (threads.current.knowledgeScope ?? defaultConversationKnowledgeScope)
-      : (draftKnowledgeScopes.value.get(draftPromptContext.value) ??
-        defaultConversationKnowledgeScope),
+  const currentKnowledgeScope = computed(
+    () =>
+      (threads.current
+        ? chatKnowledgeOptions().knowledgeScope
+        : preferences.chatKnowledgeScope) ??
+      threads.current?.knowledgeScope ??
+      defaultConversationKnowledgeScope,
   )
   const canSwitchExecution = computed(() => canSwitchCli.value)
 
@@ -2713,34 +2716,38 @@ export function useWorkspace(
     }
   }
 
-  /** Save the scope on the active thread, or carry it into the first send of a draft.
-   * @param scope Selected local knowledge modules.
+  /** 保存当前电脑的知识库偏好，旧电脑端同时保存当前会话的范围。
+   * @param scope 手动开关选择的整库或关闭状态。
    */
-  async function setKnowledgeScope(
-    scope: NonNullable<RemoteConversation['knowledgeScope']>,
-  ) {
+  async function setKnowledgeScope(scope: 'all' | []) {
     if (!knowledgeScopeAvailable.value || !connected.value || threads.opening) {
       throw new Error('当前会话不可修改知识库范围')
     }
     const thread = threads.current
+    const connection = connectionRevision
 
-    if (!thread) {
-      draftKnowledgeScopes.value.set(draftPromptContext.value, scope)
+    if (
+      thread &&
+      !cliCapabilities.value.includes(turnKnowledgeScopeCapability)
+    ) {
+      const result = await transport.request<
+        Pick<RemoteConversation, 'knowledgeScope'>
+      >('thread.knowledgeScope', {
+        projectId: thread.projectId,
+        threadId: thread.id,
+        scope,
+      })
 
-      return
+      if (connection !== connectionRevision || !connected.value) {
+        throw new Error('连接已变化，请重新设置知识库')
+      }
+
+      if (threads.current === thread) {
+        thread.knowledgeScope = result.knowledgeScope
+      }
     }
 
-    const result = await transport.request<
-      Pick<RemoteConversation, 'knowledgeScope'>
-    >('thread.knowledgeScope', {
-      projectId: thread.projectId,
-      threadId: thread.id,
-      scope,
-    })
-
-    if (threads.current === thread) {
-      thread.knowledgeScope = result.knowledgeScope
-    }
+    preferences.setChatKnowledgeEnabled(scope === 'all')
   }
 
   /** 创建会话时一并提交草稿的提示词，创建失败可用原选择重试。
@@ -2749,7 +2756,7 @@ export function useWorkspace(
   async function createDraftThread(projectId: string) {
     const context = draftPromptContext.value
     const scope = knowledgeScopeAvailable.value
-      ? draftKnowledgeScopes.value.get(context)
+      ? preferences.chatKnowledgeScope
       : undefined
     const thread = await threads.create(
       projectId,
@@ -2759,8 +2766,6 @@ export function useWorkspace(
 
     if (thread) {
       draftPromptCategories.value.delete(context)
-
-      draftKnowledgeScopes.value.delete(context)
     }
   }
 
@@ -3660,6 +3665,7 @@ export function useWorkspace(
             effort: execution.effort || undefined,
             fast: execution.fast,
             attachmentIds: uploaded.map((file) => file.id),
+            ...chatKnowledgeOptions(),
             settings: preferences.settingsForThread(thread.id, thread.agentId),
             ...(preferences.mixedAnswerEnabled && {
               presentationVersion: mixedAnswerVersion,
@@ -3760,6 +3766,7 @@ export function useWorkspace(
         effort: entry.effort,
         fast: entry.fast,
         attachmentIds: uploaded.map(({ id }) => id),
+        ...chatKnowledgeOptions(),
         settings: preferences.settingsForThread(thread.id, thread.agentId),
         ...(preferences.mixedAnswerEnabled && {
           presentationVersion: mixedAnswerVersion,

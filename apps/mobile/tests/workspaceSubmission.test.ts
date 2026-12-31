@@ -10047,6 +10047,100 @@ test('继续发送获确认后，本地限额队列用新模型及档位恢复',
   }
 })
 
+test('知识库开关跟随电脑连接跨会话生效，打开和关闭都随本轮提交', async (context) => {
+  setActivePinia(createPinia())
+  const scope = effectScope()
+  const threads = useThreadStore()
+  const projects = useProjectStore()
+  const preferences = usePreferencesStore()
+  const first: RemoteConversation = {
+    id: 'first',
+    projectId: 'project',
+    name: '第一个会话',
+    updatedAt: 0,
+    turns: [],
+    knowledgeScope: [],
+  }
+  const second: RemoteConversation = { ...first, id: 'second', turns: [] }
+
+  preferences.agentUrl = 'ws://first.example.test:8787'
+
+  projects.currentProjectId = 'project'
+
+  threads.current = first
+
+  const requests: { action: string; payload: Record<string, unknown> }[] = []
+
+  context.mock.method(transport, 'request', async (action, value) => {
+    const payload = value as Record<string, unknown>
+
+    if (action === 'thread.start' || action === 'turn.start') {
+      requests.push({ action, payload })
+    }
+
+    if (action === 'thread.start') {
+      return {
+        ...first,
+        id: 'new',
+        turns: [],
+        knowledgeScope: payload.knowledgeScope,
+      }
+    }
+
+    return { id: 'turn-' + requests.length, status: 'completed', items: [] }
+  })
+  const workspace = scope.run(() =>
+    workspaceFixture({
+      files: ref([]),
+      uploading: ref(false),
+    } as unknown as ReturnType<typeof useAttachments>),
+  )!
+
+  try {
+    workspace.cliCapabilities.value = [
+      'workspace.unified',
+      'thread.knowledgeScope',
+      'turn.knowledgeScope',
+    ]
+
+    await workspace.setKnowledgeScope('all')
+
+    threads.current = second
+
+    assert.equal(workspace.currentKnowledgeScope.value, 'all')
+
+    assert.ok(await threads.send('继续第二个会话'))
+
+    assert.deepEqual(second.knowledgeScope, [])
+
+    threads.current = null
+
+    workspace.draft.value = '开始新会话'
+
+    assert.equal(await workspace.send(), 'new')
+
+    await workspace.setKnowledgeScope([])
+
+    threads.current = { ...first, turns: [], knowledgeScope: 'all' }
+
+    assert.deepEqual(workspace.currentKnowledgeScope.value, [])
+
+    assert.ok(await threads.send('关闭知识库后继续'))
+
+    assert.deepEqual(
+      requests.map(({ action, payload }) => [action, payload.knowledgeScope]),
+      [
+        ['turn.start', 'all'],
+        ['thread.start', 'all'],
+        ['turn.start', 'all'],
+        ['turn.start', []],
+      ],
+    )
+  } finally {
+    scope.stop()
+  }
+})
+
 test('Local queued prompts follow the model selected before dispatch', async () => {
   setActivePinia(createPinia())
   const scope = effectScope()
@@ -10094,6 +10188,10 @@ test('Local queued prompts follow the model selected before dispatch', async () 
   )!
 
   try {
+    workspace.cliCapabilities.value = ['turn.knowledgeScope']
+
+    usePreferencesStore().setChatKnowledgeEnabled(true)
+
     const id = workspace.promptQueue.enqueue({
       context: composerContext(
         usePreferencesStore().agentContext,
@@ -10120,6 +10218,8 @@ test('Local queued prompts follow the model selected before dispatch', async () 
     assert.equal(submitted?.effort, 'high')
 
     assert.equal(submitted?.fast, true)
+
+    assert.equal(submitted?.knowledgeScope, 'all')
   } finally {
     scope.stop()
   }

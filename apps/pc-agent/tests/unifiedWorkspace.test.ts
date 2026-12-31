@@ -2116,6 +2116,35 @@ test('会话范围按模块检索，跨会话隔离并保存到电脑端', async
     projectId: project.id,
     threadId: other.id,
     text: question,
+    knowledgeScope: 'all',
+  })
+
+  const manualTurn = engine.calls
+    .filter(({ action }) => action === 'turn.start')
+    .at(-1)!.payload
+
+  assert.match(String(manualTurn.knowledgeContext), new RegExp('值班人员'))
+
+  assert.equal(manualTurn.knowledgeScope, undefined)
+
+  assert.deepEqual(
+    new WorkspaceHistory(join(f.root, 'workspace')).conversations.get(other.id)
+      ?.knowledgeScope,
+    [],
+  )
+
+  const cleared = (await f.request('thread.start', {
+    projectId: project.id,
+    knowledgeScope: 'all',
+  })) as RemoteConversation
+
+  assert.equal(cleared.knowledgeScope, 'all')
+
+  await f.request('turn.start', {
+    projectId: project.id,
+    threadId: cleared.id,
+    text: question,
+    knowledgeScope: [],
   })
 
   assert.equal(
@@ -2124,23 +2153,11 @@ test('会话范围按模块检索，跨会话隔离并保存到电脑端', async
     undefined,
   )
 
-  const cleared = (await f.request('thread.start', {
-    projectId: project.id,
-    knowledgeScope: [],
-  })) as RemoteConversation
-
-  assert.deepEqual(cleared.knowledgeScope, [])
-
-  await f.request('turn.start', {
-    projectId: project.id,
-    threadId: cleared.id,
-    text: question,
-  })
-
   assert.equal(
-    engine.calls.filter(({ action }) => action === 'turn.start').at(-1)!.payload
-      .knowledgeContext,
-    undefined,
+    new WorkspaceHistory(join(f.root, 'workspace')).conversations.get(
+      cleared.id,
+    )?.knowledgeScope,
+    'all',
   )
 })
 

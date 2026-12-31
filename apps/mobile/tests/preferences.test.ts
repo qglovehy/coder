@@ -23,11 +23,16 @@ const relayAddress = 'wss://relay.example.com/ws/saved-pc'
 test('偏好持久化仅写一个 Pinia 配置，流式状态不写磁盘，恢复时校验宽度', () => {
   const storage = new Map<string, string>()
   let writes = 0
+  let writeBlocked = false
 
   Object.assign(globalThis, {
     uni: {
       getStorageSync: (key: string) => storage.get(key),
       setStorageSync: (key: string, value: string) => {
+        if (writeBlocked) {
+          throw new Error('test storage unavailable')
+        }
+
         writes++
 
         storage.set(key, value)
@@ -68,6 +73,18 @@ test('偏好持久化仅写一个 Pinia 配置，流式状态不写磁盘，恢�
   preferences.agentUrl = 'ws://192.168.1.10:8787'
 
   preferences.agentToken = 'remembered-test-token'
+
+  writeBlocked = true
+
+  assert.throws(() => preferences.setChatKnowledgeEnabled(true))
+
+  assert.equal(preferences.chatKnowledgeScope, undefined)
+
+  writeBlocked = false
+
+  preferences.setChatKnowledgeEnabled(true)
+
+  assert.equal(preferencesStorageError.value, '')
 
   preferences.sidebarWidths.expanded = 320
 
@@ -154,6 +171,20 @@ test('偏好持久化仅写一个 Pinia 配置，流式状态不写磁盘，恢�
   })
 
   const restoredPreferences = usePreferencesStore()
+
+  assert.equal(restoredPreferences.chatKnowledgeScope, 'all')
+
+  restoredPreferences.agentUrl = relayAddress
+
+  assert.equal(restoredPreferences.chatKnowledgeScope, undefined)
+
+  restoredPreferences.setChatKnowledgeEnabled(false)
+
+  assert.deepEqual(restoredPreferences.chatKnowledgeScope, [])
+
+  restoredPreferences.agentUrl = 'ws://192.168.1.10:8787'
+
+  assert.equal(restoredPreferences.chatKnowledgeScope, 'all')
 
   restoredPreferences.rightPanel.promptsCollapsed = true
 
@@ -254,7 +285,7 @@ test('偏好持久化仅写一个 Pinia 配置，流式状态不写磁盘，恢�
 
   assert.equal(addresses.switchingLabel.value, '使用局域网地址')
 
-  addresses.url.value = 'wss://remote.example.com/ws/my-pc'
+  addresses.url.value = relayAddress
 
   addresses.rememberAddress()
 
@@ -269,7 +300,9 @@ test('偏好持久化仅写一个 Pinia 配置，流式状态不写磁盘，恢�
   setActivePinia(reloaded)
   const reopened = useConnectionAddress()
 
-  assert.equal(reopened.url.value, 'wss://remote.example.com/ws/my-pc')
+  assert.deepEqual(usePreferencesStore().chatKnowledgeScope, [])
+
+  assert.equal(reopened.url.value, relayAddress)
 
   reopened.switchAddress()
 
@@ -279,7 +312,7 @@ test('偏好持久化仅写一个 Pinia 配置，流式状态不写磁盘，恢�
 
   reopened.switchAddress()
 
-  assert.equal(reopened.url.value, 'wss://remote.example.com/ws/my-pc')
+  assert.equal(reopened.url.value, relayAddress)
 
   assert.equal(storage.size, 1)
 

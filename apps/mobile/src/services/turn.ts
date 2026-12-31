@@ -1,8 +1,10 @@
 import type { RemoteTurn } from '../types/protocol'
 import { imagePromptCommand } from '@coder/protocol/apiConnections'
 import { mixedAnswerVersion } from '@coder/protocol/mixedAnswer'
+import { turnKnowledgeScopeCapability } from '@coder/protocol/personalKnowledge'
 import { transport } from './transport'
 import { usePreferencesStore } from '../store/preferences'
+import { useWorkspaceStore } from '../store/workspace'
 
 export interface StartTurnPayload {
   projectId: string
@@ -12,6 +14,16 @@ export interface StartTurnPayload {
   effort?: string
   fast?: boolean
   attachmentIds?: string[]
+}
+
+/** 为支持本轮知识库选择的电脑端带上当前连接偏好。 */
+export function chatKnowledgeOptions() {
+  const knowledgeScope = usePreferencesStore().chatKnowledgeScope
+
+  return knowledgeScope !== undefined &&
+    useWorkspaceStore().cliCapabilities.includes(turnKnowledgeScopeCapability)
+    ? { knowledgeScope }
+    : {}
 }
 
 /**
@@ -33,6 +45,7 @@ export function startTurn(payload: StartTurnPayload, agentId?: string) {
 
   return transport.request<RemoteTurn>('turn.start', {
     ...payload,
+    ...chatKnowledgeOptions(),
     settings: preferences.settingsForThread(payload.threadId, agentId),
     ...(preferences.mixedAnswerEnabled && {
       presentationVersion: mixedAnswerVersion,
@@ -53,6 +66,7 @@ export function steerTurn(
 
   return transport.request<{ turnId: string }>('turn.steer', {
     ...payload,
+    ...chatKnowledgeOptions(),
     ...(preferences.mixedAnswerEnabled && {
       presentationVersion: mixedAnswerVersion,
     }),

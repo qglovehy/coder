@@ -207,6 +207,12 @@ export function normalizePreferences(
     completionNotificationsEnabled:
       state.completionNotificationsEnabled !== false,
     knowledgeRetrievalConfirmed: state.knowledgeRetrievalConfirmed === true,
+    chatKnowledgeEnabled: Object.fromEntries(
+      Object.entries(state.chatKnowledgeEnabled || {}).filter(
+        ([url, enabled]) =>
+          url.length > 0 && url.length <= 2048 && typeof enabled === 'boolean',
+      ),
+    ),
     knowledgeAnalysisSelections: Object.fromEntries(
       Object.entries(state.knowledgeAnalysisSelections || {}).flatMap(
         ([url, selection]) => {

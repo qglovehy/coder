@@ -317,6 +317,7 @@ export interface KnowledgeSearchPage {
 /** All includes newly registered modules; an empty list disables retrieval. */
 export type ConversationKnowledgeScope = 'all' | string[]
 export const defaultConversationKnowledgeScope: string[] = []
+export const turnKnowledgeScopeCapability = 'turn.knowledgeScope'
 
 export interface ConversationKnowledgeModule {
   id: string

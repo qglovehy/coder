@@ -3168,6 +3168,8 @@ export class UnifiedWorkspace {
 
       delete nativePayload.knowledgeContext
 
+      delete nativePayload.knowledgeScope
+
       delete nativePayload.soulCitationOffset
 
       delete nativePayload.ragHistory
@@ -3186,6 +3188,10 @@ export class UnifiedWorkspace {
         ['turn.start', 'turn.steer', 'promptQueue.enqueue'].includes(action)
       ) {
         let citations: KnowledgeCitation[] = []
+        const requestedScope =
+          payload.knowledgeScope === undefined
+            ? undefined
+            : this.knowledge?.conversationScope(payload.knowledgeScope)
         const transfer = await this.transfer(record, binding, payload, client)
 
         delete nativePayload.assistantExpected
@@ -3193,6 +3199,7 @@ export class UnifiedWorkspace {
         nativePayload.attachmentIds = transfer.ids
 
         const scope =
+          requestedScope ??
           record.knowledgeScope ??
           (record.automation ? [] : defaultConversationKnowledgeScope)
         const steeredTurn =
@@ -3860,6 +3867,10 @@ export class UnifiedWorkspace {
     const accepted =
       targetQueue.acceptedId === submissionId ||
       (targetQueue.acceptedIds as string[] | undefined)?.includes(submissionId)
+    const knowledgeScope =
+      accepted || payload.knowledgeScope === undefined
+        ? source.knowledgeScope
+        : this.knowledge?.conversationScope(payload.knowledgeScope)
     let entry = payload
 
     if (remote && binding) {
@@ -3920,7 +3931,7 @@ export class UnifiedWorkspace {
                 name: '新会话',
                 permissionMode: source.permissionMode,
               },
-              source.knowledgeScope,
+              knowledgeScope,
             )
           }
 
@@ -3932,6 +3943,7 @@ export class UnifiedWorkspace {
               effort: execution.effort,
               fast: execution.fast,
               settings: payload.settings,
+              ...(payload.knowledgeScope !== undefined && { knowledgeScope }),
               ...(payload.presentationVersion === mixedAnswerVersion && {
                 presentationVersion: mixedAnswerVersion,
               }),

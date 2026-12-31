@@ -1634,25 +1634,28 @@ export class PersonalKnowledge {
     }
 
     const job = this.vectorIndex?.startSearchOptimization(
-      (document, jobCurrent) =>
-        this.withIndexModel(model, (complete) =>
-          optimizeKnowledgeSearch(document, (input) => {
-            const current = this.models.destination?.(model)
+      (document, jobCurrent, signal) =>
+        this.withIndexModel(
+          model,
+          (complete) =>
+            optimizeKnowledgeSearch(document, (input) => {
+              const current = this.models.destination?.(model)
 
-            if (
-              !jobCurrent() ||
-              current?.label !== destination.label ||
-              current?.local !== destination.local
-            ) {
-              throw new Error('搜索优化已中断，请重新开始')
-            }
+              if (
+                !jobCurrent() ||
+                current?.label !== destination.label ||
+                current?.local !== destination.local
+              ) {
+                throw new Error('搜索优化已中断，请重新开始')
+              }
 
-            return complete(
-              searchOptimizationInstruction,
-              input,
-              'search-optimization',
-            )
-          }),
+              return complete(
+                searchOptimizationInstruction,
+                input,
+                'search-optimization',
+              )
+            }),
+          signal,
         ),
     )
 
@@ -1663,13 +1666,11 @@ export class PersonalKnowledge {
     return job
   }
 
-  /** Stop the requested optimization and cancel its in-flight model request.
+  /** Stop the requested optimization and cancel its in-flight model requests.
    * @param jobId Optimization shown in the confirmation dialog.
    */
   private stopSearchOptimization(jobId: unknown) {
-    if (this.vectorIndex?.stopSearchOptimization(jobId)) {
-      this.indexTermsRequest?.abort()
-    }
+    this.vectorIndex?.stopSearchOptimization(jobId)
 
     return this.vectorIndex?.searchOptimization ?? null
   }
@@ -1755,6 +1756,7 @@ export class PersonalKnowledge {
   /** Run one material through the configured model with timeouts and cancellation.
    * @param model Selected model identifier.
    * @param run Requests needed to process one material.
+   * @param optimizationSignal Cancellation shared by the current search optimization requests.
    */
   private async withIndexModel<Result>(
     model: string,
@@ -1765,8 +1767,10 @@ export class PersonalKnowledge {
         purpose: 'index-terms' | 'search-optimization',
       ) => Promise<string>,
     ) => Promise<Result>,
+    optimizationSignal?: AbortSignal,
   ) {
     const request = new AbortController()
+    const signal = optimizationSignal ?? request.signal
 
     try {
       const settings = this.searchOptimizationSettings()
@@ -1776,7 +1780,9 @@ export class PersonalKnowledge {
         return
       }
 
-      this.indexTermsRequest = request
+      if (!optimizationSignal) {
+        this.indexTermsRequest = request
+      }
 
       const efforts = selected.efforts ?? []
       const effort = [
@@ -1788,7 +1794,7 @@ export class PersonalKnowledge {
       const reasoning = effort && effort !== 'off' && effort !== 'none'
 
       return await run(async (instruction, input, purpose) => {
-        request.signal.throwIfAborted()
+        signal.throwIfAborted()
         const output = await this.models.complete(
           model,
           withTaskAgent(
@@ -1798,14 +1804,14 @@ export class PersonalKnowledge {
           input,
           effort,
           AbortSignal.any([
-            request.signal,
+            signal,
             AbortSignal.timeout(reasoning ? 180_000 : 25_000),
           ]),
           reasoning ? 8192 : purpose === 'search-optimization' ? 1536 : 224,
           purpose,
         )
 
-        request.signal.throwIfAborted()
+        signal.throwIfAborted()
 
         return output
       })

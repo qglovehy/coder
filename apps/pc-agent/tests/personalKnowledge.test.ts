@@ -469,6 +469,193 @@ test(
   },
 )
 
+test(
+  'search optimization saves the first ready result and cancels unfinished requests',
+  { timeout: 5000 },
+  async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), 'coder-knowledge-lookahead-'))
+    const embedding = new KnowledgeEmbedding(join(directory, 'model'))
+    const terms = new Map([
+      ['调试清单', '故障排查'],
+      ['交接纪要', '当班移交'],
+      ['验收规则', '交付检查'],
+      ['权限说明', '访问授权'],
+      ['发布指南', '版本上线'],
+    ])
+
+    t.mock.getter(embedding, 'revision', () => 'fixture-e5')
+
+    t.mock.method(embedding, 'embed', async (values: string[]) =>
+      values.map((value) => {
+        const vector = new Float32Array(terms.size + 1)
+        const index = [...terms.values()].findIndex((term) =>
+          value.includes(term),
+        )
+
+        vector[index + 1] = 1
+
+        return vector
+      }),
+    )
+    const calls: { title: string; signal: AbortSignal; finish: () => void }[] =
+      []
+    let local = false
+    const library = new PersonalKnowledge(
+      {
+        list: () => [{ ...model, efforts: ['low', 'high'] }],
+        destination: () => ({ label: '测试模型', local }),
+        /** Hold this model response until the test releases it or the job stops.
+         * @param _id Selected model.
+         * @param _instruction Grouping rules.
+         * @param input Original material sent to the model.
+         * @param effort Configured reasoning effort.
+         * @param signal Cancels this request.
+         */
+        complete: async (_id, _instruction, input, effort, signal) => {
+          assert.ok(signal)
+
+          assert.equal(effort, 'high')
+          const { title, paragraphs } = JSON.parse(input)
+          const term = terms.get(title)
+
+          assert.ok(term)
+
+          return new Promise<string>((resolve, reject) => {
+            const abort = () => reject(signal.reason)
+
+            signal.addEventListener('abort', abort, { once: true })
+
+            calls.push({
+              title,
+              signal,
+              finish: () => {
+                signal.removeEventListener('abort', abort)
+
+                resolve(
+                  JSON.stringify({
+                    groups: [{ end: paragraphs.length, terms: [term] }],
+                  }),
+                )
+              },
+            })
+          })
+        },
+      },
+      directory,
+      undefined,
+      undefined,
+      undefined,
+      embedding,
+    )
+
+    t.after(() => {
+      library.close()
+
+      rmSync(directory, { recursive: true, force: true })
+    })
+
+    for (const title of terms.keys()) {
+      library.handle('knowledge.createNote', {
+        title,
+        category: 'knowledge',
+        markdown: title + '正文。',
+      })
+    }
+
+    while (library.busy) {
+      await delay(10, undefined, { signal: t.signal })
+    }
+
+    /** Wait for the expected model requests to start without releasing them.
+     * @param count Number of requests expected so far.
+     */
+    async function waitForCalls(count: number) {
+      while (calls.length < count) {
+        await delay(10, undefined, { signal: t.signal })
+      }
+
+      assert.equal(calls.length, count)
+    }
+
+    library.handle('knowledge.configureIndexTerms', {
+      modelId: model.id,
+      effort: 'high',
+    })
+    const request = {
+      modelId: model.id,
+      destination: '测试模型',
+      confirmOnline: true,
+    }
+    const job = library.handle(
+      'knowledge.optimizeSearch',
+      request,
+    ) as KnowledgeIndexTermsBackfill
+
+    await waitForCalls(4)
+
+    assert.equal(new Set(calls.map(({ title }) => title)).size, 4)
+
+    calls[1].finish()
+
+    await waitForCalls(5)
+
+    const stopped = library.handle('knowledge.stopSearchOptimization', {
+      jobId: job.jobId,
+    }) as KnowledgeIndexTermsBackfill
+
+    assert.equal(stopped.status, 'cancelled')
+
+    assert.equal(stopped.processed, 1)
+
+    const savedTitle = calls[1].title
+    const savedTerm = terms.get(savedTitle)
+    const unfinished = calls.filter(({ title }) => title !== savedTitle)
+
+    assert.ok(savedTerm)
+
+    const result = await library.conversationContext(savedTerm, 'all')
+
+    assert.ok(result)
+
+    assert.ok(result.includes(savedTitle + '正文。'))
+
+    for (const { title, signal } of unfinished) {
+      assert.equal(signal.aborted, true)
+
+      assert.equal(result.includes(title + '正文。'), false)
+    }
+
+    local = true
+
+    library.handle('knowledge.optimizeSearch', { modelId: model.id })
+
+    await waitForCalls(9)
+    const retries = calls.slice(5)
+
+    assert.deepEqual(
+      new Set(retries.map(({ title }) => title)),
+      new Set(unfinished.map(({ title }) => title)),
+    )
+
+    for (const { finish } of retries) {
+      finish()
+    }
+
+    while (library.busy) {
+      await delay(10, undefined, { signal: t.signal })
+    }
+
+    const completed = library.handle(
+      'knowledge.searchOptimizationStatus',
+      {},
+    ) as KnowledgeIndexTermsBackfill
+
+    assert.equal(completed.status, 'completed')
+
+    assert.equal(completed.processed, terms.size)
+  },
+)
+
 test('自定义分组和截图随笔记保存、编辑、重读和删除', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'coder-note-images-'))
 

@@ -117,6 +117,13 @@ export class RagRepository<Kind extends string = string> {
     )
   }
 
+  /** Journal index updates with one durable sync per commit while allowing reads. */
+  useWriteAheadLog() {
+    this.db.get('PRAGMA journal_mode=WAL')
+
+    this.db.run('PRAGMA synchronous=FULL')
+  }
+
   /** Replace one source and all its index rows in the same transaction.
    * @param key Stable local source key.
    * @param revision Fingerprint of the source and embedding configuration.

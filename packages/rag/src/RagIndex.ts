@@ -37,12 +37,18 @@ const defaultCitationBytes = 13_000
 const searchTermsRevision = ':search-terms-v1'
 const legacyPendingSearchTerms = ':search-terms-pending'
 const searchOptimizationRevision = ':search-optimized-v1'
+const searchOptimizationConcurrency = 4
 const originalSearchRevision = ':search-original-v1'
 type BackfillMode = 'terms' | 'optimization' | 'restore'
 type EmbeddedPassage = RagSearchPassage & { vector: Float32Array }
+type PreparedSearchMaterial<Material> = {
+  material: Material
+  chunks?: RagSearchPassage[]
+}
 type SearchOptimizer<Kind extends string> = (
   document: RagDocument<Kind>,
   current: () => boolean,
+  signal: AbortSignal,
 ) => Promise<RagSearchPassage[] | undefined>
 
 export interface RagEmbedding {
@@ -87,6 +93,62 @@ async function withinRagTimeout<Result>(
   }
 }
 
+/** Keep a small number of model requests in flight and hand their results to one index writer.
+ * @param materials Pending index entries.
+ * @param optimize Optional model processing for each entry.
+ * @param current Whether the index job may still start work.
+ */
+async function* prepareSearchMaterials<Material>(
+  materials: Material[],
+  optimize:
+    | ((material: Material) => Promise<RagSearchPassage[] | undefined>)
+    | undefined,
+  current: () => boolean,
+): AsyncGenerator<PreparedSearchMaterial<Material>> {
+  if (!optimize) {
+    for (const material of materials) {
+      yield { material }
+    }
+
+    return
+  }
+
+  const remaining = materials.values()
+  const running = new Map<Material, Promise<PreparedSearchMaterial<Material>>>()
+  let prepared: PreparedSearchMaterial<Material> | undefined
+
+  while (current()) {
+    while (running.size < searchOptimizationConcurrency) {
+      const next = remaining.next()
+
+      if (next.done) {
+        break
+      }
+      const material = next.value
+
+      running.set(
+        material,
+        optimize(material).then(
+          (chunks) => ({ material, chunks }),
+          () => ({ material }),
+        ),
+      )
+    }
+
+    if (prepared) {
+      yield prepared
+    }
+
+    if (!current() || !running.size) {
+      return
+    }
+
+    prepared = await Promise.race(running.values())
+
+    running.delete(prepared.material)
+  }
+}
+
 /** Keep the rebuildable vector index in sync with the local material catalog. */
 export class RagIndex<Kind extends string = string> {
   private syncing?: Promise<void>
@@ -98,6 +160,7 @@ export class RagIndex<Kind extends string = string> {
   private nextAudit = 0
   private auditTimer?: ReturnType<typeof setInterval>
   private pending = new Map<string, ReturnType<typeof setTimeout>>()
+  private optimizationRequest?: AbortController
   private backfill?: {
     jobId?: string
     mode: BackfillMode
@@ -212,7 +275,7 @@ export class RagIndex<Kind extends string = string> {
       this.pending.clear()
     }
 
-    this.generation++
+    this.invalidateRefresh()
 
     void this.refresh()
 
@@ -223,6 +286,8 @@ export class RagIndex<Kind extends string = string> {
   stopSearchTermsBackfill() {
     if (this.backfill?.status === 'running' && this.backfill.mode !== 'restore') {
       this.backfill.status = 'cancelled'
+
+      this.optimizationRequest?.abort()
     }
   }
 
@@ -241,6 +306,8 @@ export class RagIndex<Kind extends string = string> {
     }
 
     job.status = 'cancelled'
+
+    this.optimizationRequest?.abort()
 
     return true
   }
@@ -279,6 +346,8 @@ export class RagIndex<Kind extends string = string> {
   close() {
     this.stopped = true
 
+    this.optimizationRequest?.abort()
+
     this.catalogReady = false
 
     clearInterval(this.auditTimer)
@@ -312,7 +381,7 @@ export class RagIndex<Kind extends string = string> {
         setTimeout(() => {
           this.pending.delete(materialKey)
 
-          this.generation++
+          this.invalidateRefresh()
 
           void this.refresh()
         }, this.options.debounceMs ?? 3000).unref(),
@@ -323,7 +392,7 @@ export class RagIndex<Kind extends string = string> {
       return
     }
 
-    this.generation++
+    this.invalidateRefresh()
 
     if (this.catalogReady) {
       try {
@@ -378,11 +447,18 @@ export class RagIndex<Kind extends string = string> {
 
   /** Invalidate the current vector space and restart indexing. */
   modelChanged() {
-    this.generation++
+    this.invalidateRefresh()
 
     this.catalogReady = false
 
     void this.refresh()
+  }
+
+  /** Retire the current source snapshot and cancel its model requests. */
+  private invalidateRefresh() {
+    this.generation++
+
+    this.optimizationRequest?.abort()
   }
 
   /** Launch a single background refresh regardless of the number of callers. */
@@ -397,7 +473,7 @@ export class RagIndex<Kind extends string = string> {
       if (this.backfill?.status === 'running') {
         this.backfill.status = 'failed'
 
-        this.generation++
+        this.invalidateRefresh()
       }
 
       return
@@ -638,23 +714,38 @@ export class RagIndex<Kind extends string = string> {
 
       const jobCurrent = () => current() && backfill.status === 'running'
 
-      for (const [key, { material, revision, baseRevision, cuts }] of pending) {
+      if (optimizing && pending.length > 0) {
+        db.useWriteAheadLog()
+      }
+      const request = optimize ? new AbortController() : undefined
+
+      this.optimizationRequest = request
+
+      const prepared = prepareSearchMaterials(
+        pending,
+        request && optimize
+          ? ([, { material }]) => optimize(material, jobCurrent, request.signal)
+          : undefined,
+        jobCurrent,
+      )
+
+      for await (const { material: entry, chunks } of prepared) {
+        if (!jobCurrent()) {
+          return
+        }
+        const [key, { material, revision, baseRevision, cuts }] = entry
         let optimized: EmbeddedPassage[] | undefined
         let tags: string[] | undefined
 
         if (optimize || restoring) {
-          const chunks = restoring
+          const passages = restoring
             ? ragDocumentPassages(material, cuts).map((text) => ({ text }))
-            : await optimize?.(material, jobCurrent)
+            : chunks
 
-          if (
-            chunks?.length &&
-            jobCurrent() &&
-            this.embedding.revision === modelRevision
-          ) {
+          if (passages?.length && this.embedding.revision === modelRevision) {
             optimized = await this.embedPassages(
               material,
-              chunks,
+              passages,
               jobCurrent,
             ).catch(() => undefined)
           }
@@ -699,8 +790,14 @@ export class RagIndex<Kind extends string = string> {
         backfill.failedMaterials.delete(key)
       }
 
-      backfill.status = backfill.failedMaterials.size ? 'failed' : 'completed'
+      if (jobCurrent()) {
+        backfill.status = backfill.failedMaterials.size ? 'failed' : 'completed'
+      }
     } finally {
+      this.optimizationRequest?.abort()
+
+      this.optimizationRequest = undefined
+
       db.close()
     }
   }

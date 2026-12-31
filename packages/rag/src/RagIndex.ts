@@ -8,6 +8,7 @@ import {
   setTimeout,
 } from 'node:timers'
 import { RagRepository, type RagCandidate } from './RagRepository.js'
+import { ragPassageTextKey, ragWords } from './RagText.js'
 import {
   ragChunkingVersion,
   ragDocumentCuts,
@@ -30,6 +31,8 @@ import {
 
 const followUpTimeoutMs = 750
 const indexFileName = 'index.sqlite'
+// Leave room for several complete passages, including their multilingual titles.
+const defaultCitationBytes = 13_000
 
 export interface RagEmbedding {
   readonly revision: string | undefined
@@ -389,7 +392,7 @@ export class RagIndex<Kind extends string = string> {
   ) {
     const {
       report,
-      bytes = 2000,
+      bytes = defaultCitationBytes,
       limit = 6,
       compare,
       citationOffset = 0,
@@ -480,6 +483,7 @@ export class RagIndex<Kind extends string = string> {
         }
 
         const original = this.source.original
+        const seenBodies = new Set<string>()
         const checked = new Map<
           string,
           { title: string; passages: string[] } | undefined
@@ -489,9 +493,12 @@ export class RagIndex<Kind extends string = string> {
           question,
           matches,
           supplemental,
-          original ? ragCandidateLimit : limit,
           compare,
         )) {
+          if (!(citations.length < limit) || budget <= 0) {
+            break
+          }
+
           if (original) {
             const key = ragDocumentKey(passage)
 
@@ -516,35 +523,29 @@ export class RagIndex<Kind extends string = string> {
             }
           }
           const { id, kind, path, title, date, text } = passage
+          const body = ragPassageTextKey(text)
+          const cost = Buffer.byteLength(title + date + '[]' + text, 'utf8')
 
-          budget -= Buffer.byteLength(title + date + '[]', 'utf8')
-          let excerpt = ''
-
-          for (const char of text) {
-            budget -= Buffer.byteLength(char, 'utf8')
-
-            if (budget < 0) {
-              break
-            }
-
-            excerpt += char
+          if (!body || seenBodies.has(body) || !(cost <= budget)) {
+            continue
           }
 
-          if (excerpt) {
-            citations.push({
-              number: citationOffset + citations.length + 1,
-              id,
-              kind,
-              path: path ?? undefined,
-              title,
-              date,
-              excerpt,
-            })
+          // Short status notes can carry different facts under different titles.
+          if (ragWords(body).length >= 4) {
+            seenBodies.add(body)
           }
 
-          if (budget <= 0 || citations.length >= limit) {
-            break
-          }
+          budget -= cost
+
+          citations.push({
+            number: citationOffset + citations.length + 1,
+            id,
+            kind,
+            path: path ?? undefined,
+            title,
+            date,
+            excerpt: text,
+          })
         }
       } finally {
         db.close()

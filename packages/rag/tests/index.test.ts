@@ -186,6 +186,27 @@ test('RAG expands follow-up recall, keeps explicit new queries independent and f
         }
 
         yield source
+
+        yield {
+          ...source,
+          id: 'rebuild',
+          title: '嵌入库故障处置',
+          text: '检查分片后重新生成检索数据。',
+        }
+
+        yield {
+          ...source,
+          id: 'verify',
+          title: '语义检索修复验收',
+          text: '用已知样本验证数据重建结果。',
+        }
+
+        yield {
+          ...source,
+          id: 'office',
+          title: '办公登记',
+          text: '更新月报登记台账。',
+        }
       },
     },
     {
@@ -210,11 +231,22 @@ test('RAG expands follow-up recall, keeps explicit new queries independent and f
           }
         }
 
-        return values.map((value) =>
-          value.includes('向量索引')
-            ? Float32Array.of(1, 0)
-            : Float32Array.of(0, 1),
-        )
+        const vectors = new Map([
+          ['passage: 嵌入库故障处置', Float32Array.of(0.83, 0, 0.558)],
+          ['passage: 语义检索修复验收', Float32Array.of(0.825, 0, 0.565)],
+          ['passage: 办公登记', Float32Array.of(0.831, 0.359, 0.425)],
+        ])
+
+        return values.map((value) => {
+          if (value.includes('向量索引')) {
+            return Float32Array.of(1, 0, 0)
+          }
+
+          return (
+            vectors.get(value.split('\n', 1)[0]) ??
+            Float32Array.of(0.65, 0.76, 0)
+          )
+        })
       },
     },
   )
@@ -245,11 +277,14 @@ test('RAG expands follow-up recall, keeps explicit new queries independent and f
     citationOffset: 3,
   })
 
-  assert.equal(citations?.[0]?.id, 'index')
+  assert.deepEqual(
+    citations?.map(({ id }) => id),
+    ['index', 'rebuild', 'verify'],
+  )
 
   assert.deepEqual(
     citations?.map(({ number }) => number),
-    [4],
+    [4, 5, 6],
   )
 
   assert.ok(requests.includes('query: ' + question + '\n' + history[0]))
@@ -273,7 +308,7 @@ test('RAG expands follow-up recall, keeps explicit new queries independent and f
   }
 })
 
-test('RAG leaves out weak vector neighbors and incidental keywords without losing synonyms', async (context) => {
+test('RAG keeps complementary synonyms and filters duplicate bodies, weak vector neighbors and incidental keywords', async (context) => {
   const folder = mkdtempSync(join(tmpdir(), 'coder-rag-relevance-'))
   const documents = [
     {
@@ -282,6 +317,12 @@ test('RAG leaves out weak vector neighbors and incidental keywords without losin
       text: 'Check both amounts.',
     },
     { id: 'synonym', title: '账单核对', text: '逐笔检查账单和付款金额。' },
+    { id: 'copy', title: '账单核对备份', text: '逐笔检查账单和付款金额。' },
+    {
+      id: 'related',
+      title: '应收款对账',
+      text: '逐笔检查账单和付款金额，汇率按付款日计算。',
+    },
     {
       id: 'neighbor',
       title: 'Garden schedule',
@@ -297,11 +338,16 @@ test('RAG leaves out weak vector neighbors and incidental keywords without losin
       title: 'Office snacks',
       text: 'Order more tea on Friday.',
     },
+    { id: 'warehouse', title: 'Shipment status warehouse', text: '已完成。' },
+    { id: 'dispatch', title: 'Shipment status dispatch', text: '已完成。' },
   ]
   const vectors = new Map([
     ['query: invoice reconciliation', Float32Array.of(1, 0, 0)],
     ['query: travel booking', Float32Array.of(0, 0, 1)],
+    ['query: shipment status', Float32Array.of(-1, 0, 0)],
     ['passage: 账单核对', Float32Array.of(0.9, 0.436, 0)],
+    ['passage: 账单核对备份', Float32Array.of(0.89, 0.456, 0)],
+    ['passage: 应收款对账', Float32Array.of(0.83, 0.558, 0)],
     ['passage: Garden schedule', Float32Array.of(0.8, 0.6, 0)],
     ['passage: Office snacks', Float32Array.of(0, 0.6, 0.8)],
   ])
@@ -343,10 +389,88 @@ test('RAG leaves out weak vector neighbors and incidental keywords without losin
 
   assert.deepEqual(
     citations?.map(({ id }) => id),
-    ['lexical', 'synonym'],
+    ['lexical', 'synonym', 'related'],
+  )
+
+  assert.deepEqual(
+    await index.retrieve('invoice reconciliation', { limit: 3 }),
+    citations,
   )
 
   assert.deepEqual(await index.retrieve('travel booking'), [])
+
+  const statuses = await index.retrieve('shipment status')
+
+  assert.deepEqual(statuses?.map(({ id }) => id).sort(), [
+    'dispatch',
+    'warehouse',
+  ])
+})
+
+test('RAG returns up to six complete passages and skips those that do not fit', async (context) => {
+  const folder = mkdtempSync(join(tmpdir(), 'coder-rag-excerpt-budget-'))
+  const title = '发票归档'
+  const documents = new Map([
+    ...Array.from({ length: 6 }, (_, index): [string, string] => [
+      'procedure-' + index,
+      '第 ' +
+        index +
+        ' 套办法。' +
+        '归档核对时请同时检查影像、凭证和台账。'.repeat(20),
+    ]),
+    ['receiving', '财务岗在签收当天归档，保留经办人记录。'],
+    ['audit', '稽核岗单独保存复核记录。'],
+  ])
+  const index = new RagIndex(
+    {
+      directory: () => folder,
+      documents: async function* () {
+        for (const [id, text] of documents) {
+          yield {
+            id,
+            title,
+            text,
+            date: '2026-01-01',
+            kind: 'source',
+            category: 'notes',
+          }
+        }
+      },
+    },
+    {
+      revision: 'test',
+      embed: async (values) => values.map(() => Float32Array.of(1, 0)),
+    },
+  )
+
+  context.after(async () => {
+    await index.close()
+
+    unlinkSync(join(folder, 'index.sqlite'))
+
+    rmdirSync(folder)
+  })
+
+  await index.refresh()
+
+  const citations = await index.retrieve(title)
+
+  assert.equal(citations?.length, 6)
+
+  assert.ok(
+    citations?.every(({ id, excerpt }) => excerpt === documents.get(id)),
+  )
+
+  const limited = await index.retrieve(title, { bytes: 250, citationOffset: 2 })
+
+  assert.deepEqual(limited?.map(({ id }) => id).sort(), ['audit', 'receiving'])
+
+  assert.deepEqual(
+    limited?.map(({ number }) => number),
+    [3, 4],
+  )
+
+  assert.ok(limited?.every(({ id, excerpt }) => excerpt === documents.get(id)))
 })
 
 test('RAG promotes exact identifiers from deeper candidates and favors complementary excerpts', () => {
@@ -376,7 +500,7 @@ test('RAG promotes exact identifiers from deeper candidates and favors complemen
     ...passage,
     indexedWords: ragWords(passage.title + '\n' + passage.text).join(' '),
   }))
-  const passages = rerankPassages('Ｅ５０３ recovery', candidates, undefined, 6)
+  const passages = rerankPassages('Ｅ５０３ recovery', candidates, undefined)
 
   assert.deepEqual(
     passages.slice(0, 2).map(({ text }) => text),

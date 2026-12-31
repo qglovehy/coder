@@ -11,14 +11,18 @@ export function ragWords(text: string) {
     .map(({ segment }) => segment)
 }
 
+/** Normalize the line endings and surrounding whitespace of a passage body.
+ * @param text Original passage body.
+ */
+export function ragPassageTextKey(text: string) {
+  return text.replace(new RegExp('\\r\\n', 'g'), '\n').trim()
+}
+
 /** Identify duplicate text consistently within and across search queries.
  * @param material Matching title and passage.
  */
 export function ragPassageKey(material: RagDocument) {
   const { title, text } = material
 
-  return JSON.stringify([
-    title.trim(),
-    text.replace(new RegExp('\\r\\n', 'g'), '\n').trim(),
-  ])
+  return JSON.stringify([title.trim(), ragPassageTextKey(text)])
 }

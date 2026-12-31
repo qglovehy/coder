@@ -3,8 +3,9 @@ import { ragPassageKey, ragWords } from './RagText.js'
 import type { RagDocument } from './RagSource.js'
 
 export const ragCandidateLimit = 24
-const shortlistLimit = 12
 const strongSemanticDistance = 0.15
+const relatedSemanticDistance = 0.18
+const minimumContextGain = 0.03
 const stopWords = new Set(
   '请 帮 我 你 他 她 它 它们 这 这个 这些 那 那个 那些 上面 上述 前面 了 吗 呢 的 和 与 有 后 介绍 说明 总结 一下 如何 怎么 什么 哪些 the a an it they them this that those what how why when where can do does did is are'.split(
     ' ',
@@ -141,14 +142,12 @@ function similarity(left: Set<string>, right: Set<string>) {
  * @param question Current user message.
  * @param original Hybrid candidates for the current message.
  * @param supplemental Hybrid candidates and topic for a context-dependent question.
- * @param limit Maximum number of fragments that can become citations.
  * @param compare Optional source preference for similarly relevant fragments.
  */
 export function rerankPassages<Kind extends string>(
   question: string,
   original: RagCandidate<Kind>[],
   supplemental: { topic: string; matches: RagCandidate<Kind>[] } | undefined,
-  limit: number,
   compare?: (left: RagDocument<Kind>, right: RagDocument<Kind>) => number,
 ) {
   const fused = new Map<string, FusedPassage<Kind>>()
@@ -205,18 +204,6 @@ export function rerankPassages<Kind extends string>(
     })
     .sort((a, b) => b.score - a.score)
 
-  // Reserve room for context matches that use different wording from the current question.
-  const contextMatches = topic.size
-    ? [...ranked]
-        .sort((a, b) => shared(topic, b.words) - shared(topic, a.words))
-        .filter(({ words }) => shared(topic, words) > 0)
-        .slice(0, 4)
-    : []
-  const shortlist = [...new Set([...contextMatches, ...ranked])].slice(
-    0,
-    shortlistLimit,
-  )
-
   const selected: RankedPassage<Kind>[] = []
   const uncovered = new Set([...requested, ...topic])
 
@@ -240,8 +227,8 @@ export function rerankPassages<Kind extends string>(
     )
   }
 
-  while (shortlist.length) {
-    const scores = shortlist.map(coverageScore)
+  while (ranked.length) {
+    const scores = ranked.map(coverageScore)
     const highest = Math.max(...scores)
     let best = scores.indexOf(highest)
 
@@ -249,14 +236,14 @@ export function rerankPassages<Kind extends string>(
       for (const [index, score] of scores.entries()) {
         if (
           score >= highest - 0.15 &&
-          compare(shortlist[index].passage, shortlist[best].passage) < 0
+          compare(ranked[index].passage, ranked[best].passage) < 0
         ) {
           best = index
         }
       }
     }
 
-    const [candidate] = shortlist.splice(best, 1)
+    const [candidate] = ranked.splice(best, 1)
 
     selected.push(candidate)
 
@@ -265,7 +252,8 @@ export function rerankPassages<Kind extends string>(
     }
   }
 
-  const subject = contextTerms.size ? contextTerms : requested
+  const contextual = contextTerms.size > 0
+  const subject = contextual ? contextTerms : requested
   const identifierTerms = exact.size
     ? exact
     : identifiers(supplemental?.topic ?? '')
@@ -277,33 +265,41 @@ export function rerankPassages<Kind extends string>(
     Math.max(2, Math.ceil(subject.size / 2)),
   )
 
-  return selected
-    .filter(({ passage, primaryDistance, contextDistance }) => {
+  const strong: RagCandidate<Kind>[] = []
+  const related: RagCandidate<Kind>[] = []
+
+  for (const { passage, primaryDistance, contextDistance } of selected) {
+    if (identifierPhrases.length) {
       const indexed = ' ' + passage.indexedWords + ' '
 
-      if (identifierPhrases.length) {
-        return identifierPhrases.some((phrase) =>
-          indexed.includes(' ' + phrase + ' '),
-        )
+      if (
+        identifierPhrases.some((phrase) => indexed.includes(' ' + phrase + ' '))
+      ) {
+        strong.push(passage)
       }
 
-      const matches = shared(subject, new Set(passage.indexedWords.split(' ')))
+      continue
+    }
 
-      if (matches > 0 && matches >= minimumTermMatches) {
-        return true
-      }
+    const matches = shared(subject, new Set(passage.indexedWords.split(' ')))
+    const primary = primaryDistance ?? Infinity
+    const distance = contextual ? (contextDistance ?? Infinity) : primary
+    // With no topic words in a follow-up result, expanding the query must make it more relevant.
+    const contextGain =
+      contextual && matches === 0 ? primary - distance : Infinity
 
-      if (!contextTerms.size) {
-        return (primaryDistance ?? Infinity) <= strongSemanticDistance
-      }
+    if (
+      (matches > 0 && matches >= minimumTermMatches) ||
+      (distance <= strongSemanticDistance && contextGain > 0)
+    ) {
+      strong.push(passage)
+    } else if (
+      distance <= relatedSemanticDistance &&
+      contextGain >= minimumContextGain
+    ) {
+      related.push(passage)
+    }
+  }
 
-      // A contextual synonym should match the expanded query better than the bare follow-up.
-      return (
-        contextDistance !== undefined &&
-        contextDistance <= strongSemanticDistance &&
-        (matches > 0 || contextDistance < (primaryDistance ?? Infinity))
-      )
-    })
-    .slice(0, Math.max(0, Math.ceil(limit)))
-    .map(({ passage }) => passage)
+  return [...strong, ...related]
 }

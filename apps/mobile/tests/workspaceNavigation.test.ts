@@ -512,6 +512,7 @@ function fixture(
     '@/composables/useThemeLifecycle': {
       useThemeLifecycle: () => ({
         name: ref('dark'),
+        color: ref('default'),
         className: ref('theme-dark'),
       }),
     },

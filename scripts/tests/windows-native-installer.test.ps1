@@ -58,6 +58,7 @@ function Stop-Process {
     param($InputObject, [switch]$Force)
 
     $testState.stopped += $InputObject.Id
+    if ($InputObject.Id -eq 910001 -and $testState.nodeLock) { $testState.nodeLock.Dispose() }
 
     if ($InputObject.Id -eq 910002 -and $testState.mode -eq 'vanished') { throw 'Process no longer exists.' }
     if ($InputObject.Id -eq 910002 -and $testState.mode -eq 'denied') { throw 'Access denied.' }
@@ -67,6 +68,8 @@ function Stop-Process {
 # Id is a fixture PID; ErrorAction follows the built-in command contract.
 function Get-Process {
     param([int]$Id, [string]$ErrorAction)
+
+    if ($Id -eq 910099) { return $null }
 
     $running = [pscustomobject]@{ Id = $Id; Handle = 1 }
     $running | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($Timeout) return $true }
@@ -117,6 +120,49 @@ $testState.mode = 'normal'
 New-Item -ItemType Directory -Path $testRoot | Out-Null
 
 try {
+    $nodeFile = Join-Path $testWorkspace 'runtime\node\node.exe'
+    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $nodeFile) -Force
+    [IO.File]::WriteAllText($nodeFile, 'original Node')
+    $installLock = Join-Path $testWorkspace '.coder-install.lock'
+    $previousRecord = '{"pid":910099,"nativeInstaller":true}'
+    $lockedNode = [IO.File]::OpenRead($nodeFile)
+
+    function Test-NativeInstallerAdministrator { return $true }
+
+    try {
+        $blocked = $false
+        try { Start-NativeInstallerOverwrite $testWorkspace $PID } catch { $blocked = $_.Exception.Message -like '*node.exe*' }
+        Assert-NativeSetup $blocked 'A locked Node file must block installation before extraction.'
+        Assert-NativeSetup (-not (Test-Path -LiteralPath $installLock)) 'A failed preparation must release its lock for the existing installation.'
+
+        [IO.File]::WriteAllText($installLock, $previousRecord)
+        $blocked = $false
+        try { Start-NativeInstallerOverwrite $testWorkspace $PID } catch { $blocked = $_.Exception.Message -like '*node.exe*' }
+        Assert-NativeSetup $blocked 'A retry with a locked Node file must still block extraction.'
+        Assert-NativeSetup ([IO.File]::ReadAllText($installLock) -eq $previousRecord) 'A failed preparation must restore a pre-existing lock.'
+    } finally {
+        $lockedNode.Dispose()
+    }
+
+    Start-NativeInstallerOverwrite $testWorkspace $PID
+    $preparedRecord = Read-NativeInstallRecord $installLock
+    Assert-NativeSetup ($preparedRecord.nativeInstaller -eq $true -and $preparedRecord.pid -eq $PID) 'A successful preparation must leave the wizard lock in place.'
+    [IO.File]::Delete($installLock)
+
+    Wait-NativeInstallerRuntimeWritable $testWorkspace
+    Assert-NativeSetup ([IO.File]::ReadAllText($nodeFile) -eq 'original Node') 'Checking Node must not change it.'
+    $testState.stopped = @()
+    $testState.nodeLock = [IO.File]::OpenRead($nodeFile)
+
+    try {
+        Wait-NativeInstallerRuntimeWritable $testWorkspace
+        Assert-NativeSetup ($testState.stopped -contains 910001) 'Retry must stop the owning CodeR Node process and proceed.'
+        Assert-NativeSetup ($testState.stopped -notcontains 910003) 'Retry must not stop Node from another installation.'
+    } finally {
+        $testState.nodeLock.Dispose()
+        $testState.nodeLock = $null
+    }
+
     $progressJson = Join-Path $testRoot 'setup-progress.json'
     [IO.File]::WriteAllText($progressJson, '{"step":5,"status":"running","detail":"中文进度"}', (New-Object Text.UTF8Encoding($false)))
     $snapshot = Read-NativeSetupProgress $progressJson
@@ -172,7 +218,13 @@ try {
     Write-NativeUninstallProgress ([pscustomobject]@{ status = 'completed' }) $testRoot
     Assert-NativeSetup ((Get-Content -LiteralPath (Join-Path $testRoot 'coder-progress-value.txt') -Raw -Encoding Unicode) -eq '100') 'Confirmed uninstall completion must reach 100 percent.'
 } finally {
+    if ($installLock) { [IO.File]::Delete($installLock) }
+    if ($nodeFile -and (Test-Path -LiteralPath $nodeFile)) { Remove-Item -LiteralPath $nodeFile -Force }
+    $nodeDirectory = Join-Path $testWorkspace 'runtime\node'
+    if (Test-Path -LiteralPath $nodeDirectory) { Remove-Item -LiteralPath $nodeDirectory }
     foreach ($file in Get-ChildItem -LiteralPath $testRoot -File) { Remove-Item -LiteralPath $file.FullName -Force }
+    $runtimeDirectory = Join-Path $testWorkspace 'runtime'
+    if (Test-Path -LiteralPath $runtimeDirectory) { Remove-Item -LiteralPath $runtimeDirectory, $testWorkspace }
     Remove-Item -LiteralPath $testRoot
 }
 

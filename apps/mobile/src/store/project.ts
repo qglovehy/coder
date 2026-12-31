@@ -37,6 +37,11 @@ export interface CompletedConversation {
   expiresAt: number
 }
 
+type FinishedConversation = Omit<CompletedConversation, 'expiresAt'> & {
+  status: 'completed' | 'failed'
+  updatedAt: number
+}
+
 /** 管理项目分组、分页会话和展开状态。 */
 export const useProjectStore = defineStore('project', () => {
   const preferences = usePreferencesStore()
@@ -46,6 +51,7 @@ export const useProjectStore = defineStore('project', () => {
   const completedTurns = new Set<string>()
   const runningProgress = ref(new Map<string, RemoteConversationProgress>())
   const completedConversations = ref<CompletedConversation[]>([])
+  const finishedConversations = ref(new Map<string, FinishedConversation>())
   const recentMessages = new Map<string, number>()
   const manuallyToggledProjects = new Set<string>()
   const groups = ref<ProjectGroup[]>([])
@@ -602,6 +608,8 @@ export const useProjectStore = defineStore('project', () => {
   function remove(threadId: string) {
     recentMessages.delete(threadId)
 
+    finishedConversations.value.delete(threadId)
+
     archiveChange.value++
 
     for (const group of groups.value) {
@@ -624,6 +632,12 @@ export const useProjectStore = defineStore('project', () => {
     refreshing.value = false
 
     groups.value = groups.value.filter((group) => group.id !== projectId)
+
+    for (const [threadId, conversation] of finishedConversations.value) {
+      if (conversation.projectId === projectId) {
+        finishedConversations.value.delete(threadId)
+      }
+    }
 
     for (const [threadId, owner] of runningProjects) {
       if (owner === projectId) {
@@ -793,12 +807,26 @@ export const useProjectStore = defineStore('project', () => {
           group.threads.some(({ id }) => id === payload.threadId),
       )?.id
 
+    const group = projectId ? groupsById.value.get(projectId) : undefined
+    const thread = group?.threads.find(({ id }) => id === payload.threadId)
+    const failed =
+      payload.status === 'failed' ||
+      (payload.status === 'systemError' &&
+        (knownRunning.get(payload.threadId) === true ||
+          group?.runningThreadIds?.includes(payload.threadId) ||
+          thread?.running))
+
     setRunning(payload.threadId, payload.running, projectId)
 
+    if (payload.running) {
+      finishedConversations.value.delete(payload.threadId)
+
+      return
+    }
+
     if (
-      !payload.running &&
       payload.turnId &&
-      ['completed', 'failed', 'interrupted'].includes(payload.status || '')
+      (failed || ['completed', 'interrupted'].includes(payload.status || ''))
     ) {
       const key = payload.threadId + ':' + payload.turnId
 
@@ -807,30 +835,34 @@ export const useProjectStore = defineStore('project', () => {
       if (completedTurns.size > 1000) {
         completedTurns.delete(completedTurns.values().next().value!)
       }
+    }
 
-      if (payload.status !== 'completed') {
-        return
+    const succeeded = payload.turnId && payload.status === 'completed'
+
+    if (projectId && (failed || succeeded)) {
+      const conversation = {
+        threadId: payload.threadId,
+        projectId,
+        title: payload.title || progress?.title || conversationTitle(thread),
       }
 
-      if (projectId) {
-        const thread = groupsById.value
-          .get(projectId)
-          ?.threads.find(({ id }) => id === payload.threadId)
+      finishedConversations.value.set(payload.threadId, {
+        ...conversation,
+        status: failed ? 'failed' : 'completed',
+        updatedAt: Date.now(),
+      })
 
+      if (succeeded) {
         completedConversations.value = [
-          {
-            threadId: payload.threadId,
-            projectId,
-            title:
-              payload.title || progress?.title || conversationTitle(thread),
-            expiresAt: Date.now() + 30000,
-          },
+          { ...conversation, expiresAt: Date.now() + 30000 },
           ...completedConversations.value.filter(
             ({ threadId }) => threadId !== payload.threadId,
           ),
         ]
       }
+    }
 
+    if (succeeded) {
       preferences.setCompletedThread(
         payload.threadId,
         currentThreadId !== payload.threadId,
@@ -953,6 +985,8 @@ export const useProjectStore = defineStore('project', () => {
 
     completedConversations.value = []
 
+    finishedConversations.value.clear()
+
     runningIds.value = []
 
     revision++
@@ -1043,6 +1077,7 @@ export const useProjectStore = defineStore('project', () => {
     runningProgress,
     updateRunningProgress,
     completedConversations,
+    finishedConversations,
     dismissCompletion,
     hasStopped,
     setRunning,

@@ -15,6 +15,7 @@ export const taskModelPickerActions: InjectionKey<{
 
 export type ModelPickerOption = RemoteModel & {
   displayName?: string
+  local?: boolean
   source?: CliProvider
   sourceLabel?: string
 }
@@ -39,7 +40,7 @@ export function taskModelSource(id: string) {
 export function taskPickerModels(
   models: TaskPickerModel[],
 ): ModelPickerOption[] {
-  return models.map(({ id, label, efforts, defaultEffort, ...names }) => {
+  return models.map(({ id, label, efforts, defaultEffort, ...metadata }) => {
     const cli = id.startsWith('cli:')
     const source = taskModelSource(id)
     const separator = label.lastIndexOf(' · ')
@@ -71,9 +72,10 @@ export function taskPickerModels(
     return {
       id,
       name: label,
-      displayName: names.displayName ?? displayName,
+      displayName: metadata.displayName ?? displayName,
+      local: metadata.local,
       source,
-      sourceLabel: names.sourceLabel ?? sourceLabel,
+      sourceLabel: metadata.sourceLabel ?? sourceLabel,
       efforts: efforts ?? [],
       defaultEffort: defaultEffort ?? '',
       isDefault: false,

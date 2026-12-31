@@ -2094,12 +2094,23 @@
 .omni-history-unread,
 .omni-github-update-dot,
 .omni-progress-dot,
-.omni-task-completed {
+.omni-task-completed,
+.omni-task-failed {
   width: 6px;
   height: 6px;
   flex: none;
   border-radius: var(--radius-circle);
   background: var(--omni-accent);
+}
+
+.omni-progress-dot.is-failed,
+.omni-task-failed {
+  background: var(--status-failed);
+}
+
+[data-theme-color='rose']
+  :is(.omni-progress-dot:not(.is-failed), .omni-task-completed) {
+  background: var(--toast-success-text);
 }
 
 .omni-workspace .omni-history .omni-history-toggle {

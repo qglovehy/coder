@@ -114,6 +114,7 @@ page,
   --toast-success-background: #032315;
   --toast-success-border: #145d37;
   --toast-error-text: #f2a49c;
+  --status-failed: #e46866;
   --toast-error-background: #301817;
   --toast-error-border: #783b36;
   --toast-warning-text: #e7c078;
@@ -256,6 +257,7 @@ page,
   --toast-success-background: #edf9f2;
   --toast-success-border: #97ccaf;
   --toast-error-text: #a1302a;
+  --status-failed: #b32632;
   --toast-error-background: #fff1ef;
   --toast-error-border: #e6aaa4;
   --toast-warning-text: #775311;

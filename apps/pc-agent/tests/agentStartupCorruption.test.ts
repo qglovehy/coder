@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -18,11 +19,14 @@ for (const filename of [
   'resources.json',
   'conversations/4ecbd082-0830-2dca-fa74-887e1ffe6816.json',
 ]) {
-  test('历史损坏时明确报告文件并退出释放端口：' + filename, async (context) => {
+  const isolated = filename.startsWith('conversations/')
+
+  test('历史损坏时隔离会话或保护共享索引：' + filename, async (context) => {
     const temporary = mkdtempSync(join(tmpdir(), 'coder-corrupt-startup-'))
     const configuration = join(temporary, 'private')
     const file = join(configuration, 'workspace', filename)
-    const corrupted = Buffer.alloc(1024)
+    const corrupted =
+      filename === 'resources.json' ? Buffer.alloc(1024) : Buffer.from('{broken')
 
     mkdirSync(dirname(file), { recursive: true })
 
@@ -85,23 +89,42 @@ for (const filename of [
       rmSync(temporary, { recursive: true, force: true, maxRetries: 5 })
     })
     let timer: ReturnType<typeof setTimeout> | undefined
+    let poll: ReturnType<typeof setInterval> | undefined
     let result: unknown[]
 
     try {
       result = await Promise.race([
         exited,
+        new Promise<unknown[]>((done) => {
+          if (!isolated) return
+          poll = setInterval(() => {
+            if (diagnostics.includes('PC Agent ready:')) done(['ready'])
+          }, 50)
+        }),
         new Promise<never>((_done, reject) => {
           timer = setTimeout(
             () =>
               reject(
-                new Error('历史损坏后代理仍占用端口，未退出：' + diagnostics),
+                new Error('代理启动结果超时：' + diagnostics),
               ),
-            8000,
+            15000,
           )
         }),
       ])
     } finally {
       clearTimeout(timer)
+      clearInterval(poll)
+    }
+
+    if (isolated) {
+      assert.equal(result[0], 'ready', diagnostics)
+      const parent = dirname(file)
+      const backup = readdirSync(parent).find((name) => name.includes('.json.corrupt-'))
+
+      assert.ok(backup)
+      assert.ok(diagnostics.includes(join(parent, backup)), diagnostics)
+      assert.deepEqual(readFileSync(join(parent, backup)), corrupted)
+      return
     }
 
     assert.equal(result[0], 1)

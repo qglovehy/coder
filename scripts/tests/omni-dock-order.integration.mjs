@@ -375,6 +375,193 @@ async function connectFixture(
   }
 }
 
+test('会话失败后留在项目进展，重试更新状态，打开后清除', async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CODER_TEST_CHROME,
+  })
+
+  t.after(() => browser.close())
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 786 },
+    colorScheme: 'dark',
+    reducedMotion: 'reduce',
+  })
+  const { event, threads } = await connectFixture(page, false, 'bright', true, {
+    'project.list': [{ id: 'fixture', name: 'CodeR', path: 'D:/fixture' }],
+  })
+  const session = { projectId: 'fixture', threadId: 'failed-session' }
+  const title = '检查项目改动'
+  const thread = {
+    id: session.threadId,
+    projectId: session.projectId,
+    name: title,
+    updatedAt: Date.now(),
+    turns: [],
+  }
+
+  threads.set(thread.id, thread)
+
+  await page.goto(origin, { timeout: 90000 })
+  const progress = page.getByRole('button', { name: '会话进展', exact: true })
+  const count = progress.locator('.omni-progress-count')
+  const panel = page.getByRole('region', { name: '项目进展' })
+  const row = panel.getByRole('button', { name: new RegExp(title) })
+  const status = row.locator('.omni-task-status')
+  const redDot = progress.locator('.omni-progress-dot.is-failed')
+  const rowDot = row.locator('.omni-task-failed')
+  const failedLabel = status.getByText('执行失败', { exact: true })
+
+  await page.getByRole('button', { name: '打开设置', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  const redTheme = settings.getByRole('button', { name: '柔和红', exact: true })
+
+  await redTheme.click()
+
+  await redTheme.locator('.theme-color-check').waitFor()
+  const themeScreenshot = process.env.CODER_TEST_SOFT_RED_THEME_PNG
+
+  if (themeScreenshot) {
+    await page.mouse.move(1150, 720)
+
+    await page.screenshot({ path: themeScreenshot })
+  }
+
+  await settings.getByLabel('关闭设置', { exact: true }).click()
+
+  await settings.waitFor({ state: 'hidden' })
+
+  const workspace = page.locator('.workspace[data-theme-color="rose"]')
+
+  await workspace.waitFor()
+
+  assert.equal(
+    await workspace.evaluate((element) =>
+      getComputedStyle(element).getPropertyValue('--control-accent').trim(),
+    ),
+    '#f25353',
+  )
+
+  event('thread.status', {
+    ...session,
+    turnId: 'first',
+    running: true,
+    status: 'inProgress',
+  })
+
+  event('thread.progress', {
+    ...session,
+    title,
+    text: '正在核对测试结果。',
+    updatedAt: Date.now(),
+  })
+
+  await count.getByText('1', { exact: true }).waitFor()
+
+  await progress.click()
+
+  await status.getByText('运行中', { exact: true }).waitFor()
+
+  const failure = {
+    ...session,
+    turnId: 'first',
+    running: false,
+    status: 'failed',
+  }
+
+  event('thread.status', failure)
+
+  await rowDot.waitFor({ timeout: 5000 })
+
+  await failedLabel.waitFor()
+
+  await count.waitFor({ state: 'detached' })
+
+  await redDot.waitFor()
+
+  const other = { projectId: 'fixture', threadId: 'other', turnId: 'other-turn' }
+
+  event('thread.status', { ...other, running: true, status: 'inProgress' })
+
+  await count.getByText('1', { exact: true }).waitFor()
+
+  assert.equal(await progress.locator('.omni-progress-dot').count(), 0)
+
+  assert.equal(await rowDot.isVisible(), true)
+
+  event('thread.status', {
+    ...other,
+    title: '整理项目资料',
+    running: false,
+    status: 'completed',
+  })
+
+  await panel.getByText('已完成', { exact: true }).waitFor()
+
+  await redDot.waitFor()
+  const background = (element) => getComputedStyle(element).backgroundColor
+  const failureColor = await redDot.evaluate(background)
+
+  assert.equal(failureColor, 'rgb(228, 104, 102)')
+
+  assert.equal(failureColor, await rowDot.evaluate(background))
+
+  assert.notEqual(
+    failureColor,
+    await panel.locator('.omni-task-completed').evaluate(background),
+  )
+
+  const screenshot = process.env.CODER_TEST_FAILED_PROGRESS_PNG
+
+  if (screenshot) {
+    await page
+      .getByRole('button', { name: '关闭完成提示 整理项目资料' })
+      .click()
+
+    await page.mouse.move(1000, 500)
+
+    await redDot.waitFor()
+
+    await page.screenshot({ path: screenshot })
+  }
+
+  event('thread.status', {
+    ...session,
+    turnId: 'retry',
+    running: true,
+    status: 'inProgress',
+  })
+
+  event('thread.progress', {
+    ...session,
+    title,
+    text: '正在重试。',
+    updatedAt: Date.now(),
+  })
+
+  event('thread.status', failure)
+
+  await status.getByText('运行中', { exact: true }).waitFor()
+
+  assert.equal(await row.count(), 1)
+
+  event('thread.status', {
+    ...session,
+    title,
+    running: false,
+    status: 'systemError',
+  })
+
+  await rowDot.waitFor()
+
+  await failedLabel.waitFor()
+
+  await row.click()
+
+  await row.waitFor({ state: 'detached' })
+
+  await progress.locator('.omni-progress-dot:not(.is-failed)').waitFor()
+})
+
 test('项目进展全部完成后在数字位置显示主题圆点，逐个打开后清除', async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CODER_TEST_CHROME,
@@ -1546,7 +1733,7 @@ test('知识库列表滚动、实时搜索和整行预览', async (t) => {
 
   await deletion.getByText('取消', { exact: true }).click()
 
-  await page.getByText('新建资料', { exact: true }).click()
+  await page.getByRole('button', { name: '新建资料', exact: true }).click()
   const create = page.getByRole('dialog', { name: '新建资料' })
 
   await create.getByLabel('资料标题', { exact: true }).waitFor()

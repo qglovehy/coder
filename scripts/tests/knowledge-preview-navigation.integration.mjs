@@ -174,7 +174,7 @@ test('资料和笔记在同一个弹窗内切换，新建后也可以前后浏�
 
   await close.click()
 
-  await page.getByText('新建资料', { exact: true }).click()
+  await page.getByRole('button', { name: '新建资料', exact: true }).press('Enter')
 
   const sourceForm = page.getByRole('dialog', { name: '新建资料' })
 

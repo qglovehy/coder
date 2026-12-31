@@ -713,6 +713,13 @@ test('失败和中断停止转圈但不生成完成蓝点，代理退出也清�
     assert.equal(store.groups[0].threads[0].running, false)
 
     assert.notEqual(store.groups[0].threads[0].unread, true)
+
+    assert.equal(store.completedConversations.length, 0)
+
+    assert.equal(
+      store.finishedConversations.get('thread')?.status,
+      status === 'failed' ? 'failed' : undefined,
+    )
   }
 })
 

@@ -178,6 +178,7 @@ export interface KnowledgeOriginalFile {
 export interface KnowledgeModel {
   id: string
   label: string
+  local?: boolean
   efforts?: string[]
   defaultEffort?: string
 }
@@ -189,6 +190,10 @@ export interface KnowledgeSegmentationSettings {
 }
 
 export interface KnowledgeSettings extends KnowledgeSegmentationSettings {
+  indexTermsModelId?: string
+  indexTermsEffort?: string
+  indexTermsAgentId?: string
+  searchOriginalSegments?: true
   dailyRecordSoul: boolean
   dailyEnabled: boolean
   dailyTime: string
@@ -348,6 +353,24 @@ export interface KnowledgeSnapshot {
   sourceCategoryEditing?: boolean
   backupImport?: boolean
   chatFolderAnalysis?: KnowledgeChatFolderAnalysis | null
+  indexTermsExtraction?: boolean
+  indexTermsBackfill?: KnowledgeIndexTermsBackfill
+  searchOptimizationSupported?: true
+  searchOptimization?: KnowledgeIndexTermsBackfill
+}
+
+export interface KnowledgeIndexTermsBackfill {
+  jobId?: string
+  operation?: 'restore'
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+  /** Number of materials updated by the job. */
+  processed: number
+  /** Number of attempted materials, including failures and empty results. */
+  checked?: number
+  /** Number of materials whose extraction failed in this run. */
+  failed?: number
+  /** Materials in the current run, once the index has finished preparing them. */
+  total?: number
 }
 
 export type KnowledgeBackupExport = KnowledgeOriginalFile & { id: string }

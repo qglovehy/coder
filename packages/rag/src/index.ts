@@ -1,5 +1,10 @@
 export { RagIndex, type RagEmbedding } from './RagIndex.js'
-export { ragChunkPlan, splitRagText, validRagCuts } from './RagChunking.js'
+export {
+  groupRagPassages,
+  ragChunkPlan,
+  splitRagText,
+  validRagCuts,
+} from './RagChunking.js'
 export { readRagHistory } from './RagReranking.js'
 export { searchRagText } from './RagTextFallback.js'
 export type {
@@ -8,5 +13,6 @@ export type {
   RagDocument,
   RagMatch,
   RagReference,
+  RagSearchPassage,
   RagSource,
 } from './RagSource.js'

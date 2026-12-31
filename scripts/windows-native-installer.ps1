@@ -211,25 +211,44 @@ function Start-NativeInstallerOverwrite {
     $health = Join-Path $Target '.coder-install-health.json'
     Assert-NativeInstallInactive $lock
     Assert-NativeInstallInactive $health
-    Stop-NativeInstallerRunningCodeR $Target
-
-    if (-not $WizardPid) { return }
+    if (-not $WizardPid) {
+        Stop-NativeInstallerRunningCodeR $Target
+        return
+    }
 
     [void][IO.Directory]::CreateDirectory($Target)
-    $temporary = Join-Path $Target ('.coder-install-' + [Guid]::NewGuid().ToString('N') + '.next')
+    $attempt = [Guid]::NewGuid().ToString('N')
+    $temporary = Join-Path $Target ('.coder-install-' + $attempt + '.next')
+    $previous = $temporary + '.previous'
 
     try {
-        [IO.File]::WriteAllText($temporary, ('{"pid":' + $WizardPid + ',"nativeInstaller":true}'))
+        [IO.File]::WriteAllText($temporary, ('{"pid":' + $WizardPid + ',"nativeInstaller":true,"attempt":"' + $attempt + '"}'))
         $replacingInterrupted = [IO.File]::Exists($lock)
         Assert-NativeInstallInactive $lock
         Assert-NativeInstallInactive $health
         if ($replacingInterrupted) {
-            [IO.File]::Replace($temporary, $lock, [Management.Automation.Language.NullString]::Value)
+            [IO.File]::Replace($temporary, $lock, $previous)
         } else {
             [IO.File]::Move($temporary, $lock)
         }
     } finally {
         [IO.File]::Delete($temporary)
+    }
+
+    try {
+        Stop-NativeInstallerRunningCodeR $Target
+        [IO.File]::Delete($previous)
+    } catch {
+        # Extraction has not started. Roll back only the lock owned by this attempt.
+        $record = Read-NativeInstallRecord $lock
+        if ($record.nativeInstaller -eq $true -and $record.attempt -eq $attempt) {
+            if ([IO.File]::Exists($previous)) {
+                [IO.File]::Replace($previous, $lock, [Management.Automation.Language.NullString]::Value)
+            } else {
+                [IO.File]::Delete($lock)
+            }
+        }
+        throw
     }
 }
 
@@ -334,6 +353,36 @@ function Stop-NativeInstallerServices {
     }
 }
 
+function Wait-NativeInstallerRuntimeWritable {
+    param([string]$Target)
+
+    $sharing = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+
+    foreach ($relativePath in @('runtime\node\node.exe', 'runtime\frpc\frpc.exe')) {
+        $file = Join-Path $Target $relativePath
+        $name = Split-Path -Leaf $file
+
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
+            try {
+                [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Write, $sharing).Dispose()
+                break
+            } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+                break
+            } catch [IO.IOException] {
+                $code = $_.Exception.GetBaseException().HResult -band 0xffff
+                if ($code -notin @(32, 33)) { throw }
+                if ($attempt -eq 19) {
+                    throw [IO.IOException]::new($name + ' 仍被占用，尚未覆盖程序文件。请关闭占用它的程序后重试。', 0x80070020)
+                }
+                if ($attempt -in @(0, 5, 10)) { Stop-NativeInstallerServices $Target }
+                Start-Sleep -Milliseconds 250
+            } catch [UnauthorizedAccessException] {
+                throw [UnauthorizedAccessException]::new('没有权限覆盖 ' + $name + '，尚未覆盖程序文件。')
+            }
+        }
+    }
+}
+
 # Check the current token before requesting administrator access for the shutdown step.
 function Test-NativeInstallerAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -348,6 +397,7 @@ function Stop-NativeInstallerRunningCodeR {
 
     try {
         Stop-NativeInstallerServices $Target
+        Wait-NativeInstallerRuntimeWritable $Target
         return
     } catch {
         $reason = $_.Exception.GetBaseException()
@@ -374,6 +424,8 @@ function Stop-NativeInstallerRunningCodeR {
     } finally {
         $worker.Dispose()
     }
+
+    Wait-NativeInstallerRuntimeWritable $Target
 }
 
 # Mirror existing setup phases into the native installer's UTF-16 handoff files.
@@ -492,6 +544,7 @@ try {
 
     if ($Action -eq 'Stop') {
         Stop-NativeInstallerServices $Workspace
+        Wait-NativeInstallerRuntimeWritable $Workspace
 
         $nativeExitCode = 0
         exit 0

@@ -1,9 +1,39 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WorkspaceHistory } from '../src/services/WorkspaceHistory'
+
+test('隔离损坏会话原件，保留正常会话，重新启动不会重复隔离', (context) => {
+  const dir = mkdtempSync(join(tmpdir(), 'history-recovery-'))
+
+  context.after(() => rmSync(dir, { recursive: true, force: true }))
+  const history = new WorkspaceHistory(dir)
+  const healthy = history.create('project', { provider: 'codex' })
+  const conversations = join(dir, 'conversations')
+  const damagedFiles = [Buffer.alloc(4096), Buffer.from('{broken'), Buffer.from('null')].map((bytes) => {
+    const record = history.create('project', { provider: 'codex' })
+    const name = record.id + '.json'
+
+    writeFileSync(join(conversations, name), bytes)
+    return { name, bytes }
+  })
+
+  const restored = new WorkspaceHistory(dir)
+
+  assert.deepEqual([...restored.conversations.keys()], [healthy.id])
+  const files = readdirSync(conversations)
+  for (const { name, bytes } of damagedFiles) {
+    const backup = files.find((file) => file.startsWith(name + '.corrupt-'))
+
+    assert.ok(backup)
+    assert.ok(!files.includes(name))
+    assert.deepEqual(readFileSync(join(conversations, backup)), bytes)
+  }
+  assert.deepEqual([...new WorkspaceHistory(dir).conversations.keys()], [healthy.id])
+  assert.deepEqual(readdirSync(conversations), files)
+})
 
 test('大历史列表不保留正文，首次打开保留完整记录和对象身份，存档变更时拒绝覆盖', (context) => {
   const dir = mkdtempSync(join(tmpdir(), 'history-load-'))

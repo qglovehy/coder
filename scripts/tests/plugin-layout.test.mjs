@@ -285,30 +285,88 @@ async function fixture() {
         const state = createPinia()
         const preferences = usePreferencesStore(state)
         preferences.themeMode = document.documentElement.dataset.theme
-        window.showSegmentationSettings = () => {
+        window.showSearchOptimizationSettings = (supportsSearchOptimization = true, initialPage = 'settings') => {
           const container = document.createElement('main')
           document.getElementById('app').replaceChildren(container)
+          const currentPage = ref(initialPage)
+          window.showKnowledgeOverview = () => { currentPage.value = 'overview' }
           const models = [
-            {id:'api-format-test',label:'本地文本模型'},
+            {id:'api-11111111111111111111111111111111',label:'本机接入 · 本地文本模型',local:true,efforts:['low','high'],defaultEffort:'high'},
+            {id:'api-22222222222222222222222222222222',label:'云端接入 · 云端模型'},
             {id:'cli:codex2:reasoner',label:'推理模型',efforts:['low','high'],defaultEffort:'high'},
           ]
           const settings = {dailyRecordSoul:false,dailyEnabled:false,dailyTime:'21:00',modelId:''}
           preferences.promptCategories.categories.push({id:'prompt-life',name:'日常',instructions:'按事件整理'})
-          window.segmentSettings = settings
+          preferences.promptCategories.activeId = 'prompt-life'
+          window.searchOptimizationSettings = settings
+          window.searchOptimizationCalls = 0
+          window.stopSearchOptimizationCalls = 0
+          window.searchOptimizationProgressReads = 0
+          window.knowledgeStatusCalls = 0
+          window.knowledgeModelSettingsOpened = false
+          let backfill
+          window.setSearchOptimization = (job) => {
+            backfill = {...(backfill?.jobId && {jobId:backfill.jobId}),...job}
+          }
           const visible = ref(true)
           transport.request = async (action, payload) => {
             if (action === 'knowledge.embeddingStatus') return {active:true}
             if (action === 'knowledge.models') return models
-            if (action === 'knowledge.status') return {models,settings:{...settings},sources:[],documents:[]}
-            if (action === 'knowledge.configureSegment') return {...Object.assign(settings,payload)}
+            if (action === 'editor.models') return []
+            if (action === 'knowledge.export') {
+              await new Promise(resolve => { window.finishKnowledgeExport = resolve })
+              return {name:'个人知识库.zip'}
+            }
+            if (action === 'knowledge.status') {
+              window.knowledgeStatusCalls++
+              return {models,settings:{...settings},sources:[],documents:[],desktopExport:true,backupImport:true,...(supportsSearchOptimization && {searchOptimizationSupported:true,searchOptimization:backfill})}
+            }
+            if (action === 'knowledge.segmentDestination') {
+              const model = models.find(({id}) => id === payload.modelId)
+              return {label:model.label,local:!!model.local}
+            }
+            if (supportsSearchOptimization && action === 'knowledge.configureIndexTerms') {
+              if (payload.modelId !== undefined) settings.indexTermsModelId = payload.modelId
+              if (payload.effort !== undefined) settings.indexTermsEffort = payload.effort
+              if (payload.agentId !== undefined) settings.indexTermsAgentId = payload.agentId
+              return {...settings}
+            }
+            if (supportsSearchOptimization && action === 'knowledge.optimizeSearch') {
+              window.searchOptimizationCalls++
+              window.searchOptimizationRequest = payload
+              backfill = {jobId:'optimization-' + window.searchOptimizationCalls,status:'running',processed:0,checked:0}
+              return backfill
+            }
+            if (supportsSearchOptimization && action === 'knowledge.stopSearchOptimization') {
+              window.stopSearchOptimizationCalls++
+              window.stopSearchOptimizationRequest = payload
+              if (backfill?.jobId === payload.jobId && backfill.status === 'running') {
+                backfill = {...backfill,status:'cancelled'}
+              }
+              return backfill
+            }
+            if (supportsSearchOptimization && action === 'knowledge.restoreSearch') {
+              backfill = {status:'running',operation:'restore',processed:0,checked:0}
+              return backfill
+            }
+            if (supportsSearchOptimization && action === 'knowledge.searchOptimizationStatus') {
+              window.searchOptimizationProgressReads++
+              return backfill
+            }
             throw new Error(action)
           }
-          window.reopenSegmentationSettings = async () => {
+          window.reopenSearchOptimizationSettings = async () => {
             visible.value = false
             await nextTick()
             visible.value = true
           }
-          createApp({render:()=>visible.value ? h(PersonalKnowledgePage,{page:'settings',connected:true}) : null}).use(state).mount(container)
+          createApp({render:()=>[
+            visible.value ? h(PersonalKnowledgePage,{page:currentPage.value,connected:true,onNavigate:page=>{currentPage.value=page}}) : null,
+            h(AppDialog),
+          ]}).use(state).provide(taskModelPickerActions,{
+            configureModels: () => { window.knowledgeModelSettingsOpened = true },
+            manageAgents: () => {},
+          }).mount(container)
         }
         window.showOmniHeader = () => {
           const container = document.createElement('main')
@@ -3571,26 +3629,238 @@ test(
   },
 )
 
+test('旧版电脑端不显示搜索优化的执行按钮', { timeout: 90_000 }, async (context) => {
+  const browser = await launchBrowser(context)
+  const { page, errors } = await openFixturePage(browser, 1024, 'dark')
+
+  await page.evaluate(() => window.showSearchOptimizationSettings(false))
+
+  await page.getByText('更新电脑端后可使用搜索优化。').waitFor()
+
+  assert.equal(await page.getByRole('button', { name: '开始优化' }).count(), 0)
+
+  assert.deepEqual(errors, [])
+})
+
 test(
-  '资料分段用公共模型和智能体面板，选择后保存并在重开时恢复',
-  { timeout: 90000 },
+  '知识库首页用 SVG 显示资料操作，搜索优化按模型设置启动',
+  { timeout: 90_000 },
   async (context) => {
     const browser = await launchBrowser(context)
-    const { page, errors } = await openFixturePage(browser, 1024, 'dark')
 
-    await page.evaluate(() => window.showSegmentationSettings())
+    for (const width of [1366, 360]) {
+      const { page, errors } = await openFixturePage(browser, width, 'dark')
+
+      await page.addStyleTag({
+        path: resolve(mobile, 'src/styles/liquid-glass.css'),
+      })
+
+      await page.evaluate(() => {
+        document.documentElement.classList.add('omni-effects', 'omni-effects-glass')
+
+        window.showSearchOptimizationSettings(true, 'overview')
+      })
+
+      const header = page.locator('.knowledge-page-header')
+      const create = header.getByRole('button', { name: '新建资料', exact: true })
+      const exportLibrary = header.getByRole('button', { name: '导出知识库' })
+      const importLibrary = header.getByRole('button', { name: '导入知识库' })
+      const optimize = header.getByRole('button', { name: '优化知识库搜索' })
+
+      for (const [button, icon, label] of [
+        [create, 'plus', ''],
+        [exportLibrary, 'backup-download', '导出'],
+        [importLibrary, 'backup-upload', '导入'],
+        [optimize, 'fast', ''],
+      ]) {
+        const svg = button.locator(`img[src$="/${icon}.svg"]`)
+        const loaded = await svg.evaluate(async (image) => {
+          await image.decode()
+
+          return image.naturalWidth > 0
+        })
+        const box = await button.boundingBox()
+
+        assert.equal(loaded, true)
+
+        assert.equal(await button.innerText(), label)
+
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width)
+      }
+
+      await header.screenshot({
+        path: resolve(tmpdir(), 'coder-knowledge-overview-actions-' + width + '.png'),
+      })
+
+      await create.click()
+
+      const createDialog = page.getByRole('dialog', { name: '新建资料' })
+
+      await createDialog.getByRole('button', { name: '取消新建' }).click()
+
+      await createDialog.waitFor({ state: 'hidden' })
+
+      await exportLibrary.click()
+
+      await page.getByText('正在导出…', { exact: true }).waitFor()
+
+      await page.evaluate(() => window.finishKnowledgeExport())
+
+      await page.getByText('已保存到电脑桌面 · 个人知识库.zip').waitFor()
+
+      const choosing = page.waitForEvent('filechooser')
+
+      await importLibrary.click()
+
+      await (await choosing).setFiles({
+        name: '个人知识库.zip',
+        mimeType: 'application/zip',
+        buffer: Buffer.from('fixture'),
+      })
+
+      const restoreDialog = page.getByRole('dialog', { name: '导入知识库' })
+
+      await restoreDialog.getByRole('button', { name: '取消' }).click()
+
+      await restoreDialog.waitFor({ state: 'hidden' })
+
+      const start = page.getByRole('button', { name: '开始优化' })
+      const picker = page.getByRole('dialog', { name: '搜索优化模型' })
+
+      await optimize.click()
+
+      await start.waitFor()
+
+      assert.equal(await start.isDisabled(), true)
+
+      assert.equal(await page.evaluate(() => window.searchOptimizationCalls), 0)
+
+      await page
+        .getByRole('button', { name: new RegExp('^搜索优化模型 · 未选择模型') })
+        .click()
+
+      await picker.getByRole('button', { name: '本地文本模型' }).click()
+
+      await picker.getByRole('button', { name: '关闭模型选择' }).click()
+
+      assert.equal(await start.isEnabled(), true)
+
+      assert.equal(await page.evaluate(() => window.searchOptimizationCalls), 0)
+
+      await page.evaluate(() => window.showKnowledgeOverview())
+
+      await optimize.click()
+
+      await page.getByText('正在统计待优化的资料…').waitFor()
+
+      assert.deepEqual(await page.evaluate(() => window.searchOptimizationRequest), {
+        modelId: 'api-11111111111111111111111111111111',
+        destination: '本机接入 · 本地文本模型',
+        confirmOnline: false,
+      })
+
+      await page.evaluate(() => window.showKnowledgeOverview())
+
+      await optimize.click()
+
+      await page.getByRole('button', { name: '停止优化', exact: true }).waitFor()
+
+      assert.equal(await page.evaluate(() => window.searchOptimizationCalls), 1)
+
+      assert.deepEqual(errors, [])
+
+      await page.close()
+    }
+  },
+)
+
+test(
+  '知识库设置统一搜索优化、模型选择和进度',
+  { timeout: 90_000 },
+  async (context) => {
+    const browser = await launchBrowser(context)
+    const { page, errors } = await openFixturePage(browser, 1366, 'dark')
+
+    await page.evaluate(() => window.showSearchOptimizationSettings())
 
     const trigger = page.getByRole('button', {
-      name: new RegExp('^分段模型和智能体 ·'),
+      name: new RegExp('^搜索优化模型 ·'),
     })
-    const picker = page.getByRole('dialog', { name: '分段模型和智能体' })
+    const picker = page.getByRole('dialog', { name: '搜索优化模型' })
+    const clear = page.getByRole('button', { name: '清除模型' })
+    const selectedTrigger = page.getByRole('button', {
+      name: '搜索优化模型 · 云端模型 · 日常',
+      exact: true,
+    })
+    const fill = page.getByRole('button', { name: '开始优化' })
+    const restore = page.getByRole('button', { name: '恢复原始分段和关键词' })
+
+    await trigger.waitFor()
+
+    await page
+      .getByText('按主题整理片段，为每段补充搜索词和常用问法。')
+      .waitFor()
+
+    assert.equal(await page.getByText('资料分段', { exact: true }).count(), 0)
+
+    assert.equal(await page.getByText('入库提词', { exact: true }).count(), 0)
+
+    assert.equal(await fill.isDisabled(), true)
+
+    assert.equal(await restore.isEnabled(), true)
+
+    assert.equal(
+      await page.evaluate(() => window.searchOptimizationSettings.indexTermsModelId),
+      undefined,
+    )
 
     await trigger.click()
 
-    await picker.getByRole('button', { name: '推理模型' }).click()
+    const local = picker
+      .getByRole('group', { name: '本地模型' })
+      .getByRole('button', { name: '本地文本模型' })
+    const configure = picker.getByRole('button', { name: '配置模型' })
+
+    await local.waitFor()
+
+    assert.equal(await picker.getAttribute('aria-modal'), 'true')
+
+    assert.equal(await configure.isVisible(), true)
+
+    assert.equal(
+      await local.getByText('本机接入', { exact: true }).isVisible(),
+      true,
+    )
+
+    assert.equal(await local.locator('img[src$="/local-model.svg"]').count(), 1)
+
+    const cloud = picker.getByRole('button', { name: '云端模型' })
+    const cli = picker.getByRole('button', { name: '推理模型' })
+
+    assert.equal(await cloud.isEnabled(), true)
+
+    assert.equal(await cli.isEnabled(), true)
+
+    await configure.click()
+
+    await picker.waitFor({ state: 'hidden' })
+
+    assert.equal(
+      await page.evaluate(() => window.knowledgeModelSettingsOpened),
+      true,
+    )
+
+    await trigger.click()
+
+    await cli.click()
 
     await page.waitForFunction(
-      () => window.segmentSettings.segmentEffort === 'high',
+      () => window.searchOptimizationSettings.indexTermsModelId === 'cli:codex2:reasoner',
+    )
+
+    assert.equal(
+      await page.evaluate(() => window.searchOptimizationSettings.indexTermsEffort),
+      'high',
     )
 
     const effort = picker.getByRole('slider', { name: '思考强度' }).first()
@@ -3599,28 +3869,225 @@ test(
 
     await page.keyboard.press('Home')
 
-    await page.waitForFunction(
-      () => window.segmentSettings.segmentEffort === 'low',
-    )
+    await page.waitForFunction(() => window.searchOptimizationSettings.indexTermsEffort === 'low')
 
     await picker.getByRole('button', { name: '日常', exact: true }).click()
 
     await page.waitForFunction(
-      () => window.segmentSettings.segmentAgentId === 'prompt-life',
+      () => window.searchOptimizationSettings.indexTermsAgentId === 'prompt-life',
     )
 
-    await page.evaluate(() => window.reopenSegmentationSettings())
+    await page.evaluate(() => window.reopenSearchOptimizationSettings())
 
-    await page
-      .getByRole('button', {
-        name: new RegExp('^分段模型和智能体 · 推理模型 ·.*日常'),
-      })
-      .waitFor()
+    await page.getByRole('button', {
+      name: '搜索优化模型 · 推理模型 · 低 · 日常',
+      exact: true,
+    }).click()
+
+    await cloud.click()
+
+    await selectedTrigger.waitFor()
+
+    await page.evaluate(() => window.reopenSearchOptimizationSettings())
+
+    await selectedTrigger.waitFor()
 
     assert.equal(
-      await page.evaluate(() => window.segmentSettings.segmentModelId),
-      'cli:codex2:reasoner',
+      await page.evaluate(() => window.searchOptimizationSettings.indexTermsModelId),
+      'api-22222222222222222222222222222222',
     )
+
+    assert.equal(await page.evaluate(() => window.searchOptimizationSettings.indexTermsEffort), '')
+
+    assert.equal(await page.evaluate(() => window.searchOptimizationCalls), 0)
+
+    const snapshotReads = await page.evaluate(() => window.knowledgeStatusCalls)
+    const daily = page.getByRole('switch', { name: '每天记录 Soul 进展' })
+    const progress = page.getByRole('progressbar', { name: '正在优化知识库搜索' })
+    const consent = page.getByRole('dialog', { name: '使用线上模型优化搜索' })
+    const stop = page.getByRole('button', { name: '停止优化', exact: true })
+    const stopDialog = page.getByRole('dialog', { name: '停止优化？' })
+
+    await page.evaluate(() => window.showKnowledgeOverview())
+
+    await page.getByRole('button', { name: '优化知识库搜索' }).click()
+
+    await consent.getByRole('button', { name: '取消' }).click()
+
+    assert.equal(await page.evaluate(() => window.searchOptimizationCalls), 0)
+
+    await page.evaluate(() => window.showKnowledgeOverview())
+
+    await page.getByRole('button', { name: '优化知识库搜索' }).click()
+
+    await consent.getByRole('button', { name: '发送并优化' }).click()
+
+    await page.getByText('正在统计待优化的资料…').waitFor()
+
+    assert.deepEqual(await page.evaluate(() => window.searchOptimizationRequest), {
+      modelId: 'api-22222222222222222222222222222222',
+      destination: '云端接入 · 云端模型',
+      confirmOnline: true,
+    })
+
+    await daily.click()
+
+    await page.evaluate(() => window.setSearchOptimization({
+      status: 'running', processed: 1, checked: 1, total: 4,
+    }))
+
+    await progress.waitFor()
+
+    assert.equal(await progress.getAttribute('aria-valuenow'), '25')
+
+    assert.equal(await daily.getAttribute('aria-checked'), 'true')
+
+    assert.equal(await fill.count(), 0)
+
+    assert.equal(await stop.isEnabled(), true)
+
+    await stop.click()
+
+    await stopDialog.getByText('已优化的资料会保留，下次开始时继续处理剩余资料。').waitFor()
+
+    await stopDialog.getByRole('button', { name: '继续优化' }).click()
+
+    await stopDialog.waitFor({ state: 'hidden' })
+
+    await progress.waitFor()
+
+    assert.equal(await page.evaluate(() => window.stopSearchOptimizationCalls), 0)
+
+    await stop.click()
+
+    await stopDialog.getByRole('button', { name: '停止优化', exact: true }).click()
+
+    await page.getByText('已停止优化。已优化的 1 份资料会保留', { exact: false }).waitFor()
+
+    assert.deepEqual(await page.evaluate(() => window.stopSearchOptimizationRequest), {
+      jobId: 'optimization-1',
+    })
+
+    await progress.waitFor({ state: 'hidden' })
+
+    assert.equal(await fill.isEnabled(), true)
+
+    assert.equal(await stop.count(), 0)
+
+    await fill.click()
+
+    await consent.getByRole('button', { name: '发送并优化' }).click()
+
+    await page.getByText('正在统计待优化的资料…').waitFor()
+
+    await page.evaluate(() =>
+      window.setSearchOptimization({
+        status: 'failed', processed: 1, checked: 4, total: 4, failed: 1,
+      }),
+    )
+
+    await page
+      .getByText('已优化 1 份资料，1 份失败。可以重试未完成的资料。')
+      .waitFor()
+
+    assert.equal(await fill.isEnabled(), true)
+
+    await fill.click()
+
+    await consent.getByRole('button', { name: '发送并优化' }).click()
+
+    await page.getByText('正在统计待优化的资料…').waitFor()
+
+    await page.evaluate(() => window.setSearchOptimization({
+      status: 'completed', processed: 1, checked: 1, total: 1,
+    }))
+
+    const complete = page.getByRole('dialog', { name: '优化完成', exact: true })
+
+    await complete.getByText('已优化 1 份资料。', { exact: true }).waitFor()
+
+    await complete.getByRole('button', { name: '知道了' }).click()
+
+    await complete.waitFor({ state: 'hidden' })
+
+    assert.equal(await page.evaluate(() => window.knowledgeStatusCalls), snapshotReads)
+
+    assert.ok(await page.evaluate(() => window.searchOptimizationProgressReads >= 2))
+
+    await fill.click()
+
+    await consent.getByRole('button', { name: '发送并优化' }).click()
+
+    await page.getByText('正在统计待优化的资料…').waitFor()
+
+    await page.evaluate(() => window.setSearchOptimization({
+      status: 'completed', processed: 0, checked: 0, total: 0,
+    }))
+
+    const empty = page.getByRole('dialog', { name: '无需优化', exact: true })
+
+    await empty.getByText('当前资料已完成搜索优化。').waitFor()
+
+    await empty.getByRole('button', { name: '知道了' }).click()
+
+    await empty.waitFor({ state: 'hidden' })
+
+    assert.equal(await page.evaluate(() => window.searchOptimizationCalls), 4)
+
+    await page.evaluate(() => window.reopenSearchOptimizationSettings())
+
+    await page
+      .getByRole('status')
+      .filter({ hasText: '当前资料已完成搜索优化。' })
+      .waitFor()
+
+    assert.equal(await empty.count(), 0)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+
+    await selectedTrigger.click()
+
+    await local.waitFor()
+
+    const bounds = await picker.boundingBox()
+
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390)
+
+    assert.equal(await picker.getByRole('slider', { name: '思考强度' }).count(), 0)
+
+    await picker.getByRole('button', { name: '关闭模型选择' }).click()
+
+    await clear.click()
+
+    await page
+      .getByRole('button', { name: '搜索优化模型 · 未选择模型 · 日常' })
+      .waitFor()
+
+    assert.equal(await fill.isDisabled(), true)
+
+    assert.equal(
+      await page.evaluate(() => window.searchOptimizationSettings.indexTermsModelId),
+      '',
+    )
+
+    await restore.click()
+
+    await page.getByText('正在统计待恢复的资料…').waitFor()
+
+    assert.equal(await restore.isDisabled(), true)
+
+    assert.equal(await stop.count(), 0)
+
+    await page.evaluate(() => window.setSearchOptimization({
+      operation: 'restore', status: 'completed', processed: 2, checked: 2, total: 2,
+    }))
+    const restored = page.getByRole('dialog', { name: '恢复完成' })
+
+    await restored.getByText('已恢复 2 份资料。').waitFor()
+
+    await restored.getByRole('button', { name: '知道了' }).click()
+
+    assert.equal(await page.evaluate(() => window.searchOptimizationCalls), 4)
 
     assert.deepEqual(errors, [])
   },
@@ -3755,7 +4222,7 @@ test(
       )
     }
 
-    for (const width of [1024, 360]) {
+    for (const width of [1366, 1024, 360]) {
       const { page, errors } = await openFixturePage(browser, width, 'dark')
 
       await page.addStyleTag({
@@ -3772,7 +4239,7 @@ test(
           'omni-effects-crystal',
           crystal,
         )
-      }, width === 1024)
+      }, width >= 1024)
 
       await page.evaluate(() => window.showSourceLibrary())
 
@@ -3782,7 +4249,7 @@ test(
         .getByRole('button', { name: '新建资料', exact: true })
         .waitFor()
       const heights = await toolbar
-        .locator('.knowledge-search, .select-trigger, .knowledge-primary')
+        .locator('.knowledge-search, .select-trigger, .knowledge-icon-action')
         .evaluateAll((elements) =>
           elements.map((element) => element.getBoundingClientRect().height),
         )
@@ -3887,6 +4354,11 @@ test(
 
       assert.ok(menuBounds.y + menuBounds.height <= categoryPosition.y)
 
+      assert.ok(
+        Math.abs(menuBounds.x - categoryPosition.x) < 1,
+        '分类菜单左边与触发按钮对齐',
+      )
+
       assert.equal(
         await categoryMenu.evaluate((element) => {
           const box = element.getBoundingClientRect()
@@ -3903,6 +4375,17 @@ test(
       await page.screenshot({
         path: resolve(tmpdir(), 'coder-source-category-' + width + '.png'),
       })
+
+      await page.keyboard.press('Escape')
+
+      await categoryMenu.waitFor({ state: 'hidden' })
+
+      assert.equal(
+        await categoryPicker.evaluate((button) => button === document.activeElement),
+        true,
+      )
+
+      await categoryPicker.click()
 
       await categoryMenu
         .getByRole('option', { name: '其他', exact: true })
@@ -4251,7 +4734,12 @@ test(
 
       await detail.getByRole('button', { name: '预览', exact: true }).click()
 
-      assert.equal(await body.getAttribute('contenteditable'), 'false')
+      await body.waitFor({ state: 'hidden' })
+
+      await detail
+        .locator('.rich-text-preview-body')
+        .getByText('失败后保留的正文', { exact: true })
+        .waitFor()
 
       await detail
         .getByRole('button', { name: '继续编辑', exact: true })
@@ -5541,6 +6029,7 @@ test(
 
       const palette = page.getByRole('group', { name: '主题颜色' })
       const blue = palette.getByRole('button', { name: '默认蓝' })
+      const red = palette.getByRole('button', { name: '柔和红' })
       const slate = palette.getByRole('button', { name: '雾蓝灰' })
       const options = palette.getByRole('button')
 
@@ -5552,7 +6041,7 @@ test(
         '紫色',
         '琥珀',
         '珊瑚橙',
-        '玫瑰粉',
+        '柔和红',
         '橄榄绿',
         '雾蓝灰',
       ])
@@ -5598,6 +6087,12 @@ test(
       }
 
       assert.equal(await blue.getAttribute('aria-pressed'), 'true')
+
+      await red.press('Space')
+
+      await red.locator('.theme-color-check').waitFor()
+
+      assert.equal(await red.getAttribute('aria-pressed'), 'true')
 
       await slate.press('Space')
 

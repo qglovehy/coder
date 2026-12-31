@@ -21,11 +21,20 @@ export interface RagDocument<
   chunkPlan?: RagChunkPlan
 }
 
+export interface RagSearchPassage {
+  text: string
+  terms?: readonly string[]
+}
+
 /** Original storage and scope supplied by an adapter. RAG owns the derived index. */
 export interface RagSource<Kind extends string = string> {
   directory: () => string
   documents: () => AsyncIterable<RagDocument<Kind>>
   original?: (reference: RagReference<Kind>) => RagDocument<Kind> | undefined
+  ignoreChunkPlan?: () => boolean
+  searchTerms?: () =>
+    | ((document: RagDocument<Kind>) => Promise<readonly string[] | undefined>)
+    | undefined
   relatedKinds?: Partial<Record<Kind, readonly Kind[]>>
   available?: () => boolean
 }

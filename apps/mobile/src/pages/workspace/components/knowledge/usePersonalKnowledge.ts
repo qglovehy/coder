@@ -1,15 +1,24 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { transport } from '@/services/transport'
 import type {
+  KnowledgeIndexTermsBackfill,
   KnowledgeModel,
   KnowledgeSnapshot,
 } from '@coder/protocol/personalKnowledge'
 
 /** Maintain page data and refresh background jobs without overlapping requests.
  * @param connected Whether the current computer has been authenticated.
+ * @param context The current device and account scope.
+ * @param pollLibraryJobs Whether other background jobs are visible on this page.
  */
-export function usePersonalKnowledge(connected: () => boolean) {
+export function usePersonalKnowledge(
+  connected: () => boolean,
+  context: () => string,
+  pollLibraryJobs: () => boolean,
+) {
   const snapshot = ref<KnowledgeSnapshot>()
+  const searchOptimization = ref<KnowledgeIndexTermsBackfill>()
+  const optimizationProgressUnavailable = ref(false)
   const busy = ref(false)
   const error = ref('')
   const catalog = ref<KnowledgeModel[]>()
@@ -24,6 +33,19 @@ export function usePersonalKnowledge(connected: () => boolean) {
   let alive = true
   let modelRevision = 0
   let modelRefreshAgain = false
+  let backfillRevision = 0
+  let readingBackfill = false
+
+  /** Apply the latest job state without replacing library data.
+   * @param job The latest reported job, if one exists.
+   */
+  function setSearchOptimization(job?: KnowledgeIndexTermsBackfill) {
+    backfillRevision++
+
+    searchOptimization.value = job
+
+    optimizationProgressUnavailable.value = false
+  }
 
   /** Fetch the current library metadata. */
   async function refresh() {
@@ -31,11 +53,50 @@ export function usePersonalKnowledge(connected: () => boolean) {
       return
     }
 
+    const device = context()
+    const ticket = backfillRevision
     const result =
       await transport.request<KnowledgeSnapshot>('knowledge.status')
 
-    if (alive && connected()) {
+    if (alive && connected() && device === context()) {
       snapshot.value = result
+
+      if (ticket === backfillRevision) {
+        setSearchOptimization(result.searchOptimization)
+      }
+    }
+  }
+
+  /** Read backfill progress without changing page data or blocking its controls. */
+  async function refreshSearchOptimization() {
+    const current = searchOptimization.value
+
+    if (
+      current?.status !== 'running' ||
+      readingBackfill ||
+      busy.value ||
+      !connected()
+    ) {
+      return
+    }
+
+    readingBackfill = true
+    const ticket = backfillRevision
+
+    try {
+      const job = await transport.request<KnowledgeIndexTermsBackfill | null>(
+        'knowledge.searchOptimizationStatus',
+      )
+
+      if (alive && connected() && ticket === backfillRevision) {
+        setSearchOptimization(job ?? { ...current, status: 'cancelled' })
+      }
+    } catch {
+      if (alive && connected() && ticket === backfillRevision) {
+        optimizationProgressUnavailable.value = true
+      }
+    } finally {
+      readingBackfill = false
     }
   }
 
@@ -101,6 +162,8 @@ export function usePersonalKnowledge(connected: () => boolean) {
       if (value) {
         void perform(refresh)
       } else {
+        backfillRevision++
+
         modelRevision++
 
         modelRefreshAgain = false
@@ -111,13 +174,18 @@ export function usePersonalKnowledge(connected: () => boolean) {
     { immediate: true },
   )
 
+  watch(context, () => setSearchOptimization(), { flush: 'sync' })
+
   const timer = setInterval(() => {
     if (
-      snapshot.value?.analysis?.status === 'running' ||
-      snapshot.value?.chatFolderAnalysis?.status === 'running' ||
-      snapshot.value?.profileChat?.running
+      pollLibraryJobs() &&
+      (snapshot.value?.analysis?.status === 'running' ||
+        snapshot.value?.chatFolderAnalysis?.status === 'running' ||
+        snapshot.value?.profileChat?.running)
     ) {
       void perform(refresh)
+    } else {
+      void refreshSearchOptimization()
     }
   }, 1800)
 
@@ -150,6 +218,9 @@ export function usePersonalKnowledge(connected: () => boolean) {
 
   return {
     snapshot,
+    searchOptimization,
+    optimizationProgressUnavailable,
+    setSearchOptimization,
     busy,
     error,
     refresh,

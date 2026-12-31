@@ -71,6 +71,7 @@ interface DockProps {
   canConfigure: boolean
   runningCount: number
   allProgressCompleted: boolean
+  hasFailedProgress?: boolean
   progressOpen: boolean
   historyOpen: boolean
   featuresOpen: boolean
@@ -124,6 +125,10 @@ const panel = defineModel<OmniDockPanel | null>({ required: true })
 const progressDescription = computed(() => {
   if (props.runningCount > 0) {
     return props.runningCount + ' 个任务运行中'
+  }
+
+  if (props.hasFailedProgress) {
+    return '有失败的会话待查看'
   }
 
   return props.allProgressCompleted ? '有已完成的会话待查看' : undefined
@@ -849,8 +854,12 @@ watch(
             {{ runningCount > 99 ? '99+' : runningCount }}
           </text>
           <view
-            v-else-if="action.id === 'progress' && allProgressCompleted"
+            v-else-if="
+              action.id === 'progress' &&
+              (hasFailedProgress || allProgressCompleted)
+            "
             class="omni-progress-dot"
+            :class="{ 'is-failed': hasFailedProgress }"
             aria-hidden="true"
           />
           <ContextUsageIcon
@@ -1093,7 +1102,11 @@ watch(
           >
             {{ runningCount > 99 ? '99+' : runningCount }}
           </text>
-          <view v-else class="omni-progress-dot" />
+          <view
+            v-else
+            class="omni-progress-dot"
+            :class="{ 'is-failed': hasFailedProgress }"
+          />
         </view>
         <AppIcon
           v-if="action.controls && action.pressed"

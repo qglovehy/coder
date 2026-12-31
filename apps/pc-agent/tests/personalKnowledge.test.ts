@@ -16,6 +16,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import {
   knowledgeChatFolderMaxBytes,
+  type KnowledgeIndexTermsBackfill,
   type KnowledgeNoteImage,
   type KnowledgeSnapshot,
   type KnowledgeSource,
@@ -100,6 +101,336 @@ test(
     )
 
     assert.doesNotMatch(contextual ?? '', new RegExp('付款流程', 'u'))
+  },
+)
+
+test(
+  'manual search optimization groups originals and indexes per-group search phrases',
+  { timeout: 10_000 },
+  async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), 'coder-knowledge-optimize-'))
+    const embedding = new KnowledgeEmbedding(join(directory, 'model'))
+
+    t.mock.getter(embedding, 'revision', () => 'fixture-e5')
+
+    t.mock.method(embedding, 'embed', async (values: string[]) =>
+      values.map((value) =>
+        value.includes('离线续传')
+          ? Float32Array.of(0, 1)
+          : Float32Array.of(1, 0),
+      ),
+    )
+    const calls: string[] = []
+    let invalid = true
+    let blockThirdRequest = false
+    let pendingSignal: AbortSignal | undefined
+    const models = {
+      list: () => [model],
+      destination: () => ({ label: '线上测试模型', local: false }),
+      /** Simulate grouped terms, an invalid batch and a cancellable request.
+       * @param _id Selected fixture model.
+       * @param _instruction Search optimization instructions.
+       * @param input The original paragraphs in this batch.
+       * @param _effort Configured reasoning effort.
+       * @param signal Cancels the pending request.
+       */
+      async complete(
+        _id: string,
+        _instruction: string,
+        input: string,
+        _effort?: string,
+        signal?: AbortSignal,
+      ) {
+        const { title, paragraphs } = JSON.parse(input)
+
+        calls.push(title)
+
+        if (blockThirdRequest && calls.length === 3) {
+          pendingSignal = signal
+
+          await delay(60_000, undefined, {
+            signal: signal && AbortSignal.any([signal, t.signal]),
+          })
+        }
+
+        return JSON.stringify({
+          groups:
+            title === '传输手册'
+              ? [
+                  { end: 2, terms: ['离线续传'] },
+                  { end: paragraphs.length, terms: ['报表导出'] },
+                ]
+              : [
+                  {
+                    end:
+                      invalid && paragraphs.length === 1
+                        ? 0
+                        : paragraphs.length,
+                    terms: [],
+                  },
+                ],
+        })
+      },
+    }
+    /** Open the same fixture library and its persisted index. */
+    function openLibrary() {
+      return new PersonalKnowledge(
+        models,
+        directory,
+        undefined,
+        undefined,
+        undefined,
+        embedding,
+      )
+    }
+    let library = openLibrary()
+
+    t.after(() => {
+      library.close()
+
+      rmSync(directory, { recursive: true, force: true })
+    })
+    /** Wait for the background index to finish writing. */
+    async function waitForIndex() {
+      while (library.busy) {
+        await delay(10, undefined, { signal: t.signal })
+      }
+    }
+    /** Read the progress fields independently of the generated job identifier. */
+    function progress() {
+      const state = {
+        ...(library.handle(
+          'knowledge.searchOptimizationStatus',
+          {},
+        ) as KnowledgeIndexTermsBackfill),
+      }
+
+      delete state.jobId
+
+      return state
+    }
+
+    library.handle('knowledge.configureSegment', { segmentModelId: model.id })
+    const note = library.handle('knowledge.createNote', {
+      title: '传输手册',
+      category: 'knowledge',
+      markdown:
+        '断开连接时记住进度。\n\n再连接后从记录处继续。\n\n导出报表前选择列。',
+    }) as { id: string }
+
+    library.handle('knowledge.import', {
+      title: '退款规则',
+      type: 'document',
+      date: '2026-12-01',
+      daily: false,
+      text: [
+        '退款前核对订单。',
+        '记录原付款金额。',
+        '核对退款原因。',
+        '由负责人审批。',
+        '审批后通知客户。',
+      ].join('\n\n'),
+    })
+
+    await waitForIndex()
+    const original = library.handle('knowledge.document', note)
+
+    assert.deepEqual(calls, [])
+
+    assert.equal(
+      await library.conversationContext('离线续传', 'all'),
+      undefined,
+    )
+
+    assert.throws(
+      () => library.handle('knowledge.optimizeSearch', { modelId: model.id }),
+      new RegExp('请确认线上模型', 'u'),
+    )
+
+    assert.deepEqual(calls, [])
+
+    const request = {
+      modelId: model.id,
+      destination: '线上测试模型',
+      confirmOnline: true,
+    }
+
+    library.handle('knowledge.optimizeSearch', request)
+
+    await waitForIndex()
+
+    assert.deepEqual(new Set(calls), new Set(['传输手册', '退款规则']))
+
+    assert.deepEqual(progress(), {
+      status: 'failed',
+      checked: 2,
+      processed: 1,
+      total: 2,
+      failed: 1,
+    })
+    const found = await library.conversationContext('离线续传', 'all')
+
+    assert.match(
+      found ?? '',
+      new RegExp('断开连接时记住进度。.*再连接后从记录处继续。', 's'),
+    )
+
+    assert.doesNotMatch(found ?? '', new RegExp('导出报表前选择列。'))
+
+    assert.match(
+      (await library.conversationContext('退款规则', 'all')) ?? '',
+      new RegExp('退款前核对订单。'),
+    )
+
+    assert.deepEqual(library.handle('knowledge.document', note), original)
+
+    invalid = false
+
+    calls.length = 0
+
+    library.handle('knowledge.optimizeSearch', request)
+
+    await waitForIndex()
+
+    assert.deepEqual(calls, ['退款规则', '退款规则'])
+
+    assert.deepEqual(progress(), {
+      status: 'completed',
+      checked: 1,
+      processed: 1,
+      total: 1,
+    })
+
+    library.close()
+
+    library = openLibrary()
+
+    library.start()
+
+    await waitForIndex()
+
+    assert.match(
+      (await library.conversationContext('离线续传', 'all')) ?? '',
+      new RegExp('再连接后从记录处继续。'),
+    )
+
+    library.handle('knowledge.optimizeSearch', request)
+
+    await waitForIndex()
+
+    assert.deepEqual(calls, ['退款规则', '退款规则'])
+
+    assert.deepEqual(progress(), {
+      status: 'completed',
+      checked: 0,
+      processed: 0,
+      total: 0,
+    })
+
+    library.handle('knowledge.configureIndexTerms', { modelId: '' })
+
+    library.handle('knowledge.restoreSearch', {})
+
+    await waitForIndex()
+
+    assert.deepEqual(library.handle('knowledge.searchOptimizationStatus', {}), {
+      operation: 'restore',
+      status: 'completed',
+      checked: 2,
+      processed: 2,
+      total: 2,
+    })
+
+    assert.deepEqual(calls, ['退款规则', '退款规则'])
+
+    assert.equal(
+      await library.conversationContext('离线续传', 'all'),
+      undefined,
+    )
+
+    assert.match(
+      (await library.conversationContext('断开连接', 'all')) ?? '',
+      new RegExp('断开连接时记住进度。'),
+    )
+
+    assert.deepEqual(library.handle('knowledge.document', note), original)
+
+    library.handle('knowledge.restoreSearch', {})
+
+    await waitForIndex()
+
+    assert.deepEqual(library.handle('knowledge.searchOptimizationStatus', {}), {
+      operation: 'restore',
+      status: 'completed',
+      checked: 0,
+      processed: 0,
+      total: 0,
+    })
+
+    calls.length = 0
+
+    library.handle('knowledge.configureIndexTerms', { modelId: model.id })
+
+    blockThirdRequest = true
+    const running = library.handle(
+      'knowledge.optimizeSearch',
+      request,
+    ) as KnowledgeIndexTermsBackfill
+
+    assert.ok(running.jobId)
+
+    while (!pendingSignal) {
+      await delay(10, undefined, { signal: t.signal })
+    }
+
+    assert.equal(progress().processed, 1)
+
+    library.handle('knowledge.stopSearchOptimization', { jobId: 'stale' })
+
+    assert.equal(progress().status, 'running')
+
+    assert.equal(pendingSignal.aborted, false)
+
+    library.handle('knowledge.stopSearchOptimization', { jobId: running.jobId })
+
+    assert.equal(pendingSignal.aborted, true)
+
+    await waitForIndex()
+
+    assert.deepEqual(progress(), {
+      status: 'cancelled',
+      checked: 1,
+      processed: 1,
+      total: 2,
+    })
+
+    assert.equal(calls.length, 3)
+
+    const pendingTitle = calls[2]
+
+    calls.length = 0
+
+    blockThirdRequest = false
+
+    library.handle('knowledge.optimizeSearch', request)
+
+    library.handle('knowledge.stopSearchOptimization', { jobId: running.jobId })
+
+    await waitForIndex()
+
+    assert.deepEqual(new Set(calls), new Set([pendingTitle]))
+
+    assert.deepEqual(progress(), {
+      status: 'completed',
+      checked: 1,
+      processed: 1,
+      total: 1,
+    })
+
+    assert.match(
+      (await library.conversationContext('离线续传', 'all')) ?? '',
+      new RegExp('再连接后从记录处继续。'),
+    )
   },
 )
 
@@ -510,6 +841,8 @@ test('edits source text and metadata in place without losing the source ID', (t)
   }) as KnowledgeSnapshot
 
   assert.equal(snapshot.sourceCategoryEditing, true)
+
+  assert.equal(snapshot.indexTermsExtraction, true)
 
   assert.equal(snapshot.sources[0].id, id)
 
@@ -1324,6 +1657,9 @@ test('资料分段保存公共选择，重开资料库后使用对应模型、�
     segmentModelId: model.id,
     segmentEffort: 'high',
     segmentAgentId: 'research',
+    indexTermsModelId: model.id,
+    indexTermsEffort: 'high',
+    indexTermsAgentId: 'research',
   })
 
   const { id } = library.handle('knowledge.createNote', {

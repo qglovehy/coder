@@ -1,15 +1,16 @@
 import type { RagCandidate } from './RagRepository.js'
-import { ragPassageKey, ragWords } from './RagText.js'
+import { ragPassageKey, ragQueryTerms, ragWords } from './RagText.js'
 import type { RagDocument } from './RagSource.js'
 
 export const ragCandidateLimit = 24
+const semanticOnlyDistance = 0.13
 const strongSemanticDistance = 0.15
 const relatedSemanticDistance = 0.18
+const searchTermDistance = 0.21
 const minimumContextGain = 0.03
-const stopWords = new Set(
-  '请 帮 我 你 他 她 它 它们 这 这个 这些 那 那个 那些 上面 上述 前面 了 吗 呢 的 和 与 有 后 介绍 说明 总结 一下 如何 怎么 什么 哪些 the a an it they them this that those what how why when where can do does did is are'.split(
-    ' ',
-  ),
+const conversationLabel = new RegExp(
+  '^(?:#{1,6}\\s*)?(?:提问|回答|问题|答复|question|answer)\\s*[:：]?$',
+  'iu',
 )
 const chineseFollowUp = new RegExp(
   '^(?:那(?:么)?[，,\\s]*)?(?:它们?|这(?:个|些|两种|一步|种|项|条|里|份|段|套|部分|样做)|那(?:个|些|两种|项|条|一步)|上述|上一(?:轮|条|个|步)|上面|前面(?:提到|说的)|(?:失败|成功|执行|完成|出错)(?:后|了)|(?:接下来|然后|还有)(?:呢|怎么|如何|要|该)|继续(?:呢|说|展开|讲|解释|举例|补充))',
@@ -34,6 +35,7 @@ type FusedPassage<Kind extends string> = {
 type RankedPassage<Kind extends string> = FusedPassage<Kind> & {
   words: Set<string>
   bodyWords: Set<string>
+  searchWords: Set<string>
 }
 
 /** Recognize questions whose subject can come from the preceding turn.
@@ -66,7 +68,7 @@ export function ragFollowUp(
       topic &&
       !topic.startsWith('/') &&
       !isFollowUp(topic) &&
-      terms(topic).size
+      ragQueryTerms(topic).size
     ) {
       return { query: question.trim().slice(0, 959) + '\n' + topic, topic }
     }
@@ -86,13 +88,6 @@ export function readRagHistory(value: unknown) {
     .filter((message): message is string => typeof message === 'string')
     .map((message) => message.trim().slice(0, 240))
     .filter(Boolean)
-}
-
-/** Use the index tokenizer and remove words common to many requests.
- * @param text Query or candidate passage.
- */
-function terms(text: string) {
-  return new Set(ragWords(text).filter((word) => !stopWords.has(word)))
 }
 
 /** Find identifiers such as paths, filenames, HTTP status labels and E5.
@@ -175,30 +170,54 @@ export function rerankPassages<Kind extends string>(
     })
   }
 
-  const requested = terms(question.slice(0, 1200))
+  const requested = ragQueryTerms(question.slice(0, 1200))
   const exact = identifiers(question.slice(0, 1200))
-  const contextTerms = terms(supplemental?.topic ?? '')
+  const contextTerms = ragQueryTerms(supplemental?.topic ?? '')
   const topic = new Set(contextTerms)
 
   for (const word of requested) {
     topic.delete(word)
   }
+  const indexedTerms = [...new Set([...requested, ...topic])].map(
+    (term) => [term, ' ' + ragWords(term).join(' ') + ' '] as const,
+  )
 
   const ranked: RankedPassage<Kind>[] = [...fused.values()]
     .sort((a, b) => b.score - a.score)
     .slice(0, ragCandidateLimit)
+    .filter(({ passage }) => !conversationLabel.test(passage.text.trim()))
     .map((candidate) => {
       const { passage, score } = candidate
       const text = passage.title + '\n' + passage.text
-      const words = terms(text)
+      const bodyWords = ragQueryTerms(passage.text)
+      const words = new Set([...ragQueryTerms(passage.title), ...bodyWords])
+      const indexed = ' ' + passage.indexedWords + ' '
+      const searchTerms = ' ' + (passage.searchTerms ?? '') + ' '
+      const searchWords = new Set<string>()
+
+      for (const [term, phrase] of indexedTerms) {
+        if (indexed.includes(phrase)) {
+          words.add(term)
+        }
+
+        if (searchTerms.includes(phrase)) {
+          searchWords.add(term)
+        }
+      }
+      const distance = contextTerms.size
+        ? (candidate.contextDistance ?? Infinity)
+        : (candidate.primaryDistance ?? Infinity)
 
       return {
         ...candidate,
         words,
-        bodyWords: terms(passage.text),
+        bodyWords,
+        searchWords,
         score:
           score +
-          (2 * shared(requested, words)) / Math.max(1, requested.size) +
+          (shared(requested, words) + shared(requested, bodyWords)) /
+            Math.max(1, requested.size) +
+          12 * Math.max(0, relatedSemanticDistance - distance) +
           (2 * shared(exact, identifiers(text))) / Math.max(1, exact.size),
       }
     })
@@ -265,41 +284,75 @@ export function rerankPassages<Kind extends string>(
     Math.max(2, Math.ceil(subject.size / 2)),
   )
 
-  const strong: RagCandidate<Kind>[] = []
-  const related: RagCandidate<Kind>[] = []
+  const strong: RankedPassage<Kind>[] = []
+  const searchTermMatches: RankedPassage<Kind>[] = []
+  const related: RankedPassage<Kind>[] = []
 
-  for (const { passage, primaryDistance, contextDistance } of selected) {
+  for (const candidate of selected) {
+    const {
+      passage,
+      primaryDistance,
+      contextDistance,
+      words,
+      bodyWords,
+      searchWords,
+    } = candidate
+
     if (identifierPhrases.length) {
       const indexed = ' ' + passage.indexedWords + ' '
 
       if (
         identifierPhrases.some((phrase) => indexed.includes(' ' + phrase + ' '))
       ) {
-        strong.push(passage)
+        strong.push(candidate)
       }
 
       continue
     }
 
-    const matches = shared(subject, new Set(passage.indexedWords.split(' ')))
+    const matches = shared(subject, words)
     const primary = primaryDistance ?? Infinity
     const distance = contextual ? (contextDistance ?? Infinity) : primary
     // With no topic words in a follow-up result, expanding the query must make it more relevant.
     const contextGain =
       contextual && matches === 0 ? primary - distance : Infinity
 
+    const strongDistance =
+      contextual || shared(subject, bodyWords) > 0
+        ? strongSemanticDistance
+        : semanticOnlyDistance
+
     if (
       (matches > 0 && matches >= minimumTermMatches) ||
-      (distance <= strongSemanticDistance && contextGain > 0)
+      (subject.size > 0 && distance <= strongDistance && contextGain > 0)
     ) {
-      strong.push(passage)
+      strong.push(candidate)
+    } else if (
+      !contextual &&
+      shared(subject, searchWords) > 0 &&
+      distance <= searchTermDistance
+    ) {
+      searchTermMatches.push(candidate)
     } else if (
       distance <= relatedSemanticDistance &&
       contextGain >= minimumContextGain
     ) {
-      related.push(passage)
+      related.push(candidate)
     }
   }
 
-  return [...strong, ...related]
+  // Looser semantic matches can supplement a passage that already supports the query.
+  const supplementalMatches = strong.length
+    ? related.filter(
+        ({ bodyWords }) =>
+          contextual ||
+          strong.some(
+            (match) => similarity(bodyWords, match.bodyWords) >= 0.35,
+          ),
+      )
+    : []
+
+  return [...strong, ...searchTermMatches, ...supplementalMatches].map(
+    ({ passage }) => passage,
+  )
 }

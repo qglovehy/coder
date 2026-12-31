@@ -10,7 +10,7 @@ export const THEME_COLOR_OPTIONS = [
   { value: 'violet', label: '紫色' },
   { value: 'amber', label: '琥珀' },
   { value: 'coral', label: '珊瑚橙' },
-  { value: 'rose', label: '玫瑰粉' },
+  { value: 'rose', label: '柔和红' },
   { value: 'olive', label: '橄榄绿' },
   { value: 'slate', label: '雾蓝灰' },
 ] as const

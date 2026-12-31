@@ -158,6 +158,355 @@ test('duplicate imports and repeated passages cannot fill all retrieval slots', 
   }
 })
 
+test('historical search terms resume without regenerating successful originals', async (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'coder-rag-search-terms-'))
+  const calls: string[] = []
+  let enabled = false
+  let offline = true
+  let notifyWaiting!: () => void
+  const waiting = new Promise<void>((resolve) => {
+    notifyWaiting = resolve
+  })
+  let releaseExtraction!: () => void
+  const release = new Promise<void>((resolve) => {
+    releaseExtraction = resolve
+  })
+  const index = new RagIndex(
+    {
+      directory: () => directory,
+      async *documents() {
+        for (const id of ['one', 'two', 'three']) {
+          yield {
+            id,
+            kind: 'note',
+            date: '2026-12-31',
+            title: '积雪观察',
+            category: 'notes',
+            text: id + ' 低温下冰晶逐步积累。',
+          }
+        }
+      },
+      searchTerms: () =>
+        enabled
+          ? async ({ id }) => {
+              calls.push(id)
+
+              if (id === 'two' && offline) {
+                notifyWaiting()
+
+                await release
+
+                return
+              }
+
+              return id !== 'two' ? ['降雪记录'] : []
+            }
+          : undefined,
+    },
+    {
+      revision: 'test',
+      embed: async (values) => values.map(() => Float32Array.of(1, 0)),
+    },
+  )
+
+  context.after(async () => {
+    releaseExtraction()
+
+    await index.close()
+
+    unlinkSync(join(directory, 'index.sqlite'))
+
+    rmdirSync(directory)
+  })
+
+  await index.refresh()
+
+  enabled = true
+
+  await index.refresh()
+
+  assert.deepEqual(calls, [])
+
+  index.startSearchTermsBackfill()
+
+  await waiting
+
+  assert.deepEqual(index.searchTermsBackfill, {
+    status: 'running',
+    processed: 1,
+    checked: 1,
+    total: 3,
+  })
+
+  releaseExtraction()
+
+  await index.refresh()
+
+  assert.deepEqual(index.searchTermsBackfill, {
+    status: 'failed',
+    processed: 2,
+    checked: 3,
+    failed: 1,
+    total: 3,
+  })
+
+  assert.deepEqual(calls, ['one', 'two', 'three'])
+
+  offline = false
+
+  index.startSearchTermsBackfill()
+
+  await index.refresh()
+
+  assert.deepEqual(index.searchTermsBackfill, {
+    status: 'completed',
+    processed: 0,
+    checked: 1,
+    total: 1,
+  })
+
+  assert.deepEqual(calls, ['one', 'two', 'three', 'two'])
+
+  index.startSearchTermsBackfill()
+
+  await index.refresh()
+
+  assert.deepEqual(index.searchTermsBackfill, {
+    status: 'completed',
+    processed: 0,
+    checked: 0,
+    total: 0,
+  })
+
+  assert.deepEqual(calls, ['one', 'two', 'three', 'two'])
+})
+
+test('new and edited notes get search terms only on request', async (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'coder-rag-manual-terms-'))
+  const calls: string[] = []
+  let body = 'Deployment instructions'
+  const index = new RagIndex(
+    {
+      directory: () => directory,
+      async *documents() {
+        yield {
+          id: 'one',
+          kind: 'note',
+          date: '',
+          title: 'Deployment',
+          category: 'notes',
+          text: body,
+        }
+      },
+      searchTerms: () => async ({ text }) => {
+        calls.push(text)
+
+        return ['release checklist']
+      },
+    },
+    {
+      revision: 'test',
+      embed: async (values) =>
+        values.map((value) =>
+          value === 'query: release checklist'
+            ? Float32Array.of(0.8, 0.6)
+            : Float32Array.of(1, 0),
+        ),
+    },
+  )
+
+  context.after(async () => {
+    await index.close()
+
+    unlinkSync(join(directory, 'index.sqlite'))
+
+    rmdirSync(directory)
+  })
+
+  await index.refresh()
+
+  assert.deepEqual(calls, [])
+
+  assert.deepEqual(await index.retrieve('release checklist'), [])
+
+  body = 'Updated deployment instructions'
+
+  index.invalidate({ id: 'one', kind: 'note' })
+
+  await index.refresh()
+
+  assert.deepEqual(calls, [])
+
+  assert.equal((await index.retrieve(body))?.[0]?.excerpt, body)
+
+  index.startSearchTermsBackfill()
+
+  await index.refresh()
+
+  assert.deepEqual(calls, [body])
+
+  assert.equal((await index.retrieve('release checklist'))?.[0]?.excerpt, body)
+
+  const previous = body
+
+  body = 'Revised deployment instructions'
+
+  index.invalidate({ id: 'one', kind: 'note' })
+
+  await index.refresh()
+
+  assert.deepEqual(calls, [previous])
+
+  assert.deepEqual(await index.retrieve('release checklist'), [])
+
+  index.startSearchTermsBackfill()
+
+  await index.refresh()
+
+  assert.deepEqual(calls, [previous, body])
+})
+
+test('restoring search uses default segments even for notes with legacy grouping', async (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'coder-rag-restore-'))
+  const content = 'Alpha describes deployment.\n\nBeta describes rollback.'
+  let ignoreChunkPlan = false
+  const index = new RagIndex(
+    {
+      directory: () => directory,
+      ignoreChunkPlan: () => ignoreChunkPlan,
+      /** Expose an original with a previously saved model grouping. */
+      async *documents() {
+        yield {
+          id: 'one',
+          kind: 'note',
+          title: 'Instructions',
+          category: 'notes',
+          date: '',
+          text: content,
+          chunkPlan: ragChunkPlan(content, []),
+        }
+      },
+    },
+    {
+      revision: 'test',
+      embed: async (values) => values.map(() => Float32Array.of(1, 0)),
+    },
+  )
+
+  context.after(async () => {
+    await index.close()
+
+    unlinkSync(join(directory, 'index.sqlite'))
+
+    rmdirSync(directory)
+  })
+
+  await index.refresh()
+
+  assert.equal((await index.retrieve('Alpha'))?.[0]?.excerpt, content)
+
+  ignoreChunkPlan = true
+
+  index.startSearchRestore()
+
+  await index.refresh()
+
+  assert.equal(index.searchOptimization?.processed, 1)
+
+  assert.equal((await index.retrieve('Alpha'))?.[0]?.excerpt, 'Alpha describes deployment.')
+
+  assert.equal((await index.retrieve('Beta'))?.[0]?.excerpt, 'Beta describes rollback.')
+})
+
+test('historical extraction stops when the embedding model disappears and can be retried', async (context) => {
+  const directory = mkdtempSync(join(tmpdir(), 'coder-rag-missing-embedding-'))
+  let notifyWaiting!: () => void
+  const waiting = new Promise<void>((resolve) => {
+    notifyWaiting = resolve
+  })
+  let releaseExtraction!: () => void
+  const release = new Promise<void>((resolve) => {
+    releaseExtraction = resolve
+  })
+  let revision: string | undefined = 'test'
+  let enabled = false
+  const calls: string[] = []
+  const index = new RagIndex(
+    {
+      directory: () => directory,
+      async *documents() {
+        yield {
+          id: 'one',
+          kind: 'note',
+          date: '',
+          title: 'Deployment',
+          category: 'notes',
+          text: 'Deployment instructions',
+        }
+      },
+      searchTerms: () =>
+        enabled
+          ? async ({ id }) => {
+              calls.push(id)
+
+              notifyWaiting()
+
+              await release
+
+              return ['release checklist']
+            }
+          : undefined,
+    },
+    {
+      get revision() {
+        return revision
+      },
+      embed: async (values) => values.map(() => Float32Array.of(1, 0)),
+    },
+  )
+
+  context.after(async () => {
+    releaseExtraction()
+
+    await index.close()
+
+    unlinkSync(join(directory, 'index.sqlite'))
+
+    rmdirSync(directory)
+  })
+
+  await index.refresh()
+
+  enabled = true
+
+  index.startSearchTermsBackfill()
+  const refresh = index.refresh()
+
+  await waiting
+
+  revision = undefined
+
+  index.modelChanged()
+
+  assert.equal(index.searchTermsBackfill?.status, 'failed')
+
+  releaseExtraction()
+
+  await refresh
+
+  assert.equal(index.searchTermsBackfill?.processed, 0)
+
+  revision = 'test'
+
+  index.startSearchTermsBackfill()
+
+  await index.refresh()
+
+  assert.deepEqual(calls, ['one', 'one'])
+
+  assert.equal(index.searchTermsBackfill?.status, 'completed')
+})
+
 test('RAG expands follow-up recall, keeps explicit new queries independent and falls back on inference failure', async (context) => {
   const folder = mkdtempSync(join(tmpdir(), 'coder-rag-rerank-'))
   const requests: string[] = []

@@ -4,8 +4,9 @@ import {
   ragDocumentKey,
   type RagDocument,
   type RagReference,
+  type RagSearchPassage,
 } from './RagSource.js'
-import { ragPassageKey, ragWords } from './RagText.js'
+import { ragPassageKey, ragQueryTerms, ragWords } from './RagText.js'
 
 type PassageRow<Kind extends string> = Omit<
   RagDocument<Kind>,
@@ -17,6 +18,7 @@ type PassageRow<Kind extends string> = Omit<
 
 export type RagCandidate<Kind extends string> = RagDocument<Kind> & {
   indexedWords: string
+  searchTerms?: string
   distance?: number
 }
 
@@ -45,6 +47,42 @@ export class RagRepository<Kind extends string = string> {
       this.close()
       throw error
     }
+  }
+
+  /** Add derived terms to the keyword index without changing original passages or vectors.
+   * @param key Stable source identity.
+   * @param revision Fingerprint marked as enriched.
+   * @param material Original source and its existing tags.
+   * @param terms Supplemental search terms produced during indexing.
+   */
+  setSearchTerms(
+    key: string,
+    revision: string,
+    material: RagDocument<Kind>,
+    terms: readonly string[],
+  ) {
+    const searchTerms = ragWords(terms.join(' ')).join(' ')
+
+    this.db.transaction(() => {
+      const passages = this.db.all<{ rowid: number; text: string }>(
+        'SELECT rowid,text FROM passages WHERE material=?',
+        key,
+      )
+
+      for (const { rowid, text } of passages) {
+        const original = ragWords(
+          [material.title, text, ...(material.tags ?? [])].join(' '),
+        ).join(' ')
+
+        this.db.run(
+          'UPDATE keywords SET words=? WHERE rowid=?',
+          original + '\n' + searchTerms,
+          rowid,
+        )
+      }
+
+      this.db.run('UPDATE materials SET revision=? WHERE key=?', revision, key)
+    })
   }
 
   /** Reset both indexes when the embedding model changes.
@@ -89,14 +127,14 @@ export class RagRepository<Kind extends string = string> {
     key: string,
     revision: string,
     material: RagDocument<Kind>,
-    passages: { text: string; vector: Float32Array }[],
+    passages: (RagSearchPassage & { vector: Float32Array })[],
   ) {
     this.db.transaction(() => {
       this.removeRows(key)
 
       this.db.run('INSERT INTO materials VALUES (?, ?)', key, revision)
 
-      for (const { text, vector } of passages) {
+      for (const { text, terms, vector } of passages) {
         const { id, title, date, kind, category, path } = material
         const { lastInsertRowid } = this.db.run(
           'INSERT INTO passages(material,id,title,date,kind,category,text,path) VALUES (?,?,?,?,?,?,?,?)',
@@ -113,7 +151,8 @@ export class RagRepository<Kind extends string = string> {
         this.db.run(
           'INSERT INTO keywords(rowid,words) VALUES (?,?)',
           lastInsertRowid,
-          ragWords([title, text, ...(material.tags ?? [])].join(' ')).join(' '),
+          ragWords([title, text, ...(material.tags ?? [])].join(' ')).join(' ') +
+            (terms?.length ? '\n' + ragWords(terms.join(' ')).join(' ') : ''),
         )
 
         this.db.run(
@@ -189,14 +228,15 @@ export class RagRepository<Kind extends string = string> {
    * @param limit Maximum number of distinct candidates returned to the caller.
    */
   search(query: string, vector: Float32Array, limit = 6) {
-    const expression = [...new Set(ragWords(query))]
+    const expression = [...ragQueryTerms(query)]
       .slice(0, 24)
-      .map((word) => '"' + word.replaceAll('"', '""') + '"')
+      .map((term) => '"' + ragWords(term).join(' ') + '"')
       .join(' OR ')
+    const queryVector = vectorBlob(vector)
     const semantic = this.db
       .all<{ rowid: number; distance: number }>(
         'SELECT rowid,distance FROM vectors WHERE embedding MATCH ? AND k=24 ORDER BY distance',
-        vectorBlob(vector),
+        queryVector,
       )
       .filter(({ distance }) => distance <= 0.23)
     const keyword = expression
@@ -221,17 +261,32 @@ export class RagRepository<Kind extends string = string> {
     return [...scores]
       .sort((a, b) => b[1] - a[1])
       .map(([rowid]): RagCandidate<Kind> => {
-        const { path, ...passage } = this.db.get<PassageRow<Kind>>(
+        const { path, indexedWords, ...passage } = this.db.get<
+          PassageRow<Kind>
+        >(
           `SELECT passages.*, keywords.words AS indexedWords
            FROM passages JOIN keywords ON keywords.rowid=passages.rowid
            WHERE passages.rowid=?`,
           rowid,
         )!
 
+        const [original, searchTerms] = indexedWords.split('\n', 2)
+        const distance =
+          distances.get(rowid) ??
+          (searchTerms
+            ? this.db.get<{ distance: number }>(
+                'SELECT vec_distance_cosine(embedding, ?) AS distance FROM vectors WHERE rowid=?',
+                queryVector,
+                rowid,
+              )?.distance
+            : undefined)
+
         return {
           ...passage,
           path: path ?? undefined,
-          distance: distances.get(rowid),
+          indexedWords: original,
+          searchTerms,
+          distance,
         }
       })
       .filter((passage) => {

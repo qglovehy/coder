@@ -17,6 +17,9 @@ import { ollamaRequest, ollamaResponse } from '../src/api/ollamaChat'
 test('Ollama 使用明确的上下文窗口，思考、正文、用量及历史经统一协议保留，超限不重试成 502', async (t) => {
   const requests: {
     think?: string | boolean
+    format?: {
+      properties: { groups?: { items: { required: string[] } } }
+    }
     options: { num_ctx: number; num_predict?: number }
     truncate: boolean
     messages: { role: string; thinking?: string; content: string }[]
@@ -258,6 +261,47 @@ test('Ollama 使用明确的上下文窗口，思考、正文、用量及历史�
   assert.equal(requests[2].options.num_predict, 6144)
 
   assert.equal(requests[2].messages[1].content, '带引用的资料')
+
+  await knowledgeModels.refresh(async () => [{
+    provider: saved.id,
+    models: [{
+      id: 'qwen3.5:4b',
+      name: 'qwen3.5:4b',
+      isDefault: true,
+      efforts: ['off', 'on'],
+      defaultEffort: 'on',
+    }],
+  }])
+
+  await knowledgeModels.complete(saved.id, '提词', '测试资料', 'on', undefined, 8192, 'index-terms')
+
+  assert.equal(requests.at(-1)?.think, true)
+
+  assert.equal(requests.at(-1)?.options.num_ctx, 24576)
+
+  await knowledgeModels.complete(saved.id, '提词', '测试资料', 'off', undefined, 224, 'index-terms')
+
+  assert.equal(requests.at(-1)?.think, false)
+
+  assert.equal(requests.at(-1)?.options.num_ctx, 4096)
+
+  await knowledgeModels.complete(
+    saved.id,
+    '优化搜索',
+    '测试资料',
+    'off',
+    undefined,
+    1536,
+    'search-optimization',
+  )
+  const optimization = requests.at(-1)
+
+  assert.equal(optimization?.think, false)
+
+  assert.deepEqual(
+    optimization?.format?.properties.groups?.items.required,
+    ['end', 'terms'],
+  )
 
   const overflow = await send('overflow')
 

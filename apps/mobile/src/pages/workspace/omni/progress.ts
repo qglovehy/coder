@@ -15,7 +15,11 @@ export type OmniProgressRow = {
       projectId?: undefined
       status: 'running' | 'awaitingConfirmation' | 'completed'
     }
-  | { projectId: string; conversation: string; status: 'running' | 'completed' }
+  | {
+      projectId: string
+      conversation: string
+      status: 'running' | 'completed' | 'failed'
+    }
 )
 
 /** 生成列表中的稳定会话标识。

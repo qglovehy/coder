@@ -1,6 +1,6 @@
 import { writePrivateJson } from './privateJson'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
   RemoteAttachment,
@@ -99,16 +99,29 @@ export class WorkspaceHistory {
       }
       const path = join(directory, 'conversations', file)
       const content = readFileSync(path)
-      const record = readWorkspaceFile<WorkspaceConversation>(path, content)
+
+      let record: WorkspaceConversation | null = null
+
+      try {
+        record = JSON.parse(content.toString()) as WorkspaceConversation | null
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error
+      }
 
       if (
+        !record ||
         file !== record.id + '.json' ||
         !record.projectId ||
         !record.execution?.provider ||
         !Array.isArray(record.turns) ||
-        !Array.isArray(record.bindings)
+        !Array.isArray(record.bindings) ||
+        record.bindings.some((binding) => !binding || typeof binding.threadId !== 'string')
       ) {
-        throw new Error('统一会话存储损坏：' + file)
+        const backup = `${path}.corrupt-${randomUUID()}`
+
+        renameSync(path, backup)
+        console.warn('工作区会话文件损坏，已隔离原件：' + backup)
+        continue
       }
 
       if (!record.running && record.turns.length && content.length >= 32768) {

@@ -548,9 +548,9 @@ defineExpose({ reset, title, url })
         </button>
         <AppSelect
           v-if="canChangeCategory || (!source && categoryInFooter)"
+          class="knowledge-capture-category"
           :model-value="selectedCategory"
           label="选择分类"
-          positioning="fixed"
           placement="above"
           floating
           :options="options"
@@ -685,6 +685,10 @@ defineExpose({ reset, title, url })
   margin-inline-start: auto;
   white-space: nowrap;
   gap: 6px;
+}
+.knowledge-capture-category :deep(.select-panel) {
+  --liquid-glass-tint: var(--surface-raised);
+  overscroll-behavior-y: contain;
 }
 .source-edit-footer
   .knowledge-capture-actions

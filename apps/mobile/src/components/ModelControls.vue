@@ -77,9 +77,7 @@ const emit = defineEmits<{
 }>()
 const open = ref(false)
 const theme = useTheme()
-const centered = computed(() =>
-  Boolean(props.selectionOnly && props.selectionEffort),
-)
+const centered = computed(() => Boolean(props.selectionOnly))
 const position = usePopoverPosition(
   open,
   props.promptChoices ? 440 : 280,
@@ -116,6 +114,9 @@ const followsDefaultPrompt = computed(() => !props.promptCategory)
 const selected = computed(() =>
   props.models.find((item) => item.id === props.model),
 )
+const hasEmptyOption = computed(() =>
+  Boolean(props.selectionOnly && props.followDefaultLabel),
+)
 const modelOptions = computed(() =>
   props.models.map((item) => {
     const source =
@@ -123,8 +124,12 @@ const modelOptions = computed(() =>
 
     return {
       ...item,
-      group: source ? cliConnectionGroup(source, props.connections) : '',
-      icon: source && providerIcon(source),
+      group: item.local
+        ? '本地模型'
+        : source
+          ? cliConnectionGroup(source, props.connections)
+          : '',
+      icon: item.local ? 'local-model' : source && providerIcon(source),
       sourceLabel: item.sourceLabel || (source && providerLabel(source)),
     }
   }),
@@ -149,7 +154,11 @@ const selectedPromptLabel = computed(() =>
         ?.name || '智能体不可用'
     : defaultPrompt.value,
 )
-const efforts = computed(() => modelEfforts(selected.value))
+const efforts = computed(() =>
+  props.selectionOnly && !props.selectionEffort
+    ? []
+    : modelEfforts(selected.value),
+)
 const otherCatalogs = computed(() =>
   (props.catalog || []).filter(
     (entry) =>
@@ -339,7 +348,7 @@ function selectModel(id: string) {
 
   emit('model', id)
 
-  if (props.selectionOnly && !props.selectionEffort) {
+  if (props.selectionOnly && !props.selectionEffort && !props.promptChoices) {
     dismiss()
   }
 }
@@ -550,10 +559,7 @@ function onKeydown(event: KeyboardEvent) {
           </view>
 
           <view
-            v-if="
-              models.length &&
-              (!selectionOnly || (selectionEffort && efforts.length))
-            "
+            v-if="models.length && (!selectionOnly || efforts.length)"
             class="model-settings-controls"
           >
             <view v-if="!selectionOnly" class="model-settings-heading">
@@ -686,7 +692,7 @@ function onKeydown(event: KeyboardEvent) {
 
           <view class="model-list">
             <button
-              v-if="selectionOnly && followDefaultLabel"
+              v-if="hasEmptyOption"
               hover-class="none"
               class="model-option default-option model-control-button workspace-surface-control"
               :class="{ 'workspace-selection-surface': !model }"
@@ -829,7 +835,11 @@ function onKeydown(event: KeyboardEvent) {
               </button>
             </view>
             <view
-              v-else-if="!selected && !catalogLoading"
+              v-else-if="
+                !selected &&
+                !catalogLoading &&
+                (!hasEmptyOption || model || !models.length)
+              "
               class="model-selection-empty model-note"
               role="status"
             >

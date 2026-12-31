@@ -54,6 +54,8 @@ const names = new Set([
   'loading',
   'download',
   'backup',
+  'backup-download',
+  'backup-upload',
   'proxy',
   'fast',
   'shield-alert',

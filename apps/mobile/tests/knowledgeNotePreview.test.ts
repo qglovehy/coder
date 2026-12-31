@@ -192,6 +192,29 @@ function click(root: ReturnType<typeof node>, label: string) {
   ;(button.props.onClick as () => void)()
 }
 
+test('已保存的笔记不再显示模型辅助分段', async () => {
+  const fixture = mount({
+    documentId: 'existing',
+    title: '已有笔记',
+    section: '学习',
+    text: '正文',
+  })
+  const label = '模型辅助分段'
+  const button = () =>
+    find(
+      fixture.root,
+      (item) => item.type === 'button' && item.text.trim() === label,
+    )
+
+  try {
+    await settle()
+
+    assert.equal(Boolean(button()), false)
+  } finally {
+    fixture.unmount()
+  }
+})
+
 for (const formattedMarkdown of [
   undefined,
   '# 已有笔记\n\n## 整理结果\n\n**重点**',

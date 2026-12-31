@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  watch,
+} from 'vue'
 import AppCheckboxMark from '@/components/AppCheckboxMark.vue'
 import AppDateTimePicker from '@/components/AppDateTimePicker.vue'
 import AppEmptyState from '@/components/AppEmptyState.vue'
@@ -9,6 +16,7 @@ import AppPagination from '@/components/AppPagination.vue'
 import AppRichTextEditor from '@/components/AppRichTextEditor.vue'
 import AppScrollView from '@/components/AppScrollView.vue'
 import AppLoadingState from '@/components/AppLoadingState.vue'
+import AppProgress from '@/components/AppProgress.vue'
 import AppSegmentedControl from '@/components/AppSegmentedControl.vue'
 import AppSelect from '@/components/AppSelect.vue'
 import AppSwitch from '@/components/AppSwitch.vue'
@@ -27,7 +35,11 @@ import {
 } from '@/services/knowledgeFiles'
 import { pickAttachments } from '@/services/attachmentPicker'
 import { usePreferencesStore } from '@/store/preferences'
-import { openMessageResource, openWebBrowser, resourceLink } from '@/services/resourceLinks'
+import {
+  openMessageResource,
+  openWebBrowser,
+  resourceLink,
+} from '@/services/resourceLinks'
 import { exportUtf8 } from '@/services/exportArchive'
 import { saveExportFile } from '@/services/saveExportFile'
 import TaskModelPicker from '@/components/TaskModelPicker.vue'
@@ -48,7 +60,6 @@ import {
   type KnowledgeChatFolderAnalysis,
   type KnowledgeEntryCategory,
   type KnowledgeSearchPage,
-  type KnowledgeSegmentationSettings,
   type KnowledgeSettings,
   type KnowledgeCitation,
   type KnowledgeOriginalFile,
@@ -85,7 +96,10 @@ import KnowledgeProfileChat from './KnowledgeProfileChat.vue'
 import KnowledgeSourceRows from './KnowledgeSourceRows.vue'
 import { knowledgePages, type KnowledgePage } from './navigation'
 import { usePersonalKnowledge } from './usePersonalKnowledge'
-import { analysisSourceLabel, useKnowledgeAnalysis } from './useKnowledgeAnalysis'
+import {
+  analysisSourceLabel,
+  useKnowledgeAnalysis,
+} from './useKnowledgeAnalysis'
 import { useKnowledgePagination } from './useKnowledgePagination'
 import './knowledge.scss'
 
@@ -101,8 +115,12 @@ const emit = defineEmits<{
   models: []
   storage: []
 }>()
-const workspace = usePersonalKnowledge(() => props.connected)
 const preferences = usePreferencesStore()
+const workspace = usePersonalKnowledge(
+  () => props.connected,
+  () => preferences.agentContext,
+  () => props.page !== 'settings',
+)
 
 // 首次进入或重新连接电脑时检查模型；离开页面后忽略尚未返回的结果。
 watch(
@@ -139,6 +157,9 @@ watch(
 
 const {
   snapshot,
+  searchOptimization,
+  optimizationProgressUnavailable,
+  setSearchOptimization,
   busy,
   error,
   refresh,
@@ -150,7 +171,6 @@ const {
   refreshModels,
 } = workspace
 const importForm = ref<InstanceType<typeof KnowledgeImport>>()
-const segmenting = ref(false)
 const profileChat = ref<InstanceType<typeof KnowledgeProfileChat>>()
 const pageScroll = ref<InstanceType<typeof AppScrollView>>()
 const sourceListScroll = ref<InstanceType<typeof AppScrollView>>()
@@ -161,6 +181,19 @@ const importProgress = ref<number>()
 const exporting = ref(false)
 const exportProgress = ref<number>()
 const restoreProgress = ref<number>()
+const backupStatus = computed(() => {
+  if (restoreProgress.value !== undefined) {
+    return restoreProgress.value < 100
+      ? '上传 ' + restoreProgress.value + '%'
+      : '正在还原…'
+  }
+
+  if (exportProgress.value !== undefined) {
+    return '下载 ' + exportProgress.value + '%'
+  }
+
+  return exporting.value ? '正在导出…' : ''
+})
 const questionnaireOpen = ref(false)
 const step = ref('import')
 const steps = [
@@ -200,19 +233,86 @@ const visiblePreview = computed(() => preview.value ?? previewRead.value?.entry)
 const browseFullList = ref(false)
 const createdNote = shallowRef<{ entry: KnowledgePreviewEntry; id: string }>()
 const settings = ref<KnowledgeSettings>({ ...defaultKnowledgeSettings })
-const segmentModel = computed(
-  () => snapshot.value?.settings.segmentModelId ?? '',
+const knowledgeTaskModels = computed(() => taskPickerModels(modelCatalog.value))
+const indexTermsModel = computed(
+  () => snapshot.value?.settings.indexTermsModelId ?? '',
 )
-const segmentModels = computed(() => taskPickerModels(modelCatalog.value))
-const segmentEffort = computed(() =>
-  segmentModel.value
-    ? resolveModelSettings(
-        segmentModels.value,
-        segmentModel.value,
-        snapshot.value?.settings.segmentEffort ?? '',
-        false,
-      ).effort
-    : '',
+const canOptimizeSearch = computed(
+  () =>
+    props.connected &&
+    !busy.value &&
+    snapshot.value?.searchOptimizationSupported === true &&
+    Boolean(indexTermsModel.value) &&
+    searchOptimization.value?.status !== 'running',
+)
+const optimizingSearch = computed(
+  () =>
+    searchOptimization.value?.status === 'running' &&
+    searchOptimization.value.operation !== 'restore',
+)
+const optimizationResult = computed(() => {
+  const job = searchOptimization.value
+  const restoring = job?.operation === 'restore'
+
+  if (job?.status === 'failed') {
+    if (restoring) {
+      return job.failed
+        ? `已恢复 ${job.processed} 份资料，${job.failed} 份失败。可以再次恢复。`
+        : '恢复已中断。请检查向量检索模型后重试。'
+    }
+
+    return job.failed
+      ? `已优化 ${job.processed} 份资料，${job.failed} 份失败。可以重试未完成的资料。`
+      : '优化已中断。请检查向量检索模型和搜索优化模型后重试。'
+  }
+
+  if (job?.status === 'cancelled' && !restoring) {
+    return `已停止优化。已优化的 ${job.processed} 份资料会保留，下次开始时继续处理剩余资料。`
+  }
+
+  if (job?.status !== 'completed') {
+    return ''
+  }
+
+  if (job.total === 0) {
+    return restoring
+      ? '当前已使用原始分段和关键词。'
+      : '当前资料已完成搜索优化。'
+  }
+
+  return restoring
+    ? `已恢复 ${job.processed} 份资料。`
+    : `已优化 ${job.processed} 份资料。`
+})
+let notifyOptimizationCompletion = false
+
+watch(searchOptimization, (job, previous) => {
+  if (
+    job?.status === 'completed' &&
+    (notifyOptimizationCompletion || previous?.status === 'running')
+  ) {
+    void showDialog({
+      title:
+        job.operation === 'restore'
+          ? '恢复完成'
+          : job.total === 0
+            ? '无需优化'
+            : '优化完成',
+      content: optimizationResult.value,
+      showCancel: false,
+      confirmText: '知道了',
+    })
+  }
+
+  if (job?.status !== 'running') {
+    notifyOptimizationCompletion = false
+  }
+})
+const indexTermsEffort = computed(() =>
+  knowledgeTaskEffort(
+    indexTermsModel.value,
+    snapshot.value?.settings.indexTermsEffort,
+  ),
 )
 const notice = ref('')
 const chatFolder = ref<{ path: string; selfSpeaker: string }>()
@@ -361,10 +461,7 @@ const notePage = computed(
   () => props.page === 'notes' || isKnowledgeEntryCategory(props.page),
 )
 const listPage = computed(
-  () =>
-    notePage.value ||
-    props.page === 'overview' ||
-    props.page === 'sources',
+  () => notePage.value || props.page === 'overview' || props.page === 'sources',
 )
 const searchPage = ref<KnowledgeSearchPage>()
 const searching = ref(false)
@@ -582,7 +679,8 @@ const filteredNotes = computed(() =>
   notesInTab.value.filter(
     ({ section, title }) =>
       (!noteSection.value || section === noteSection.value) &&
-      (!noteSearchTerm.value || title.toLowerCase().includes(noteSearchTerm.value)),
+      (!noteSearchTerm.value ||
+        title.toLowerCase().includes(noteSearchTerm.value)),
   ),
 )
 const previewNotes = computed(() =>
@@ -964,13 +1062,21 @@ async function saveSourceEdit(
       ),
     )
 
-    await verifyRemovedOriginals(existing.id, 'source', source.removeOriginalAttachmentIds, saved)
+    await verifyRemovedOriginals(
+      existing.id,
+      'source',
+      source.removeOriginalAttachmentIds,
+      saved,
+    )
 
     if (preview.value?.sourceId === existing.id) {
       await loadPreview('source', existing.id)
 
       if (options?.keepEditing) {
-        options.onSaved({ ...saved, images: preview.value?.images ?? saved.images })
+        options.onSaved({
+          ...saved,
+          images: preview.value?.images ?? saved.images,
+        })
       } else {
         editingSource.value = false
       }
@@ -1000,15 +1106,20 @@ async function verifyRemovedOriginals(
   ids: string[] | undefined,
   saved: KnowledgeNoteSaveResult,
 ) {
-  const unconfirmed = ids?.filter((id) => !saved.removedOriginalAttachmentIds?.includes(id))
+  const unconfirmed = ids?.filter(
+    (id) => !saved.removedOriginalAttachmentIds?.includes(id),
+  )
 
   if (!unconfirmed?.length) {
     return
   }
-  const current = await transport.request<{ id: string }[]>('knowledge.articleAttachments', {
-    id: articleId,
-    kind,
-  })
+  const current = await transport.request<{ id: string }[]>(
+    'knowledge.articleAttachments',
+    {
+      id: articleId,
+      kind,
+    },
+  )
 
   if (current.some(({ id }) => unconfirmed.includes(id))) {
     throw new Error('电脑端仍保留这些附件，请更新或重启电脑代理后重试。')
@@ -1033,7 +1144,10 @@ async function withOriginalUploads<T>(
   } finally {
     for (const { id } of files) {
       void transport
-        .request('attachment.cancel', { projectId: knowledgeNoteAttachmentScope, id })
+        .request('attachment.cancel', {
+          projectId: knowledgeNoteAttachmentScope,
+          id,
+        })
         .catch(() => {})
     }
   }
@@ -1200,9 +1314,10 @@ function retryPreview() {
  * @param title Title already shown in the referring entry.
  */
 function openPreview(kind: 'source' | 'document', id: string, title?: string) {
-  const item = kind === 'source'
-    ? sourceList.value.find((source) => source.id === id)
-    : snapshot.value?.documents.find((document) => document.id === id)
+  const item =
+    kind === 'source'
+      ? sourceList.value.find((source) => source.id === id)
+      : snapshot.value?.documents.find((document) => document.id === id)
 
   return openPreviewRead(
     {
@@ -1248,7 +1363,11 @@ function openAnalysisSource(id: string) {
     return
   }
 
-  return openPreview(source.noteCategory ? 'document' : 'source', id, source.title)
+  return openPreview(
+    source.noteCategory ? 'document' : 'source',
+    id,
+    source.title,
+  )
 }
 
 /** Open the classified library and refresh its local index on the connected computer. */
@@ -1294,7 +1413,9 @@ async function readPreviewEntry(kind: 'source' | 'document', id: string) {
   }>('knowledge.' + kind, { id })
 
   if (!value?.title) {
-    throw new Error(kind === 'source' ? '资料不存在或不可用' : '笔记不存在或不可用')
+    throw new Error(
+      kind === 'source' ? '资料不存在或不可用' : '笔记不存在或不可用',
+    )
   }
 
   return {
@@ -1538,25 +1659,28 @@ async function registerFolder() {
 function openFolderFile(id: string, path: string) {
   const title = path.split(new RegExp('[/\\\\]')).pop() || '项目文件'
 
-  return openPreviewRead({ title, text: '', sourceId: id, folderEntry: path }, async () => {
-    const value = await transport.request<{
-      title: string
-      text: string
-      file: KnowledgeOriginalFile
-      folder: { path: string }
-    }>('knowledge.folderPreview', { id, path })
+  return openPreviewRead(
+    { title, text: '', sourceId: id, folderEntry: path },
+    async () => {
+      const value = await transport.request<{
+        title: string
+        text: string
+        file: KnowledgeOriginalFile
+        folder: { path: string }
+      }>('knowledge.folderPreview', { id, path })
 
-    if (!value?.title) {
-      throw new Error('文件不存在或不可用')
-    }
+      if (!value?.title) {
+        throw new Error('文件不存在或不可用')
+      }
 
-    return {
-      ...value,
-      sourceId: id,
-      folderEntry: path,
-      markdown: isKnowledgeMarkdown(value.title),
-    }
-  })
+      return {
+        ...value,
+        sourceId: id,
+        folderEntry: path,
+        markdown: isKnowledgeMarkdown(value.title),
+      }
+    },
+  )
 }
 
 /** Open an answer citation directly from the current library.
@@ -1608,16 +1732,39 @@ async function saveSettings() {
   })
 }
 
-/** Apply a shared picker change to the connected computer's saved segmentation settings.
- * @param update Segmentation fields changed by the user.
+/** Resolve the selected model's supported reasoning effort.
+ * @param id Model selected in the shared picker.
+ * @param effort Previously saved effort, if any.
  */
-async function saveSegmentSettings(update: KnowledgeSegmentationSettings) {
+function knowledgeTaskEffort(id: string, effort = '') {
+  return id
+    ? resolveModelSettings(knowledgeTaskModels.value, id, effort, false).effort
+    : ''
+}
+
+/** Set the extraction model and its default reasoning effort together.
+ * @param id Model selected in the shared picker.
+ */
+function selectIndexTermsModel(id: string) {
+  if (id !== indexTermsModel.value) {
+    void saveIndexTermsSettings({ modelId: id, effort: knowledgeTaskEffort(id) })
+  }
+}
+
+/** Save the model, reasoning effort or agent used for historical search terms.
+ * @param update Changed extraction settings.
+ */
+async function saveIndexTermsSettings(update: {
+  modelId?: string
+  effort?: string
+  agentId?: string
+}) {
   await perform(async () => {
     const context = preferences.agentContext
 
     notice.value = ''
     const saved = await transport.request<KnowledgeSettings>(
-      'knowledge.configureSegment',
+      'knowledge.configureIndexTerms',
       update,
     )
 
@@ -1628,21 +1775,119 @@ async function saveSegmentSettings(update: KnowledgeSegmentationSettings) {
     ) {
       snapshot.value = { ...snapshot.value, settings: saved }
 
-      notice.value = '分段设置已保存'
+      notice.value =
+        update.modelId === '' ? '已清除搜索优化模型' : '搜索优化设置已保存'
     }
   })
 }
 
-/** Set the new segmentation model and its default reasoning effort together.
- * @param id Model selected in the shared picker.
- */
-function selectSegmentModel(id: string) {
-  if (id !== segmentModel.value) {
-    void saveSegmentSettings({
-      segmentModelId: id,
-      segmentEffort: resolveModelSettings(segmentModels.value, id, '', false)
-        .effort,
+/** 打开搜索优化设置，已有模型时从同一个入口启动。 */
+async function openSearchOptimization() {
+  const context = preferences.agentContext
+
+  emit('navigate', 'settings')
+
+  await nextTick()
+
+  if (props.page === 'settings' && preferences.agentContext === context) {
+    await optimizeSearch()
+  }
+}
+
+/** Run search optimization on the currently connected knowledge library. */
+async function optimizeSearch() {
+  if (!canOptimizeSearch.value) {
+    return
+  }
+
+  await perform(async () => {
+    const context = preferences.agentContext
+    const modelId = indexTermsModel.value
+    const destination = await transport.request<{
+      label: string
+      local: boolean
+    }>('knowledge.segmentDestination', { modelId })
+
+    if (
+      !destination.local &&
+      !(
+        await showDialog({
+          title: '使用线上模型优化搜索',
+          content:
+            '将把待优化资料的标题和正文分批发送给 ' + destination.label + '。',
+          confirmText: '发送并优化',
+        })
+      ).confirm
+    ) {
+      return
+    }
+
+    if (
+      !props.connected ||
+      preferences.agentContext !== context ||
+      indexTermsModel.value !== modelId
+    ) {
+      return
+    }
+
+    await startSearchJob('knowledge.optimizeSearch', context, {
+      modelId,
+      destination: destination.label,
+      confirmOnline: !destination.local,
     })
+  })
+}
+
+/** 确认后停止当前的搜索优化任务。 */
+async function stopSearchOptimization() {
+  await perform(async () => {
+    const context = preferences.agentContext
+    const jobId = searchOptimization.value?.jobId
+
+    if (!optimizingSearch.value || !jobId) {
+      return
+    }
+
+    const { confirm } = await showDialog({
+      title: '停止优化？',
+      content: '已优化的资料会保留，下次开始时继续处理剩余资料。',
+      cancelText: '继续优化',
+      confirmText: '停止优化',
+    })
+
+    if (confirm && props.connected && preferences.agentContext === context) {
+      await startSearchJob('knowledge.stopSearchOptimization', context, { jobId })
+    }
+  })
+}
+
+/** 按资料原文恢复搜索索引。 */
+async function restoreSearch() {
+  await perform(() =>
+    startSearchJob('knowledge.restoreSearch', preferences.agentContext),
+  )
+}
+
+/** 启动任务，只对当前连接显示结果。
+ * @param action 启动、停止优化或恢复搜索索引的请求。
+ * @param context 发出请求时的电脑和账号。
+ * @param payload 模型确认信息或待停止的任务编号。
+ */
+async function startSearchJob(
+  action: 'knowledge.optimizeSearch' | 'knowledge.restoreSearch' | 'knowledge.stopSearchOptimization',
+  context: string,
+  payload?: { modelId: string; destination: string; confirmOnline: boolean } | { jobId: string },
+) {
+  const job = await transport.request<
+    NonNullable<KnowledgeSnapshot['searchOptimization']> | null
+  >(action, payload)
+
+  if (props.connected && preferences.agentContext === context && snapshot.value) {
+    notice.value = ''
+
+    notifyOptimizationCompletion = action !== 'knowledge.stopSearchOptimization'
+
+    setSearchOptimization(job ?? undefined)
   }
 }
 
@@ -1699,7 +1944,12 @@ async function saveNote(draft: KnowledgeNoteDraft, id?: string) {
         ),
     )
 
-    await verifyRemovedOriginals(saved.id, 'document', draft.removeOriginalAttachmentIds, saved)
+    await verifyRemovedOriginals(
+      saved.id,
+      'document',
+      draft.removeOriginalAttachmentIds,
+      saved,
+    )
 
     if (saved.warning) {
       message.warning(saved.warning)
@@ -1733,59 +1983,6 @@ async function saveNote(draft: KnowledgeNoteDraft, id?: string) {
   }
 }
 
-/** Submit the saved text to a selected model after disclosing its destination.
- * @param id 已保存的图文条目。
- */
-async function segmentNote(id: string) {
-  const selected = segmentModel.value
-
-  if (!selected) {
-    await showDialog({
-      title: '选择资料处理模型',
-      content:
-        '请先在知识库设置中选择资料处理模型。保密资料可接入电脑上的本地模型。',
-      showCancel: false,
-    })
-
-    return
-  }
-
-  segmenting.value = true
-
-  try {
-    await perform(async () => {
-      const service = await transport.request<{
-        label: string
-        local: boolean
-      }>('knowledge.segmentDestination', { modelId: selected })
-
-      if (
-        !service.local &&
-        !(
-          await showDialog({
-            title: '使用线上模型分段',
-            content:
-              '将把已保存条目的标题、文字和图片文字说明发送给 ' +
-              service.label +
-              '。图片原件留在电脑。保密资料请部署并选择本地模型。',
-            confirmText: '发送并分段',
-          })
-        ).confirm
-      ) {
-        return
-      }
-      const result = await transport.request<{ groups: number }>(
-        'knowledge.segmentNote',
-        { id, modelId: selected, confirmOnline: !service.local },
-      )
-
-      notice.value = '已完成分段（' + result.groups + ' 段）'
-    })
-  } finally {
-    segmenting.value = false
-  }
-}
-
 /** Enter inline edit mode for a custom category.
  * @param section Current custom category name.
  */
@@ -1813,7 +2010,9 @@ function cancelNoteSectionEdit() {
 /** Persist the inline edit once on blur or confirmation. */
 async function saveNoteSection() {
   const from = editingNoteSection.value
-  const name = noteSectionDraft.value.trim().replace(new RegExp('\\s+', 'g'), ' ')
+  const name = noteSectionDraft.value
+    .trim()
+    .replace(new RegExp('\\s+', 'g'), ' ')
 
   if (!from || savingNoteSection.value) {
     return
@@ -1977,46 +2176,73 @@ async function deleteSource(source: KnowledgeSource) {
         <text class="knowledge-title">{{
           page === 'overview' ? '个人知识库' : knowledgePages[page]
         }}</text>
-        <view class="knowledge-actions">
+        <view class="knowledge-actions knowledge-page-header-actions">
           <button
             v-if="page === 'overview'"
-            class="knowledge-secondary"
-            @click="importOpen = !importOpen"
+            class="knowledge-secondary knowledge-icon-action"
+            hover-class="none"
+            role="button"
+            tabindex="0"
+            aria-label="新建资料"
+            title="新建资料"
+            @click="importOpen = true"
+            @keydown.enter.prevent="importOpen = true"
+            @keydown.space.prevent="importOpen = true"
           >
-            新建资料
+            <AppIcon name="plus" :size="18" svg />
           </button>
           <button
             v-if="
               page === 'overview' &&
               (snapshot?.desktopExport || snapshot?.backupDownload)
             "
-            class="knowledge-secondary"
+            class="knowledge-secondary knowledge-backup-action"
             hover-class="none"
+            role="button"
+            :tabindex="busy || !connected ? -1 : 0"
+            :aria-disabled="busy || !connected"
+            aria-label="导出知识库"
+            title="导出知识库"
             :disabled="busy || !connected"
             @click="exportLibrary"
+            @keydown.enter.prevent="!busy && connected && exportLibrary()"
+            @keydown.space.prevent="!busy && connected && exportLibrary()"
           >
-            {{
-              exportProgress !== undefined
-                ? '下载 ' + exportProgress + '%'
-                : exporting
-                  ? '正在导出…'
-                  : '导出知识库'
-            }}
+            <AppIcon name="backup-download" :size="18" svg />
+            <text>导出</text>
           </button>
           <button
             v-if="page === 'overview' && snapshot?.backupImport"
-            class="knowledge-secondary"
+            class="knowledge-secondary knowledge-backup-action"
             hover-class="none"
+            role="button"
+            :tabindex="busy || !connected ? -1 : 0"
+            :aria-disabled="busy || !connected"
+            aria-label="导入知识库"
+            title="导入知识库"
             :disabled="busy || !connected"
             @click="restoreLibrary"
+            @keydown.enter.prevent="!busy && connected && restoreLibrary()"
+            @keydown.space.prevent="!busy && connected && restoreLibrary()"
           >
-            {{
-              restoreProgress === undefined
-                ? '导入知识库'
-                : restoreProgress < 100
-                  ? '上传 ' + restoreProgress + '%'
-                  : '正在还原…'
-            }}
+            <AppIcon name="backup-upload" :size="18" svg />
+            <text>导入</text>
+          </button>
+          <button
+            v-if="page === 'overview' && snapshot?.searchOptimizationSupported"
+            class="knowledge-secondary knowledge-icon-action"
+            hover-class="none"
+            role="button"
+            :tabindex="busy || !connected ? -1 : 0"
+            :aria-disabled="busy || !connected"
+            aria-label="优化知识库搜索"
+            title="优化知识库搜索"
+            :disabled="busy || !connected"
+            @click="openSearchOptimization"
+            @keydown.enter.prevent="!busy && connected && openSearchOptimization()"
+            @keydown.space.prevent="!busy && connected && openSearchOptimization()"
+          >
+            <AppIcon name="fast" :size="18" svg />
           </button>
           <button
             v-if="
@@ -2032,14 +2258,19 @@ async function deleteSource(source: KnowledgeSource) {
             打开资料目录
           </button>
           <button
-            class="knowledge-secondary"
+            class="knowledge-secondary knowledge-icon-action"
             :disabled="busy || !connected"
             hover-class="none"
+            role="button"
+            :tabindex="busy || !connected ? -1 : 0"
+            :aria-disabled="busy || !connected"
             aria-label="刷新知识库"
             title="刷新知识库"
             @click="refreshPage"
+            @keydown.enter.prevent="!busy && connected && refreshPage()"
+            @keydown.space.prevent="!busy && connected && refreshPage()"
           >
-            <AppIcon name="refresh" :size="16" />
+            <AppIcon name="refresh" :size="18" svg />
           </button>
         </view>
       </view>
@@ -2064,10 +2295,13 @@ async function deleteSource(source: KnowledgeSource) {
       <text v-if="notice" class="knowledge-muted" role="status">{{
         notice
       }}</text>
-      <AppLoadingState
-        v-if="busy && !snapshot"
-        message="正在读取个人知识库…"
-      />
+      <text
+        v-if="page === 'overview' && backupStatus"
+        class="knowledge-muted"
+        role="status"
+        >{{ backupStatus }}</text
+      >
+      <AppLoadingState v-if="busy && !snapshot" message="正在读取个人知识库…" />
       <template
         v-if="connected && ['overview', 'sources', 'profile'].includes(page)"
       >
@@ -2259,11 +2493,17 @@ async function deleteSource(source: KnowledgeSource) {
           </button>
           <button
             v-if="sourceFilter !== projectFilter"
-            class="knowledge-primary"
+            class="knowledge-secondary knowledge-icon-action"
             hover-class="none"
+            role="button"
+            tabindex="0"
+            aria-label="新建资料"
+            title="新建资料"
             @click="importOpen = true"
+            @keydown.enter.prevent="importOpen = true"
+            @keydown.space.prevent="importOpen = true"
           >
-            新建资料
+            <AppIcon name="plus" :size="18" svg />
           </button>
         </view>
         <AppEmptyState
@@ -2297,8 +2537,15 @@ async function deleteSource(source: KnowledgeSource) {
         />
       </template>
 
-      <text v-if="searchError" class="error-text" role="alert">{{ searchError }}</text>
-      <text v-else-if="searching && !searchPage" class="knowledge-muted" role="status">正在搜索…</text>
+      <text v-if="searchError" class="error-text" role="alert">{{
+        searchError
+      }}</text>
+      <text
+        v-else-if="searching && !searchPage"
+        class="knowledge-muted"
+        role="status"
+        >正在搜索…</text
+      >
 
       <template v-if="page === 'profile'">
         <AppSegmentedControl
@@ -2383,7 +2630,9 @@ async function deleteSource(source: KnowledgeSource) {
             <text class="knowledge-muted"
               >{{ analysisScope === 'all' ? '可分析' : '已选' }}
               {{ analysisCount }} 份资料{{
-                analysisNoteCount ? '，含 ' + analysisNoteCount + ' 篇笔记与复盘' : ''
+                analysisNoteCount
+                  ? '，含 ' + analysisNoteCount + ' 篇笔记与复盘'
+                  : ''
               }}{{
                 analysisCount < 2 ? '，至少需要两份不同的资料。' : ''
               }}</text
@@ -2693,34 +2942,93 @@ async function deleteSource(source: KnowledgeSource) {
 
       <template v-if="page === 'settings' && snapshot">
         <view class="knowledge-form">
-          <text class="knowledge-subtitle">资料分段</text>
-          <view class="knowledge-actions">
-            <TaskModelPicker
-              label="分段模型和智能体"
-              :models="modelCatalog"
-              :model="segmentModel"
-              :effort="segmentEffort"
-              :agent="snapshot.settings.segmentAgentId ?? ''"
-              fallback-to-default-agent
-              :loading="modelsLoading"
-              :disabled="!connected"
-              :saving="busy"
-              @model="selectSegmentModel"
-              @effort="saveSegmentSettings({ segmentEffort: $event })"
-              @agent="saveSegmentSettings({ segmentAgentId: $event })"
-              @refresh="refreshModels"
-            />
-            <button
-              v-if="segmentModel"
-              class="knowledge-secondary"
-              hover-class="none"
-              :disabled="!connected || busy"
-              @click="saveSegmentSettings({ segmentModelId: '' })"
+          <text class="knowledge-subtitle">优化知识库搜索</text>
+          <template v-if="snapshot.searchOptimizationSupported">
+            <view class="knowledge-actions">
+              <TaskModelPicker
+                label="搜索优化模型"
+                :models="modelCatalog"
+                :model="indexTermsModel"
+                :effort="indexTermsEffort"
+                :agent="snapshot.settings.indexTermsAgentId ?? ''"
+                fallback-to-default-agent
+                :loading="modelsLoading"
+                :disabled="!connected"
+                :saving="busy"
+                @model="selectIndexTermsModel"
+                @effort="saveIndexTermsSettings({ effort: $event })"
+                @agent="saveIndexTermsSettings({ agentId: $event })"
+                @refresh="refreshModels"
+              />
+              <button
+                v-if="indexTermsModel"
+                class="knowledge-secondary"
+                hover-class="none"
+                :disabled="!connected || busy"
+                @click="selectIndexTermsModel('')"
+              >
+                清除模型
+              </button>
+              <button
+                v-if="optimizingSearch"
+                class="knowledge-secondary"
+                hover-class="none"
+                :disabled="!connected || busy || !searchOptimization?.jobId"
+                @click="stopSearchOptimization"
+              >
+                停止优化
+              </button>
+              <button
+                v-else
+                class="knowledge-primary"
+                hover-class="none"
+                :disabled="!canOptimizeSearch"
+                @click="optimizeSearch"
+              >
+                开始优化
+              </button>
+              <button
+                class="knowledge-secondary"
+                hover-class="none"
+                :disabled="!connected || busy || searchOptimization?.status === 'running'"
+                @click="restoreSearch"
+              >
+                恢复原始分段和关键词
+              </button>
+            </view>
+            <text class="knowledge-muted"
+              >按主题整理片段，为每段补充搜索词和常用问法。</text
             >
-              清除分段模型
-            </button>
-          </view>
-          <text class="knowledge-muted">保密资料可接入电脑上的本地模型。</text>
+            <view
+              v-if="searchOptimization?.status === 'running'"
+              class="knowledge-backfill-progress"
+            >
+              <AppProgress
+                v-if="searchOptimization.total"
+                :label="searchOptimization.operation === 'restore' ? '正在恢复搜索索引' : '正在优化知识库搜索'"
+                :value="searchOptimization.checked ?? 0"
+                :total="searchOptimization.total"
+                unit="份"
+              />
+              <text v-else class="knowledge-muted" role="status">
+                {{ searchOptimization.operation === 'restore' ? '正在统计待恢复的资料…' : '正在统计待优化的资料…' }}
+              </text>
+              <text
+                v-if="!connected || optimizationProgressUnavailable"
+                class="knowledge-muted"
+                role="status"
+                >暂时无法更新进度，连接恢复后会继续同步。</text
+              >
+            </view>
+            <text
+              v-else-if="searchOptimization"
+              class="knowledge-muted"
+              role="status"
+            >
+              {{ optimizationResult || (searchOptimization.operation === 'restore' ? '已停止恢复' : '已停止优化') }}
+            </text>
+          </template>
+          <text v-else class="knowledge-muted">更新电脑端后可使用搜索优化。</text>
           <text class="knowledge-subtitle">每日记录与总结</text>
           <view class="knowledge-switch-row">
             <text>每天记录 Soul 进展</text>
@@ -2852,7 +3160,9 @@ async function deleteSource(source: KnowledgeSource) {
               <template v-else>
                 <button
                   class="knowledge-note-category knowledge-note-section-name text-button"
-                  :class="{ 'workspace-surface-control': noteSection === section }"
+                  :class="{
+                    'workspace-surface-control': noteSection === section,
+                  }"
                   hover-class="none"
                   role="button"
                   tabindex="0"
@@ -3024,8 +3334,6 @@ async function deleteSource(source: KnowledgeSource) {
     :notice="notice"
     :preferred-format-model="modelId || snapshot?.settings.modelId || ''"
     :persist-note="saveNote"
-    :segmenting="segmenting"
-    @segment="segmentNote"
     @editing="editingSource = $event"
     @close="closePreview"
     @retry="retryPreview"

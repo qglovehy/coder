@@ -1612,11 +1612,22 @@ const omniTasks = computed(() =>
       )
     : [],
 )
-const omniCompletedRows = ref(new Map<string, OmniProgressRow>())
+const omniAssistantCompletedRows = ref(new Map<string, OmniProgressRow>())
 const omniProgressRows = computed<OmniProgressRow[]>((previous = []) =>
   omniActive.value && connected.value && !connecting.value
     ? orderProgressRows(previous, [
-        ...omniCompletedRows.value.values(),
+        ...omniAssistantCompletedRows.value.values(),
+        ...Array.from(projects.finishedConversations.values(), (task) => ({
+          id: task.threadId,
+          projectId: task.projectId,
+          title:
+            projects.groups.find(({ id }) => id === task.projectId)?.name ||
+            task.projectId,
+          conversation: task.title,
+          status: task.status,
+          updatedAt: task.updatedAt,
+          progress: '',
+        })),
         ...(assistantSupported.value
           ? assistantProgressRows(assistant.progressSessions.value)
           : []),
@@ -1632,6 +1643,9 @@ const omniAllProgressCompleted = computed(
   () =>
     omniProgressRows.value.length > 0 &&
     omniProgressRows.value.every(({ status }) => status === 'completed'),
+)
+const omniHasFailedProgress = computed(() =>
+  omniProgressRows.value.some(({ status }) => status === 'failed'),
 )
 const omniContext = computed(() => {
   if (!connected.value || connecting.value) {
@@ -1694,37 +1708,26 @@ const omniCompletionNotices = computed(() => [
 watch(
   [() => preferences.agentContext, () => preferences.agentToken],
   () => {
-    omniCompletedRows.value.clear()
+    omniAssistantCompletedRows.value.clear()
   },
   { flush: 'sync' },
 )
 
-// 完成提示可以到期或关闭，进展条目由用户打开后再移除。
-watch(omniCompletionNotices, (notices, previous) => {
-  for (const notice of notices) {
-    if (previous.includes(notice)) {
-      continue
-    }
-    const completion = {
-      status: 'completed',
-      updatedAt: Date.now(),
-      progress: '',
-    } as const
-    const task: OmniProgressRow =
-      'session' in notice
-        ? { ...completion, id: notice.session, title: notice.title }
-        : {
-            ...completion,
-            id: notice.threadId,
-            projectId: notice.projectId,
-            title:
-              projects.groups.find(({ id }) => id === notice.projectId)?.name ||
-              notice.projectId,
-            conversation: notice.title,
-          }
-
-    omniCompletedRows.value.set(progressRowKey(task), task)
+// 小R的进展条目在用户打开会话后清除。
+watch(assistant.completionNotice, (notice) => {
+  if (!notice) {
+    return
   }
+
+  const task: OmniProgressRow = {
+    id: notice.session,
+    title: notice.title,
+    status: 'completed',
+    updatedAt: Date.now(),
+    progress: '',
+  }
+
+  omniAssistantCompletedRows.value.set(progressRowKey(task), task)
 })
 const omniMorePosition = ref<Record<string, string>>()
 const showOmniMore = computed(
@@ -3245,16 +3248,30 @@ async function openOmniHistoryAssistant(id: string) {
  * @param task 进展条目，带项目编号时为普通会话。
  */
 async function openOmniProgress(task: OmniProgressRow) {
+  if (task.projectId) {
+    const finished = projects.finishedConversations.get(task.id)
+    const opened = await openOmniThread(task.projectId, task.id)
+
+    if (
+      opened &&
+      finished?.projectId === task.projectId &&
+      finished.status === task.status &&
+      projects.finishedConversations.get(task.id) === finished
+    ) {
+      projects.finishedConversations.delete(task.id)
+    }
+
+    return
+  }
+
   const completed = task.status === 'completed'
-  const opened = task.projectId
-    ? await openOmniThread(task.projectId, task.id)
-    : await openOmniAssistantSession(task.id, completed)
+  const opened = await openOmniAssistantSession(task.id, completed)
 
   if (opened && completed) {
     const key = progressRowKey(task)
 
-    if (omniCompletedRows.value.get(key) === task) {
-      omniCompletedRows.value.delete(key)
+    if (omniAssistantCompletedRows.value.get(key) === task) {
+      omniAssistantCompletedRows.value.delete(key)
     }
   }
 }
@@ -3775,6 +3792,7 @@ async function resetUsage() {
       },
     ]"
     :style="[viewportStyle, theme.style?.value]"
+    :data-theme-color="theme.color.value"
     @click="rightPanelPreview = null"
     @keydown.esc="rightPanelPreview = null"
   >
@@ -4865,6 +4883,7 @@ async function resetUsage() {
         :can-configure="apiConnections.supported.value"
         :running-count="omniRunningCount"
         :all-progress-completed="omniAllProgressCompleted"
+        :has-failed-progress="omniHasFailedProgress"
         :progress-open="omniProgressOpen"
         :history-open="omniHistoryOpen"
         :features-open="omniFeaturesOpen"

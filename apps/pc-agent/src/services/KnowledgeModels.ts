@@ -13,6 +13,7 @@ import { completeWithKnowledgeCodex } from './KnowledgeCodex'
 import { executeAssistantCli } from './AssistantCli'
 import type { CodexContinuation } from './CodexExec'
 import { completeWithKnowledgeNative } from './KnowledgeNative'
+import { searchOptimizationFormat } from './KnowledgeSearchOptimization'
 import { directApiFetch } from '../api/directFetch'
 import { chatChunks } from '../api/chatChunks'
 import { miniMaxEfforts } from '../api/modelEfforts'
@@ -62,6 +63,13 @@ export function assistantFallbackModel(
 export class KnowledgeModelOutputLimitError extends Error {}
 export class KnowledgeModelEmptyOutputError extends Error {}
 export class ModelRequestInterruptedError extends Error {}
+
+/** Restrict automatic knowledge processing to services on this computer.
+ * @param hostname Normalized model service hostname.
+ */
+function localModelHost(hostname: string) {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname)
+}
 
 /** 仅拼接正文，收到明确的结束原因后才交给原有的响应校验。
  * @param response 聊天接口的流式响应。
@@ -260,7 +268,8 @@ export class KnowledgeModels {
     const api = this.store
       .list()
       .connections.filter(({ model }) => !isImageModel(model))
-      .flatMap(({ id, name, model, type, kind }) => {
+      .flatMap(({ id, name, model, type, kind, baseUrl }) => {
+        const local = localModelHost(new URL(baseUrl).hostname)
         const catalog = this.apiModels.get(id)
         const available = catalog?.length
           ? catalog
@@ -278,6 +287,7 @@ export class KnowledgeModels {
           ...(pinModel && entry.id === model ? { defaultFor: id } : {}),
           ...(pinModel && { displayName: entry.name }),
           label: name + ' · ' + entry.id,
+          ...(local && { local }),
           efforts: entry.efforts,
           defaultEffort: entry.defaultEffort,
           ...(kind !== 'local' &&
@@ -329,7 +339,7 @@ export class KnowledgeModels {
 
     return {
       label: model.label + ' · ' + origin,
-      local: ['localhost', '127.0.0.1', '[::1]'].includes(hostname),
+      local: localModelHost(hostname),
     }
   }
 
@@ -520,7 +530,7 @@ export class KnowledgeModels {
    * @param effort Reasoning level supported by the selected model.
    * @param signal Optional cancellation of an in-flight model request.
    * @param outputLimit 为本次回复预留的基础 token 数。
-   * @param purpose 画像分析首次请求、截断重试或工具代码生成。
+   * @param purpose 任务及其输出格式。
    * @param images 随当前请求发送的图片。
    */
   async complete(
@@ -530,7 +540,7 @@ export class KnowledgeModels {
     effort?: string,
     signal?: AbortSignal,
     outputLimit = 8192,
-    purpose?: 'initial' | 'retry' | 'tool',
+    purpose?: 'initial' | 'retry' | 'tool' | 'index-terms' | 'search-optimization',
     images: { mime: string; data: string }[] = [],
   ) {
     signal?.throwIfAborted()
@@ -614,9 +624,13 @@ export class KnowledgeModels {
         : type === 'gemini'
     const miniMax = kind !== 'local' && !gemini && miniMaxEfforts(model)
     const level = miniMax ? effort || miniMax.defaultEffort : effort
-    const profileAttempt = purpose === 'tool' ? undefined : purpose
+    const profileAttempt =
+      purpose === 'initial' || purpose === 'retry' ? purpose : undefined
     const streamChat =
       purpose === 'tool' && kind !== 'local' && !claude && !gemini && !responses
+    const indexTask = purpose === 'index-terms' || purpose === 'search-optimization'
+    const quickIndexTerms =
+      indexTask && (!effort || effort === 'off' || effort === 'none')
 
     // 云端 M4 的思考和正文共享输出额度。保持原分批大小，额外给思考留空间。
     if (miniMax && profileAttempt) {
@@ -752,10 +766,29 @@ export class KnowledgeModels {
             ? {
                 ...ollamaRequest(
                   body,
-                  connection.contextWindow || 32768,
-                  effort,
+                  quickIndexTerms
+                    ? Math.min(connection.contextWindow || 4096, 4096)
+                    : connection.contextWindow || 32768,
+                  indexTask ? effort || 'off' : effort,
                 ),
                 stream: false,
+                ...(purpose === 'index-terms' && {
+                  format: {
+                    type: 'object',
+                    properties: {
+                      terms: {
+                        type: 'array',
+                        maxItems: 8,
+                        items: { type: 'string' },
+                      },
+                    },
+                    required: ['terms'],
+                    additionalProperties: false,
+                  },
+                }),
+                ...(purpose === 'search-optimization' && {
+                  format: searchOptimizationFormat,
+                }),
               }
             : body,
         ),

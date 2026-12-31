@@ -21,6 +21,7 @@ const statusLabels: Record<OmniProgressRow['status'], string> = {
   running: '运行中',
   awaitingConfirmation: '待确认',
   completed: '已完成',
+  failed: '执行失败',
 }
 
 // #ifdef H5
@@ -123,6 +124,11 @@ const vSmoothHeight: ObjectDirective<HTMLElement> = {
               <view
                 v-else-if="task.status === 'completed'"
                 class="omni-task-completed"
+                aria-hidden="true"
+              />
+              <view
+                v-else-if="task.status === 'failed'"
+                class="omni-task-failed"
                 aria-hidden="true"
               />
               <text>{{ statusLabels[task.status] }}</text>

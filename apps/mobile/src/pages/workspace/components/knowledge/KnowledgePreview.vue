@@ -62,7 +62,6 @@ const props = defineProps<{
   error?: string
   notice?: string
   preferredFormatModel: string
-  segmenting?: boolean
   persistNote: (
     draft: KnowledgeNoteDraft,
     id?: string,
@@ -83,7 +82,6 @@ const emit = defineEmits<{
   folderFile: [id: string, path: string]
   daily: [source: KnowledgeSource, daily: boolean]
   reflection: [text: string]
-  segment: [id: string]
 }>()
 const disabled = computed(
   () => props.busy || props.switching || !props.connected,
@@ -421,7 +419,6 @@ const chapterDisabled = computed(
     disabled.value ||
     saving.value ||
     closing.value ||
-    !!props.segmenting ||
     (noteHasChanges.value && !canSave.value),
 )
 const chapterButtons = computed(() =>
@@ -835,17 +832,6 @@ async function changeChapter(direction: KnowledgeChapterDirection) {
             @click="emit('deleteSource', currentSource)"
           >
             删除资料
-          </button>
-          <button
-            v-if="notePage && savedNoteId"
-            class="knowledge-secondary"
-            hover-class="none"
-            :disabled="
-              toolsDisabled || saving || segmenting || saved !== revision
-            "
-            @click="savedNoteId && emit('segment', savedNoteId)"
-          >
-            {{ segmenting ? '正在分段…' : '模型辅助分段' }}
           </button>
           <button
             v-if="notePage"

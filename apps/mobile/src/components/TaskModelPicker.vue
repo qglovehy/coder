@@ -12,7 +12,7 @@ const props = defineProps<{
   label: string
   models: TaskPickerModel[]
   model: string
-  effort: string
+  effort?: string
   agent?: string
   fallbackToDefaultAgent?: boolean
   loading?: boolean
@@ -45,13 +45,13 @@ const options = computed(() => taskPickerModels(props.models))
 <template>
   <ModelControls
     selection-only
-    selection-effort
+    :selection-effort="effort !== undefined"
     :label="label"
     :follow-default-label="defaultLabel"
     :models="options"
     :connections="actions?.connections?.()"
     :model="model"
-    :effort="effort"
+    :effort="effort ?? ''"
     :fast="false"
     :disabled="Boolean(disabled || saving)"
     :prompt-disabled="disabled || saving"

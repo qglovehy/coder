@@ -908,7 +908,7 @@ test('桌宠工作台入口处理会话选择、重试、空态及设置和知�
 
     await page
       .locator('.knowledge-page-header')
-      .getByText('导出知识库', { exact: true })
+      .getByRole('button', { name: '导出知识库', exact: true })
       .waitFor()
 
     assert.equal(uninstallRequests, 0)
@@ -1153,11 +1153,11 @@ test('桌宠工作台入口处理会话选择、重试、空态及设置和知�
       const header = page
         .locator('.knowledge-page-header')
         .filter({ hasText: '个人知识库' })
-      const exportLibrary = header.getByText('导出知识库', { exact: true })
+      const exportLibrary = header.getByRole('button', { name: '导出知识库', exact: true })
 
-      await header.getByText('添加资料', { exact: true }).waitFor()
+      await header.getByRole('button', { name: '新建资料', exact: true }).waitFor()
 
-      const importLibrary = header.getByText('导入知识库', { exact: true })
+      const importLibrary = header.getByRole('button', { name: '导入知识库', exact: true })
 
       await importLibrary.waitFor()
 

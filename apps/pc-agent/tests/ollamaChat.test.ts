@@ -19,7 +19,7 @@ test('Ollama 使用明确的上下文窗口，思考、正文、用量及历史�
     think?: string | boolean
     options: { num_ctx: number; num_predict?: number }
     truncate: boolean
-    messages: { thinking?: string; content: string }[]
+    messages: { role: string; thinking?: string; content: string }[]
   }[] = []
   const server = createServer(async (req, res) => {
     if (req.url === '/api/version') {
@@ -75,6 +75,27 @@ test('Ollama 使用明确的上下文窗口，思考、正文、用量及历史�
       res.setHeader('Content-Type', 'application/json')
 
       res.end(JSON.stringify({ message: { content: '知识库整理结果' } }))
+
+      return
+    }
+
+    if (
+      body.model === 'qwen3.5:9b-q6_k' &&
+      body.messages
+        .slice(1)
+        .some((message: { role: string }) => message.role === 'system')
+    ) {
+      res.writeHead(500, { 'Content-Type': 'application/json' })
+
+      res.write('{"error":"Jinja Exception: System message ')
+
+      setImmediate(() => res.end('must be at the beginning."}'))
+
+      return
+    }
+
+    if (body.messages.at(-1).content === 'unavailable') {
+      res.writeHead(500).end('{"error":"runner crashed"}')
 
       return
     }
@@ -136,16 +157,19 @@ test('Ollama 使用明确的上下文窗口，思考、正文、用量及历史�
   /** 向当前私有适配器发送隔离测试请求。
    * @param input Responses 格式的用户消息和历史。
    * @param reasoning 本轮选择的模型及推理档位。
+   * @param instructions 会话的系统说明。
    */
   async function send(
     input: unknown,
     reasoning?: { model: string; effort: string },
+    instructions?: string,
   ) {
     return fetch(bridge.baseUrl + '/responses', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + bridge.apiKey },
       body: JSON.stringify({
         input,
+        instructions,
         tools: [{ type: 'web_search' }],
         ...(reasoning
           ? { model: reasoning.model, reasoning: { effort: reasoning.effort } }
@@ -257,6 +281,81 @@ test('Ollama 使用明确的上下文窗口，思考、正文、用量及历史�
 
     assert.equal(requests.at(-1)?.think, think)
   }
+
+  const instructions = '用中文回答。'
+  const history = [
+    { role: 'developer', content: '允许使用工具。' },
+    { role: 'user', content: '你好' },
+    { role: 'assistant', content: '你好！' },
+    { role: 'developer', content: '简短回答。' },
+    { role: 'user', content: '继续' },
+  ]
+  let before = requests.length
+  const tolerant = await send(history, undefined, instructions)
+
+  assert.equal(tolerant.status, 200)
+
+  await tolerant.text()
+
+  assert.equal(requests.length - before, 1)
+
+  assert.deepEqual(
+    requests[before].messages.map(({ role }) => role),
+    ['system', 'system', 'user', 'assistant', 'system', 'user'],
+  )
+
+  before = requests.length
+  const strictModel = { model: 'qwen3.5:9b-q6_k', effort: 'off' }
+  const strict = await send(history, strictModel, instructions)
+
+  assert.equal(strict.status, 200)
+
+  assert.ok((await strict.text()).includes('"type":"response.completed"'))
+
+  assert.equal(requests.length - before, 2)
+
+  assert.deepEqual(requests[before + 1].messages, [
+    {
+      role: 'system',
+      content: '用中文回答。\n\n允许使用工具。\n\n简短回答。',
+    },
+    { role: 'user', content: '你好' },
+    { role: 'assistant', content: '你好！' },
+    { role: 'user', content: '继续' },
+  ])
+
+  assert.equal(requests[before + 1].think, false)
+
+  assert.deepEqual(requests[before + 1].options, requests[before].options)
+
+  before = requests.length
+  const failed = await send(
+    [...history, { role: 'user', content: 'unavailable' }],
+    undefined,
+    instructions,
+  )
+
+  assert.equal(failed.status, 502)
+
+  await failed.text()
+
+  assert.equal(requests.length - before, 1)
+
+  before = requests.length
+  const overflowAfterRetry = await send(
+    [...history, { role: 'user', content: 'overflow' }],
+    strictModel,
+    instructions,
+  )
+
+  assert.equal(overflowAfterRetry.status, 400)
+
+  assert.equal(
+    (await overflowAfterRetry.json()).error.code,
+    'context_length_exceeded',
+  )
+
+  assert.equal(requests.length - before, 2)
 })
 
 test('Ollama 图片与工具参数正确转换，跨字节思考和工具返回可继续执行，不能只有思考就宣告成功', async () => {

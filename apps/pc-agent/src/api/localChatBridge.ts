@@ -6,6 +6,7 @@ import type { StoredApiConnection } from './ApiConnectionStore'
 import { directApiFetch } from './directFetch'
 import { chatChunks } from './chatChunks'
 import {
+  mergeOllamaSystemMessages,
   ollamaEndpoint,
   ollamaRequest,
   ollamaResponse,
@@ -569,6 +570,34 @@ export async function relayLocalChat(
   })
 }
 
+/** 读取有限的错误正文，并释放上游响应。
+ * @param response 上游返回的失败响应。
+ */
+async function readUpstreamError(response: Response) {
+  const reader = response.body?.getReader()
+  const chunks: Uint8Array[] = []
+  let remaining = 8192
+
+  try {
+    while (reader && remaining > 0) {
+      const { done, value } = await reader.read()
+
+      if (done) {
+        break
+      }
+      const chunk = value.subarray(0, remaining)
+
+      chunks.push(chunk)
+
+      remaining -= chunk.byteLength
+    }
+  } finally {
+    await reader?.cancel()
+  }
+
+  return Buffer.concat(chunks).toString('utf8')
+}
+
 /** 只监听回环地址，以随机口令保护单个接入的协议适配器。
  * @param connection 电脑端私有模型配置。
  * @param onError 测试注入的原始错误观察器，不向客户端传递服务端详情。
@@ -639,9 +668,17 @@ export async function startLocalChatBridge(
               chatBody.model,
             )
           : undefined
-      let upstream = await directApiFetch(
-        nativeEndpoint || connection.baseUrl + '/chat/completions',
-        {
+      const nativeRequest = nativeEndpoint
+        ? ollamaRequest(
+            chatBody,
+            connection.contextWindow || 32768,
+            effort && thinking?.efforts.includes(effort) ? effort : undefined,
+          )
+        : undefined
+      const upstreamUrl =
+        nativeEndpoint || connection.baseUrl + '/chat/completions'
+      const sendUpstream = (payload: Item) =>
+        directApiFetch(upstreamUrl, {
           method: 'POST',
           redirect: 'error',
           signal: controller.signal,
@@ -651,30 +688,32 @@ export async function startLocalChatBridge(
               ? { Authorization: 'Bearer ' + connection.apiKey }
               : {}),
           },
-          body: JSON.stringify(
-            nativeEndpoint
-              ? ollamaRequest(
-                  chatBody,
-                  connection.contextWindow || 32768,
-                  effort && thinking?.efforts.includes(effort)
-                    ? effort
-                    : undefined,
-                )
-              : chatBody,
-          ),
-        },
-      )
+          body: JSON.stringify(payload),
+        })
+      let upstream = await sendUpstream(nativeRequest ?? chatBody)
+      let upstreamError = upstream.ok ? '' : await readUpstreamError(upstream)
+
+      if (
+        nativeRequest &&
+        upstream.status === 500 &&
+        upstreamError.includes(
+          'Jinja Exception: System message must be at the beginning.',
+        )
+      ) {
+        const merged = mergeOllamaSystemMessages(nativeRequest)
+
+        if (merged) {
+          upstream = await sendUpstream(merged)
+
+          upstreamError = upstream.ok ? '' : await readUpstreamError(upstream)
+        }
+      }
 
       if (!upstream.ok) {
-        const reader = upstream.body?.getReader()
-        const head = await reader?.read()
-
-        await reader?.cancel()
-
         const overflow = new RegExp(
           'context.{0,100}(?:length|window)|prompt.{0,30}(?:too long|longer)|context_length_exceeded',
           'i',
-        ).test(new TextDecoder().decode(head?.value?.slice(0, 8192)))
+        ).test(upstreamError)
 
         res
           .writeHead(

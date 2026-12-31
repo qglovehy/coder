@@ -7,7 +7,7 @@ import {
   setInterval,
   setTimeout,
 } from 'node:timers'
-import { RagRepository } from './RagRepository.js'
+import { RagRepository, type RagCandidate } from './RagRepository.js'
 import {
   ragChunkingVersion,
   ragDocumentCuts,
@@ -462,7 +462,7 @@ export class RagIndex<Kind extends string = string> {
 
         const matches = db.search(question, vector, ragCandidateLimit)
         let supplemental:
-          { topic: string; matches: RagDocument<Kind>[] } | undefined
+          { topic: string; matches: RagCandidate<Kind>[] } | undefined
 
         if (followUp && followUpVector) {
           try {

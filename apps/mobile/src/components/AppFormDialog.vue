@@ -7,6 +7,7 @@ const props = withDefaults(
   defineProps<{
     visible: boolean
     title: string
+    bodyKey?: string
     busy?: boolean
     closeOnBackdrop?: boolean
     placement?: 'center' | 'right'
@@ -15,6 +16,7 @@ const props = withDefaults(
     escapeEnabled?: boolean
   }>(),
   {
+    bodyKey: '',
     busy: false,
     closeOnBackdrop: true,
     placement: 'center',
@@ -120,6 +122,7 @@ onBeforeUnmount(() =>
       <slot name="toolbar" />
 
       <view
+        :key="bodyKey"
         class="app-form-dialog-body"
         :class="{ 'app-form-dialog-body-contained': !scrollBody }"
       >

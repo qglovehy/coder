@@ -70,6 +70,7 @@ const component = compileComponent(new URL('KnowledgePreview.vue', directory), {
       files: ref([]),
       picking: ref(false),
       error: ref(''),
+      clear() {},
     }),
   },
   './KnowledgeImport.vue': empty,

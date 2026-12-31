@@ -2775,9 +2775,11 @@ export function useWorkspace(
     keepSidebar = false,
     moveDraft: boolean | 'if-empty' = false,
   ) {
+    const independentChat = projectId !== null && !projectId
+
     if (
       connecting.value ||
-      authentication.visible.value ||
+      (!independentChat && authentication.visible.value) ||
       creatingChat.value
     ) {
       return
@@ -2817,7 +2819,7 @@ export function useWorkspace(
       return
     }
 
-    if (projectId !== null && !projectId) {
+    if (independentChat) {
       const context = preferences.agentContext
       const provider = preferences.cliProvider
       const revision = composerRevision

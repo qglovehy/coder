@@ -624,20 +624,8 @@ const latestTurn = computed(() => {
 
   return turns?.[turns.length - 1]
 })
-const activeKnowledgeActivity = computed(() =>
-  workspace.currentKnowledgeScope.value.length &&
-  threads.current?.id === knowledgeActivity.value?.threadId &&
-  latestTurn.value?.id === knowledgeActivity.value?.previousTurnId
-    ? knowledgeActivity.value
-    : undefined,
-)
 const visibleCitations = computed(() => {
   const saved = latestTurn.value?.knowledgeCitations ?? []
-  const live = activeKnowledgeActivity.value
-
-  if (live && latestTurn.value?.status !== 'inProgress') {
-    return live.citations ?? []
-  }
 
   return workspace.currentKnowledgeScope.value.length
     ? saved
@@ -656,10 +644,7 @@ const rightPanelVisible = computed(
       : workspaceArea.value === 'chat') &&
     (rightPanelMemoryVisible.value ||
       preferences.rightPanel.prompts ||
-      (!personal.value &&
-        Boolean(
-          activeKnowledgeActivity.value || visibleCitations.value.length,
-        ))),
+      (!personal.value && Boolean(visibleCitations.value.length))),
 )
 const rightPanelWidth = computed(() =>
   Math.min(310, Math.max(228, width.value * 0.17)),
@@ -1172,11 +1157,10 @@ const sessionPromptDisabled = computed(
     composerSending.value ||
     (!threads.current && workspace.submitting.value),
 )
-const projectSelectionAvailable = computed(
+const chatDraftAvailable = computed(
   () =>
     connected.value &&
     !connecting.value &&
-    !workspace.authentication.visible.value &&
     !workspace.executionLoading.value &&
     !projectManagement.removing.value &&
     !threads.opening &&
@@ -1184,6 +1168,9 @@ const projectSelectionAvailable = computed(
     !attachmentLoading.value &&
     !workspace.creatingChat?.value &&
     !projectPicker.nativePicking.value,
+)
+const projectSelectionAvailable = computed(
+  () => chatDraftAvailable.value && !workspace.authentication.visible.value,
 )
 const workspaceControl = useAssistantWorkspace(
   assistant,
@@ -1420,11 +1407,15 @@ const pluginProjectId = computed(() =>
 )
 const knowledgeChanging = ref(false)
 const knowledgeCitation = ref<KnowledgeCitation>()
-const knowledgeActivityText = computed(() =>
-  knowledgeActivityLabel(
-    activeKnowledgeActivity.value,
-    visibleCitations.value.length,
-  ),
+const citationStatus = computed(() =>
+  knowledgeActivityLabel(undefined, visibleCitations.value.length),
+)
+const activeKnowledgeActivity = computed(() =>
+  workspace.currentKnowledgeScope.value.length &&
+  threads.current?.id === knowledgeActivity.value?.threadId &&
+  latestTurn.value?.id === knowledgeActivity.value?.previousTurnId
+    ? knowledgeActivity.value
+    : undefined,
 )
 const unsubscribeKnowledge = transport.subscribe((event) => {
   if (event.type === 'event' && event.action === 'thread.knowledgeRetrieval') {
@@ -1433,13 +1424,23 @@ const unsubscribeKnowledge = transport.subscribe((event) => {
     }
 
     if (activity.threadId === threads.current?.id) {
-      knowledgeActivity.value = {
-        ...activity,
-        previousTurnId: latestTurn.value?.id,
-      }
+      knowledgeActivity.value =
+        composerSubmitting.value || activity.stage === 'searching'
+          ? { ...activity, previousTurnId: latestTurn.value?.id }
+          : undefined
     }
   }
 })
+
+watch(
+  [composerSubmitting, connected],
+  ([submitting, online]) => {
+    if (!submitting || !online) {
+      knowledgeActivity.value = undefined
+    }
+  },
+  { flush: 'sync' },
+)
 
 watch(
   [() => threads.current?.id, () => preferences.agentContext],
@@ -2238,8 +2239,9 @@ const omniNewAssistantUnavailable = computed(
 )
 const omniNewChatUnavailable = computed(
   () =>
-    omniNewThreadUnavailable.value ||
-    !projectSelectionAvailable.value ||
+    !chatDraftAvailable.value ||
+    omniProjectChanging.value ||
+    (omniAssistant.value && assistantNewThreadUnavailable.value) ||
     workspace.submitting.value,
 )
 const omniProjectUnavailable = computed(
@@ -4286,7 +4288,7 @@ async function resetUsage() {
             personal ? assistantPromptDisabled : sessionPromptDisabled
           "
           :soul-progress="personal ? undefined : soulMemory.progress.value"
-          :knowledge-status="personal ? undefined : knowledgeActivityText"
+          :knowledge-status="personal ? undefined : citationStatus"
           :citations="personal ? undefined : visibleCitations"
           :knowledge-collapsed="
             rightPanelAutoCollapsed
@@ -4542,6 +4544,7 @@ async function resetUsage() {
         :question-busy="threads.questionBusy"
         :knowledge-disabled="!connected || connecting"
         :knowledge-owner="assistant.owner.value"
+        :knowledge-retrieval="activeKnowledgeActivity"
         :knowledge-enabled="
           Boolean(workspace.currentKnowledgeScope.value.length)
         "
@@ -4580,33 +4583,6 @@ async function resetUsage() {
         @decide="threads.approve"
       />
 
-      <view
-        v-if="
-          !personal &&
-          workspaceArea === 'chat' &&
-          activeKnowledgeActivity &&
-          knowledgeActivityText &&
-          (omniActive || mode !== 'expanded')
-        "
-        class="chat-knowledge-activity"
-        role="status"
-      >
-        <text>{{ knowledgeActivityText }}</text>
-        <view
-          v-if="activeKnowledgeActivity?.citations?.length"
-          class="chat-knowledge-citations"
-        >
-          <button
-            v-for="citation in activeKnowledgeActivity.citations"
-            :key="citation.number"
-            class="text-button"
-            hover-class="none"
-            @click="openKnowledgeCitation(citation)"
-          >
-            [{{ citation.number }}] {{ citation.title }}
-          </button>
-        </view>
-      </view>
       <OmniGreeting
         v-if="
           omniActive &&
@@ -5409,23 +5385,6 @@ async function resetUsage() {
 </template>
 
 <style scoped lang="scss">
-.chat-knowledge-activity {
-  padding: 4px 16px;
-  font-size: 12px;
-}
-.chat-knowledge-citations {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-}
-.chat-knowledge-citations button {
-  margin: 0;
-  padding: 2px 0;
-  background: transparent;
-  color: inherit;
-  font-size: inherit;
-  white-space: nowrap;
-}
 .settings-dialog {
   --app-form-dialog-width: 820px;
   --app-form-dialog-height: 680px;

@@ -1243,10 +1243,10 @@ for (const platform of ['h5', 'app'] as const) {
   )
 
   test(
-    platform + ' 工作目录的新聊天打开独立草稿，失败后可以重试',
+    platform + ' 关闭登录面板后可打开独立聊天，失败后可以重试',
     async (context) => {
       const f = fixture(platform, context, true, true)
-      const { projects, threads } = f.workspace
+      const { authentication, projects, threads } = f.workspace
       const assistant = f.assistant!
       const project = projects.groups[0]
       const control = (label: string) =>
@@ -1282,7 +1282,39 @@ for (const platform of ['h5', 'app'] as const) {
         assistant.draft.value = '小R 草稿'
         const session = assistant.session.value
 
+        authentication.state.value = { state: 'required' }
+
+        authentication.visible.value = true
+
         await click(control('开启小R全能模式'))
+
+        await click(control('模型与接入'))
+        const accessMenu = find(
+          f.root,
+          (element) =>
+            element.props.role === 'region' &&
+            element.props['aria-label'] === '模型与接入',
+        )!
+        const loginPanel = () =>
+          find(f.root, (element) => element.props.id === 'test-cli-login')
+
+        await click(
+          find(accessMenu, (element) => element.props['aria-checked'] === true)!,
+        )
+
+        await new Promise<void>((resolve) => setImmediate(resolve))
+
+        assert.ok(loginPanel())
+
+        await click(
+          find(f.root, (element) =>
+            String(element.props.class).split(' ').includes('omni-access-link'),
+          )!,
+        )
+
+        assert.equal(loginPanel(), undefined)
+
+        assert.equal(authentication.visible.value, true)
 
         await click(control('工作目录'))
 

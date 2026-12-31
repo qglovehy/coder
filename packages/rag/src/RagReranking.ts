@@ -1,8 +1,10 @@
+import type { RagCandidate } from './RagRepository.js'
 import { ragPassageKey, ragWords } from './RagText.js'
 import type { RagDocument } from './RagSource.js'
 
 export const ragCandidateLimit = 24
 const shortlistLimit = 12
+const strongSemanticDistance = 0.15
 const stopWords = new Set(
   '请 帮 我 你 他 她 它 它们 这 这个 这些 那 那个 那些 上面 上述 前面 了 吗 呢 的 和 与 有 后 介绍 说明 总结 一下 如何 怎么 什么 哪些 the a an it they them this that those what how why when where can do does did is are'.split(
     ' ',
@@ -22,9 +24,13 @@ const recoveryFollowUp = new RegExp(
 )
 
 type FollowUp = { query: string; topic: string }
-type RankedPassage<Document extends RagDocument> = {
-  passage: Document
+type FusedPassage<Kind extends string> = {
+  passage: RagCandidate<Kind>
   score: number
+  primaryDistance?: number
+  contextDistance?: number
+}
+type RankedPassage<Kind extends string> = FusedPassage<Kind> & {
   words: Set<string>
   bodyWords: Set<string>
 }
@@ -94,6 +100,7 @@ function terms(text: string) {
 function identifiers(text: string) {
   return new Set(
     text
+      .normalize('NFKC')
       .toLowerCase()
       .match(
         new RegExp(
@@ -130,23 +137,28 @@ function similarity(left: Set<string>, right: Set<string>) {
   return overlap / Math.max(1, left.size + right.size - overlap)
 }
 
-/** Shortlist by current-question relevance, then rank for context and coverage.
+/** Rank for relevance and coverage, then keep only passages with supporting evidence.
  * @param question Current user message.
  * @param original Hybrid candidates for the current message.
  * @param supplemental Hybrid candidates and topic for a context-dependent question.
  * @param limit Maximum number of fragments that can become citations.
  * @param compare Optional source preference for similarly relevant fragments.
  */
-export function rerankPassages<Document extends RagDocument>(
+export function rerankPassages<Kind extends string>(
   question: string,
-  original: Document[],
-  supplemental: { topic: string; matches: Document[] } | undefined,
+  original: RagCandidate<Kind>[],
+  supplemental: { topic: string; matches: RagCandidate<Kind>[] } | undefined,
   limit: number,
-  compare?: (left: Document, right: Document) => number,
+  compare?: (left: RagDocument<Kind>, right: RagDocument<Kind>) => number,
 ) {
-  const fused = new Map<string, { passage: Document; score: number }>()
+  const fused = new Map<string, FusedPassage<Kind>>()
 
-  for (const matches of [original, supplemental?.matches ?? []]) {
+  for (const [queryIndex, matches] of [
+    original,
+    supplemental?.matches ?? [],
+  ].entries()) {
+    const distanceKey = queryIndex === 0 ? 'primaryDistance' : 'contextDistance'
+
     matches.forEach((passage, rank) => {
       const key = ragPassageKey(passage)
       const existing = fused.get(key)
@@ -156,29 +168,33 @@ export function rerankPassages<Document extends RagDocument>(
         existing.score =
           Math.max(existing.score, score) +
           0.25 * Math.min(existing.score, score)
+
+        existing[distanceKey] = passage.distance
       } else {
-        fused.set(key, { passage, score })
+        fused.set(key, { passage, score, [distanceKey]: passage.distance })
       }
     })
   }
 
   const requested = terms(question.slice(0, 1200))
   const exact = identifiers(question.slice(0, 1200))
-  const topic = terms(supplemental?.topic ?? '')
+  const contextTerms = terms(supplemental?.topic ?? '')
+  const topic = new Set(contextTerms)
 
   for (const word of requested) {
     topic.delete(word)
   }
 
-  const ranked: RankedPassage<Document>[] = [...fused.values()]
+  const ranked: RankedPassage<Kind>[] = [...fused.values()]
     .sort((a, b) => b.score - a.score)
     .slice(0, ragCandidateLimit)
-    .map(({ passage, score }) => {
+    .map((candidate) => {
+      const { passage, score } = candidate
       const text = passage.title + '\n' + passage.text
       const words = terms(text)
 
       return {
-        passage,
+        ...candidate,
         words,
         bodyWords: terms(passage.text),
         score:
@@ -201,13 +217,13 @@ export function rerankPassages<Document extends RagDocument>(
     shortlistLimit,
   )
 
-  const selected: RankedPassage<Document>[] = []
+  const selected: RankedPassage<Kind>[] = []
   const uncovered = new Set([...requested, ...topic])
 
   /** Prefer topical evidence and new terms, with a penalty for repeated bodies.
    * @param candidate Passage still available for selection.
    */
-  function coverageScore(candidate: RankedPassage<Document>) {
+  function coverageScore(candidate: RankedPassage<Kind>) {
     const overlap = Math.max(
       0,
       ...selected.map(({ bodyWords }) =>
@@ -224,7 +240,7 @@ export function rerankPassages<Document extends RagDocument>(
     )
   }
 
-  while (shortlist.length && selected.length < limit) {
+  while (shortlist.length) {
     const scores = shortlist.map(coverageScore)
     const highest = Math.max(...scores)
     let best = scores.indexOf(highest)
@@ -249,5 +265,45 @@ export function rerankPassages<Document extends RagDocument>(
     }
   }
 
-  return selected.map(({ passage }) => passage)
+  const subject = contextTerms.size ? contextTerms : requested
+  const identifierTerms = exact.size
+    ? exact
+    : identifiers(supplemental?.topic ?? '')
+  const identifierPhrases = [...identifierTerms].map((id) =>
+    ragWords(id).join(' '),
+  )
+  const minimumTermMatches = Math.min(
+    subject.size,
+    Math.max(2, Math.ceil(subject.size / 2)),
+  )
+
+  return selected
+    .filter(({ passage, primaryDistance, contextDistance }) => {
+      const indexed = ' ' + passage.indexedWords + ' '
+
+      if (identifierPhrases.length) {
+        return identifierPhrases.some((phrase) =>
+          indexed.includes(' ' + phrase + ' '),
+        )
+      }
+
+      const matches = shared(subject, new Set(passage.indexedWords.split(' ')))
+
+      if (matches > 0 && matches >= minimumTermMatches) {
+        return true
+      }
+
+      if (!contextTerms.size) {
+        return (primaryDistance ?? Infinity) <= strongSemanticDistance
+      }
+
+      // A contextual synonym should match the expanded query better than the bare follow-up.
+      return (
+        contextDistance !== undefined &&
+        contextDistance <= strongSemanticDistance &&
+        (matches > 0 || contextDistance < (primaryDistance ?? Infinity))
+      )
+    })
+    .slice(0, Math.max(0, Math.ceil(limit)))
+    .map(({ passage }) => passage)
 }

@@ -193,7 +193,12 @@ type PreviewRead = {
   error?: string
 }
 const previewRead = shallowRef<PreviewRead>()
-const visiblePreview = computed(() => previewRead.value?.entry ?? preview.value)
+const switchingPreview = computed(() =>
+  Boolean(preview.value && previewRead.value && !previewRead.value.error),
+)
+const visiblePreview = computed(() => preview.value ?? previewRead.value?.entry)
+const browseFullList = ref(false)
+const createdNote = shallowRef<{ entry: KnowledgePreviewEntry; id: string }>()
 const settings = ref<KnowledgeSettings>({ ...defaultKnowledgeSettings })
 const segmentModel = computed(
   () => snapshot.value?.settings.segmentModelId ?? '',
@@ -580,21 +585,35 @@ const filteredNotes = computed(() =>
       (!noteSearchTerm.value || title.toLowerCase().includes(noteSearchTerm.value)),
   ),
 )
+const previewNotes = computed(() =>
+  props.page === 'overview' || browseFullList.value
+    ? notes.value
+    : filteredNotes.value,
+)
 const previewChapters = computed(() => {
   const entry = visiblePreview.value
 
-  if (props.page === 'sources' && entry?.sourceId && !entry.folderEntry) {
-    return knowledgeChapters(
-      filteredSources.value,
-      entry.sourceId,
-      sourceCategory,
-    )
-  }
+  if (
+    entry?.sourceId &&
+    !entry.folderEntry &&
+    (props.page === 'sources' || props.page === 'overview')
+  ) {
+    const sources =
+      props.page === 'overview' || browseFullList.value
+        ? sourceList.value
+        : filteredSources.value
 
-  if (notePage.value && entry?.documentId) {
+    return knowledgeChapters(sources, entry.sourceId, sourceCategory)
+  }
+  const created = createdNote.value
+  const documentId =
+    entry?.documentId ??
+    (created && created.entry === entry ? created.id : undefined)
+
+  if (documentId && (notePage.value || props.page === 'overview')) {
     return knowledgeChapters(
-      filteredNotes.value,
-      entry.documentId,
+      previewNotes.value,
+      documentId,
       ({ category, section }) => JSON.stringify([category, section || '']),
     )
   }
@@ -878,6 +897,8 @@ async function saveSource(source: KnowledgeCapture) {
     }
 
     if (page === 'sources' && props.page === page) {
+      browseFullList.value = true
+
       await loadPreview('source', id).catch(() => {
         if (props.page === page) {
           preview.value = {
@@ -1119,9 +1140,13 @@ function closePreview() {
   previewRead.value = undefined
 
   preview.value = undefined
+
+  createdNote.value = undefined
+
+  browseFullList.value = false
 }
 
-/** Show the selected entry immediately and replace its loading state after reading.
+/** Read the next entry while leaving the current preview visible.
  * @param entry Header and identity available before reading the full entry.
  * @param read Read the current entry on the connected computer.
  */
@@ -1136,8 +1161,6 @@ async function openPreviewRead(
   error.value = ''
 
   previewRead.value = request
-
-  preview.value = undefined
 
   try {
     if (!props.connected) {
@@ -1154,8 +1177,10 @@ async function openPreviewRead(
     if (previewRead.value === request) {
       previewRead.value = {
         ...request,
-        error: cause instanceof Error ? cause.message : '无法读取正文',
+        error: (cause instanceof Error && cause.message) || '无法读取正文',
       }
+
+      preview.value = undefined
     }
   }
 }
@@ -1196,9 +1221,15 @@ function openPreview(kind: 'source' | 'document', id: string, title?: string) {
 function openChapter(direction: KnowledgeChapterDirection) {
   const chapter = previewChapters.value?.[direction]
 
-  if (chapter && props.connected && !busy.value && !editingSource.value) {
+  if (
+    chapter &&
+    props.connected &&
+    !busy.value &&
+    !switchingPreview.value &&
+    !editingSource.value
+  ) {
     void openPreview(
-      props.page === 'sources' ? 'source' : 'document',
+      visiblePreview.value?.sourceId ? 'source' : 'document',
       chapter.id,
       chapter.title,
     )
@@ -1625,6 +1656,8 @@ function newNote() {
 
   notice.value = ''
 
+  browseFullList.value = true
+
   preview.value = { title: '新增条目', text: '', section: noteSection.value }
 }
 
@@ -1633,6 +1666,7 @@ function newNote() {
  * @param id Registered ID after the first save, or undefined for a new note.
  */
 async function saveNote(draft: KnowledgeNoteDraft, id?: string) {
+  const current = preview.value
   const category =
     props.page === 'notes'
       ? noteFilter.value === 'all'
@@ -1681,6 +1715,10 @@ async function saveNote(draft: KnowledgeNoteDraft, id?: string) {
     }
 
     await refresh().catch(() => {})
+
+    if (!id && current && preview.value === current && !previewRead.value) {
+      createdNote.value = { entry: current, id: saved.id }
+    }
 
     return saved
   } finally {
@@ -1909,7 +1947,7 @@ async function deleteSource(source: KnowledgeSource) {
     updateSearchSource(source.id)
 
     if (preview.value?.sourceId === source.id) {
-      preview.value = undefined
+      closePreview()
     }
 
     if (snapshot.value) {
@@ -2957,10 +2995,10 @@ async function deleteSource(source: KnowledgeSource) {
   />
   <KnowledgePreview
     v-if="visiblePreview"
-    :key="visiblePreview.folderEntry || visiblePreview.documentId || visiblePreview.sourceId || visiblePreview.title"
     :preview="visiblePreview"
     :chapters="previewChapters"
-    :loading="!!previewRead && !previewRead.error"
+    :loading="!!previewRead && !previewRead.error && !switchingPreview"
+    :switching="switchingPreview"
     :load-error="previewRead?.error"
     :sections="noteSections"
     :sources="sourceList"
@@ -2971,7 +3009,7 @@ async function deleteSource(source: KnowledgeSource) {
       notePage &&
       !visiblePreview.sourceId &&
       (!visiblePreview.documentId ||
-        filteredNotes.some(({ id }) => id === visiblePreview?.documentId))
+        previewNotes.some(({ id }) => id === visiblePreview?.documentId))
     "
     :daily-available="page === 'sources'"
     :busy="busy"

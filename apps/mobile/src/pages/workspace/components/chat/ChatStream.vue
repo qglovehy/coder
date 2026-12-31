@@ -32,7 +32,9 @@ import {
 import { CONVERSATION_HISTORY_LIMIT } from '@coder/protocol/thread'
 import type { ApiConnection } from '@coder/protocol/apiConnections'
 import type { KnowledgeCitation } from '@coder/protocol/personalKnowledge'
+import type { KnowledgeRetrievalActivity } from '@coder/protocol/knowledgeEmbedding'
 import KnowledgeCitationList from '@/components/KnowledgeCitationList.vue'
+import { knowledgeActivityLabel } from '../knowledge/knowledgeActivityLabel'
 import { transport } from '@/services/transport'
 import { useTurnKnowledge } from '@/composables/useTurnKnowledge'
 import TurnKnowledgeButton from './TurnKnowledgeButton.vue'
@@ -60,6 +62,7 @@ const props = defineProps<{
   knowledgeDisabled?: boolean
   knowledgeOwner?: number
   knowledgeEnabled?: boolean
+  knowledgeRetrieval?: KnowledgeRetrievalActivity
   runtimeError?: string
   olderTurns?: RemoteTurn[]
   hasOlderHistory?: boolean
@@ -399,9 +402,13 @@ function choiceMessage(item: RemoteItem): RemoteItem {
   return { ...item, text: choices.value.get(item.id)!.before }
 }
 const anchorKey = ref('')
+const knowledgeStatus = computed(() =>
+  knowledgeActivityLabel(props.knowledgeRetrieval),
+)
 type ChatRow =
   | ReturnType<typeof chatConversationRows>[number]
   | { key: string; kind: 'error'; text: string }
+  | { key: string; kind: 'knowledge'; text: string; searching: boolean }
 const rows = computed<ChatRow[]>(() => [
   ...chatConversationRows(turns.value, props.questions || []),
   ...(props.runtimeError &&
@@ -411,6 +418,16 @@ const rows = computed<ChatRow[]>(() => [
           key: 'runtime-error',
           kind: 'error' as const,
           text: props.runtimeError,
+        },
+      ]
+    : []),
+  ...(knowledgeStatus.value
+    ? [
+        {
+          key: 'knowledge-retrieval',
+          kind: 'knowledge' as const,
+          text: knowledgeStatus.value,
+          searching: props.knowledgeRetrieval?.stage === 'searching',
         },
       ]
     : []),
@@ -527,7 +544,11 @@ watch(
     <view
       v-else-if="
         !thread ||
-        (!turns.length && !runtimeError && !hasOlderHistory && !historyReduced)
+        (!turns.length &&
+          !runtimeError &&
+          !knowledgeStatus &&
+          !hasOlderHistory &&
+          !historyReduced)
       "
       class="empty-chat"
     >
@@ -601,6 +622,15 @@ watch(
           role="alert"
           >{{ localizeUsageLimitError(row.text) }}</text
         >
+
+        <view
+          v-else-if="row.kind === 'knowledge'"
+          class="turn-knowledge-status"
+          role="status"
+        >
+          <view v-if="row.searching" class="thinking-dot" aria-hidden="true" />
+          <text>{{ row.text }}</text>
+        </view>
 
         <view
           v-else-if="row.kind === 'item'"
@@ -853,6 +883,23 @@ watch(
 }
 .message-choices {
   margin-top: 12px;
+}
+.turn-knowledge-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 4px 10px;
+  color: var(--neutral-aa);
+  font-size: 13px;
+  line-height: 20px;
+}
+.turn-knowledge-status .thinking-dot {
+  flex: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn-knowledge-status .thinking-dot {
+    animation: none;
+  }
 }
 .chat-container {
   position: relative;

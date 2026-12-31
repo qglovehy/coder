@@ -100,15 +100,20 @@ test('private memory reranks a follow-up using the same conversation history', a
   const question = '那怎么恢复？'
   const history = ['介绍发票审批流程']
   const [notes, privateNotes] = await Promise.all([
-    f.index.recall(question, 1300, 1, history),
+    f.index.recall(question, 1300, 4, history),
     other.index.recall(question, 1300, 1, history),
   ])
 
-  assert.equal(notes[0]?.id, 'billing')
+  assert.deepEqual(
+    notes.map(({ id }) => id),
+    ['billing'],
+  )
 
   assert.equal(privateNotes[0]?.id, 'private')
 
-  assert.ok(f.requests.flat().includes('query: ' + question + '\n' + history[0]))
+  assert.ok(
+    f.requests.flat().includes('query: ' + question + '\n' + history[0]),
+  )
 })
 
 test('long memory is chunked and only relevant fragments fit the injection budget', async (context) => {

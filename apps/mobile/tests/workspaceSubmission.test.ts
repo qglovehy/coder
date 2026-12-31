@@ -261,7 +261,7 @@ test('工作区额度推送从 12% 跳到 9% 时弹出提醒，无需打开会�
   }
 })
 
-test('新聊天创建独立分类，重复点击只请求一次，项目入口仍保留指定归属', async (context) => {
+test('未登录可打开独立聊天草稿，重复点击只请求一次，发送仍需登录', async (context) => {
   context.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
 
   setActivePinia(createPinia())
@@ -305,6 +305,7 @@ test('新聊天创建独立分类，重复点击只请求一次，项目入口�
       turns: [],
     }
 
+    workspace.authentication.state.value = { state: 'required' }
     const pending = workspace.newThread()
 
     await workspace.newThread()
@@ -326,6 +327,20 @@ test('新聊天创建独立分类，重复点击只请求一次，项目入口�
     )
 
     assert.ok(projects.groups.some((group) => group.id === 'general-chat'))
+
+    workspace.draft.value = '登录后发送'
+
+    assert.equal(await workspace.send(), undefined)
+
+    assert.equal(workspace.draft.value, '登录后发送')
+
+    await workspace.newThread('repository')
+
+    assert.equal(projects.currentProjectId, 'general-chat')
+
+    assert.deepEqual(requests, ['project.chat'])
+
+    workspace.authentication.state.value = { state: 'authenticated' }
 
     await workspace.newThread('repository')
 

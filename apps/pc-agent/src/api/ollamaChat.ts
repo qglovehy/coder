@@ -250,6 +250,38 @@ export function ollamaRequest(
   }
 }
 
+/** 为只接受一条开头系统说明的模板合并纯文本说明，保留聊天和工具消息的顺序。
+ * @param request 被 Ollama 模板拒绝的原生聊天请求。
+ */
+export function mergeOllamaSystemMessages(
+  request: ReturnType<typeof ollamaRequest>,
+) {
+  const { messages } = request
+  const system = messages.filter((message) => message.role === 'system')
+
+  if (
+    !system.length ||
+    (system.length === 1 && system[0] === messages[0]) ||
+    system.some(
+      (message) =>
+        typeof message.content !== 'string' || message.images?.length,
+    )
+  ) {
+    return undefined
+  }
+
+  return {
+    ...request,
+    messages: [
+      {
+        ...system[0],
+        content: system.map((message) => message.content).join('\n\n'),
+      },
+      ...messages.filter((message) => message.role !== 'system'),
+    ],
+  }
+}
+
 /** 把原生逐行流转换为统一 SSE，思考、工具、用量和错误交给同一兼容层处理。
  * @param response Ollama 原生流式响应。
  */

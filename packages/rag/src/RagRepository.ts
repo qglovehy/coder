@@ -12,7 +12,14 @@ type PassageRow<Kind extends string> = Omit<
   'tags' | 'chunkPlan' | 'path'
 > & {
   path: string | null
+  indexedWords: string
 }
+
+export type RagCandidate<Kind extends string> = RagDocument<Kind> & {
+  indexedWords: string
+  distance?: number
+}
+
 /** Transactional storage for source versions, excerpts and both search indexes. */
 export class RagRepository<Kind extends string = string> {
   private db: SqliteStore
@@ -199,6 +206,9 @@ export class RagRepository<Kind extends string = string> {
         )
       : []
     const scores = new Map<number, number>()
+    const distances = new Map(
+      semantic.map(({ rowid, distance }) => [rowid, distance]),
+    )
 
     for (const matches of [semantic, keyword]) {
       matches.forEach(({ rowid }, rank) =>
@@ -210,13 +220,20 @@ export class RagRepository<Kind extends string = string> {
 
     return [...scores]
       .sort((a, b) => b[1] - a[1])
-      .map(([rowid]) =>
-        this.db.get<PassageRow<Kind>>(
-          'SELECT * FROM passages WHERE rowid=?',
+      .map(([rowid]): RagCandidate<Kind> => {
+        const { path, ...passage } = this.db.get<PassageRow<Kind>>(
+          `SELECT passages.*, keywords.words AS indexedWords
+           FROM passages JOIN keywords ON keywords.rowid=passages.rowid
+           WHERE passages.rowid=?`,
           rowid,
-        )!,
-      )
-      .map(({ path, ...passage }) => ({ ...passage, path: path ?? undefined }))
+        )!
+
+        return {
+          ...passage,
+          path: path ?? undefined,
+          distance: distances.get(rowid),
+        }
+      })
       .filter((passage) => {
         const key = ragPassageKey(passage)
 

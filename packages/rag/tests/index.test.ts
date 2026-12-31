@@ -14,6 +14,7 @@ import {
 import { RagRepository } from '../src/RagRepository'
 import { rerankPassages } from '../src/RagReranking'
 import { groupRagPassages } from '../src/RagChunking'
+import { ragWords } from '../src/RagText'
 
 test('keeps headings and image descriptions in order without indexing image paths', () => {
   assert.deepEqual(
@@ -248,7 +249,7 @@ test('RAG expands follow-up recall, keeps explicit new queries independent and f
 
   assert.deepEqual(
     citations?.map(({ number }) => number),
-    [4, 5, 6, 7, 8, 9],
+    [4],
   )
 
   assert.ok(requests.includes('query: ' + question + '\n' + history[0]))
@@ -261,6 +262,8 @@ test('RAG expands follow-up recall, keeps explicit new queries independent and f
     false,
   )
 
+  assert.ok(unrelated?.every(({ title }) => title.startsWith('付款流程 ')))
+
   assert.deepEqual(requests, ['query: 付款失败怎么恢复？'])
 
   for (const failure of ['error', 'timeout'] as const) {
@@ -268,6 +271,82 @@ test('RAG expands follow-up recall, keeps explicit new queries independent and f
 
     assert.deepEqual(await index.retrieve(question, { history }), primary)
   }
+})
+
+test('RAG leaves out weak vector neighbors and incidental keywords without losing synonyms', async (context) => {
+  const folder = mkdtempSync(join(tmpdir(), 'coder-rag-relevance-'))
+  const documents = [
+    {
+      id: 'lexical',
+      title: 'Invoice reconciliation',
+      text: 'Check both amounts.',
+    },
+    { id: 'synonym', title: '账单核对', text: '逐笔检查账单和付款金额。' },
+    {
+      id: 'neighbor',
+      title: 'Garden schedule',
+      text: 'Water plants on Monday.',
+    },
+    {
+      id: 'incidental',
+      title: 'Invoice stationery',
+      text: 'Use thicker paper.',
+    },
+    {
+      id: 'misleading',
+      title: 'Office snacks',
+      text: 'Order more tea on Friday.',
+    },
+  ]
+  const vectors = new Map([
+    ['query: invoice reconciliation', Float32Array.of(1, 0, 0)],
+    ['query: travel booking', Float32Array.of(0, 0, 1)],
+    ['passage: 账单核对', Float32Array.of(0.9, 0.436, 0)],
+    ['passage: Garden schedule', Float32Array.of(0.8, 0.6, 0)],
+    ['passage: Office snacks', Float32Array.of(0, 0.6, 0.8)],
+  ])
+  const index = new RagIndex(
+    {
+      directory: () => folder,
+      documents: async function* () {
+        for (const document of documents) {
+          yield {
+            ...document,
+            date: '2026-01-01',
+            kind: 'source',
+            category: 'notes',
+          }
+        }
+      },
+    },
+    {
+      revision: 'test',
+      embed: async (values) =>
+        values.map(
+          (value) =>
+            vectors.get(value.split('\n', 1)[0]) ?? Float32Array.of(0, 1, 0),
+        ),
+    },
+  )
+
+  context.after(async () => {
+    await index.close()
+
+    unlinkSync(join(folder, 'index.sqlite'))
+
+    rmdirSync(folder)
+  })
+
+  await index.refresh()
+
+  const citations = await index.retrieve('invoice reconciliation')
+
+  assert.deepEqual(
+    citations?.map(({ id }) => id),
+    ['lexical', 'synonym'],
+  )
+
+  assert.deepEqual(await index.retrieve('travel booking'), [])
 })
 
 test('RAG promotes exact identifiers from deeper candidates and favors complementary excerpts', () => {
@@ -283,26 +362,28 @@ test('RAG promotes exact identifiers from deeper candidates and favors complemen
     ...source,
     id: 'other-' + index,
     text: 'Recovery for E5030 service ' + index,
+    distance: 0,
   }))
   const restart = 'E503 recovery: restart the worker and verify the response.'
   const verify = 'E503 recovery: inspect the logs after reboot.'
 
-  const passages = rerankPassages(
-    'E503 recovery',
-    [
-      ...originals,
-      { ...source, text: restart },
-      { ...source, id: 'copy', title: 'Recovery copy', text: restart },
-      { ...source, text: verify },
-    ],
-    undefined,
-    2,
-  )
+  const candidates = [
+    ...originals,
+    { ...source, text: restart },
+    { ...source, id: 'copy', title: 'Recovery copy', text: restart },
+    { ...source, text: verify },
+  ].map((passage) => ({
+    ...passage,
+    indexedWords: ragWords(passage.title + '\n' + passage.text).join(' '),
+  }))
+  const passages = rerankPassages('Ｅ５０３ recovery', candidates, undefined, 6)
 
   assert.deepEqual(
-    passages.map(({ text }) => text),
+    passages.slice(0, 2).map(({ text }) => text),
     [restart, verify],
   )
+
+  assert.ok(passages.every(({ text }) => text === restart || text === verify))
 })
 
 test('a new source kind uses common ingestion, tag search, chunk plans and removal', async (context) => {

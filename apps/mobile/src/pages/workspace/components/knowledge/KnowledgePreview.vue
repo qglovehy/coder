@@ -42,6 +42,7 @@ const props = defineProps<{
   preview: KnowledgePreviewEntry
   chapters?: KnowledgeChapters
   loading?: boolean
+  switching?: boolean
   loadError?: string
   sections: string[]
   sources: KnowledgeSource[]
@@ -84,17 +85,21 @@ const emit = defineEmits<{
   reflection: [text: string]
   segment: [id: string]
 }>()
-const disabled = computed(() => props.busy || !props.connected)
+const disabled = computed(
+  () => props.busy || props.switching || !props.connected,
+)
 const waitingForBody = computed(() => props.loading || !!props.loadError)
 const { articleFile } = useWebPage()
 const canEditSource = computed(() => props.currentSource && !props.previewOnly)
-const contentKey = computed(() =>
+const entryKey = computed(() =>
   JSON.stringify([
     props.preview.sourceId,
     props.preview.documentId,
     props.preview.folderEntry,
-    props.editingSource,
   ]),
+)
+const contentKey = computed(() =>
+  JSON.stringify([entryKey.value, props.editingSource]),
 )
 
 const editor = ref<NoteEditor>()
@@ -180,6 +185,7 @@ const canSave = computed(
 )
 const revision = computed(() =>
   JSON.stringify([
+    entryKey.value,
     noteTitle.value.trim(),
     section.value.trim(),
     editor.value?.markdown.trim(),
@@ -207,13 +213,14 @@ const saveStatus = computed(() =>
 )
 
 watch(
-  () => editor.value?.ready,
-  (ready) => {
-    if (ready && props.preview.documentId && editor.value) {
+  [editor, () => editor.value?.ready],
+  ([surface, ready]) => {
+    if (ready && props.preview.documentId && surface) {
       saved.value = JSON.stringify([
+        entryKey.value,
         props.preview.title,
         props.preview.section || '',
-        editor.value.initialMarkdown.trim(),
+        surface.initialMarkdown.trim(),
         props.preview.formattedMarkdown ?? undefined,
         0,
       ])
@@ -221,6 +228,24 @@ watch(
   },
   { flush: 'post' },
 )
+
+watch(entryKey, () => {
+  savedNoteId.value = props.preview.documentId
+
+  saved.value = undefined
+
+  saveError.value = ''
+
+  showGroupPicker.value = props.sections.length > 0
+
+  noteOriginals.clear()
+
+  removedNoteOriginals.value = []
+
+  attachmentRevision.value = 0
+
+  attachmentDisplayRevision.value = 0
+})
 
 /** Save a stable snapshot and keep the mounted editor and its history. */
 async function persistDraft() {
@@ -320,6 +345,15 @@ function closePreview() {
     void saveAndClose()
   } else {
     emit('close')
+  }
+}
+
+/** Save a new note as it enters preview so it can be found in its group. */
+function toggleNotePreview() {
+  formatted.value = !formatted.value
+
+  if (formatted.value && !savedNoteId.value && canSave.value) {
+    void save()
   }
 }
 
@@ -442,6 +476,7 @@ async function changeChapter(direction: KnowledgeChapterDirection) {
       'knowledge-preview-chapters': showChapters,
     }"
     :title="preview.title"
+    :body-key="entryKey"
     :busy="!waitingForBody && (busy || saving || closing)"
     :scroll-body="!waitingForBody && !editingSource && (!notePage || formatted)"
     :escape-enabled="!dialogNotice && !articleFile"
@@ -539,6 +574,7 @@ async function changeChapter(direction: KnowledgeChapterDirection) {
       :key="contentKey"
       class="knowledge-page knowledge-form knowledge-detail-content"
       :class="{ 'note-content': notePage }"
+      :aria-busy="switching || undefined"
     >
       <KnowledgeImport
         v-if="canEditSource && editingSource && currentSource"
@@ -816,7 +852,7 @@ async function changeChapter(direction: KnowledgeChapterDirection) {
             class="knowledge-secondary"
             hover-class="none"
             :disabled="toolsDisabled || !editor?.ready"
-            @click="formatted = !formatted"
+            @click="toggleNotePreview"
           >
             {{ formatted ? '继续编辑' : '预览' }}
           </button>

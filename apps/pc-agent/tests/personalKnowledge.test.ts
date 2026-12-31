@@ -65,20 +65,41 @@ test(
       daily: false,
     })
 
+    library.handle('knowledge.import', {
+      title: '付款流程',
+      type: 'document',
+      date: '2026-12-01',
+      text: '付款失败后恢复交易。',
+      daily: false,
+    })
+
     while (library.busy && !t.signal.aborted) {
       await delay(10)
     }
 
     const question = '那失败后怎么恢复？'
 
-    assert.equal(await library.conversationContext(question, 'all'), undefined)
+    assert.match(
+      (await library.conversationContext(question, 'all')) ?? '',
+      new RegExp('付款流程', 'u'),
+    )
+
+    const contextual = await library.conversationContext(
+      question,
+      'all',
+      undefined,
+      2,
+      ['介绍向量索引'],
+    )
 
     assert.match(
-      (await library.conversationContext(question, 'all', undefined, 2, [
-        '介绍向量索引',
-      ])) ?? '',
-      new RegExp('"number":3,"title":"向量索引","date":"2026-12-01","excerpt":"校验分片，重建本地索引。"'),
+      contextual ?? '',
+      new RegExp(
+        '"number":3,"title":"向量索引","date":"2026-12-01","excerpt":"校验分片，重建本地索引。"',
+      ),
     )
+
+    assert.doesNotMatch(contextual ?? '', new RegExp('付款流程', 'u'))
   },
 )
 

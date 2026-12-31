@@ -363,13 +363,13 @@ export interface KnowledgeIndexTermsBackfill {
   jobId?: string
   operation?: 'restore'
   status: 'running' | 'completed' | 'failed' | 'cancelled'
-  /** Number of materials updated by the job. */
+  /** Materials successfully updated, including results saved by earlier optimization jobs. */
   processed: number
-  /** Number of attempted materials, including failures and empty results. */
+  /** Materials attempted or already optimized, including failures and empty results. */
   checked?: number
   /** Number of materials whose extraction failed in this run. */
   failed?: number
-  /** Materials in the current run, once the index has finished preparing them. */
+  /** Materials covered by the job, once the index has finished preparing them. */
   total?: number
 }
 

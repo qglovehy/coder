@@ -3903,9 +3903,10 @@ test(
 
     const snapshotReads = await page.evaluate(() => window.knowledgeStatusCalls)
     const daily = page.getByRole('switch', { name: '每天记录 Soul 进展' })
-    const progress = page.getByRole('progressbar', { name: '正在优化知识库搜索' })
+    const progress = page.getByRole('progressbar', { name: '已优化资料' })
     const consent = page.getByRole('dialog', { name: '使用线上模型优化搜索' })
     const stop = page.getByRole('button', { name: '停止优化', exact: true })
+    const resume = page.getByRole('button', { name: '继续优化', exact: true })
     const stopDialog = page.getByRole('dialog', { name: '停止优化？' })
 
     await page.evaluate(() => window.showKnowledgeOverview())
@@ -3933,12 +3934,18 @@ test(
     await daily.click()
 
     await page.evaluate(() => window.setSearchOptimization({
-      status: 'running', processed: 1, checked: 1, total: 4,
+      status: 'running', processed: 13, checked: 14, total: 20, failed: 1,
     }))
 
     await progress.waitFor()
 
-    assert.equal(await progress.getAttribute('aria-valuenow'), '25')
+    assert.equal(await progress.getAttribute('aria-valuenow'), '65')
+
+    await page.getByText('13 / 20 份', { exact: true }).waitFor()
+
+    await page.getByText('还有 6 份待处理。', { exact: true }).waitFor()
+
+    await page.getByText('1 份优化失败，可在本次结束后重试。').waitFor()
 
     assert.equal(await daily.getAttribute('aria-checked'), 'true')
 
@@ -3962,7 +3969,7 @@ test(
 
     await stopDialog.getByRole('button', { name: '停止优化', exact: true }).click()
 
-    await page.getByText('已停止优化。已优化的 1 份资料会保留', { exact: false }).waitFor()
+    await page.getByText('已停止优化。已优化的 13 份资料会保留。本次有 1 份优化失败。', { exact: false }).waitFor()
 
     assert.deepEqual(await page.evaluate(() => window.stopSearchOptimizationRequest), {
       jobId: 'optimization-1',
@@ -3970,24 +3977,32 @@ test(
 
     await progress.waitFor({ state: 'hidden' })
 
-    assert.equal(await fill.isEnabled(), true)
+    assert.equal(await resume.isEnabled(), true)
 
     assert.equal(await stop.count(), 0)
 
-    await fill.click()
+    await resume.click()
 
     await consent.getByRole('button', { name: '发送并优化' }).click()
 
     await page.getByText('正在统计待优化的资料…').waitFor()
 
+    await page.evaluate(() => window.setSearchOptimization({
+      status: 'running', processed: 13, checked: 13, total: 20,
+    }))
+
+    await page.getByText('13 / 20 份', { exact: true }).waitFor()
+
+    await page.getByText('还有 7 份待处理。', { exact: true }).waitFor()
+
     await page.evaluate(() =>
       window.setSearchOptimization({
-        status: 'failed', processed: 1, checked: 4, total: 4, failed: 1,
+        status: 'failed', processed: 19, checked: 20, total: 20, failed: 1,
       }),
     )
 
     await page
-      .getByText('已优化 1 份资料，1 份失败。可以重试未完成的资料。')
+      .getByText('已优化 19 份资料，1 份失败。可以重试未完成的资料。')
       .waitFor()
 
     assert.equal(await fill.isEnabled(), true)
@@ -3999,12 +4014,12 @@ test(
     await page.getByText('正在统计待优化的资料…').waitFor()
 
     await page.evaluate(() => window.setSearchOptimization({
-      status: 'completed', processed: 1, checked: 1, total: 1,
+      status: 'completed', processed: 20, checked: 20, total: 20,
     }))
 
     const complete = page.getByRole('dialog', { name: '优化完成', exact: true })
 
-    await complete.getByText('已优化 1 份资料。', { exact: true }).waitFor()
+    await complete.getByText('已优化 20 份资料。', { exact: true }).waitFor()
 
     await complete.getByRole('button', { name: '知道了' }).click()
 

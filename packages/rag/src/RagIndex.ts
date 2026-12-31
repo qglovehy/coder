@@ -594,6 +594,25 @@ export class RagIndex<Kind extends string = string> {
         return
       }
 
+      if (optimizing) {
+        // Count saved results for the current document revisions, including earlier runs.
+        backfill.processed = 0
+
+        for (const [key, { revision }] of materials) {
+          if (revisions.get(key) === revision + searchOptimizationRevision) {
+            backfill.processed++
+          }
+        }
+
+        for (const [key, revision] of backfill.failedMaterials) {
+          if (materials.get(key)?.revision !== revision) {
+            backfill.failedMaterials.delete(key)
+          }
+        }
+
+        backfill.checked = backfill.processed + backfill.failedMaterials.size
+      }
+
       const pending = [...materials].filter(
         ([key, { revision, baseRevision }]) => {
           const stored = revisions.get(key)

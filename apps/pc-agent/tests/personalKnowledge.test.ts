@@ -122,7 +122,7 @@ test(
     )
     const calls: string[] = []
     let invalid = true
-    let blockThirdRequest = false
+    let blockRequestAt = 0
     let pendingSignal: AbortSignal | undefined
     const models = {
       list: () => [model],
@@ -145,7 +145,7 @@ test(
 
         calls.push(title)
 
-        if (blockThirdRequest && calls.length === 3) {
+        if (calls.length === blockRequestAt) {
           pendingSignal = signal
 
           await delay(60_000, undefined, {
@@ -296,9 +296,9 @@ test(
 
     assert.deepEqual(progress(), {
       status: 'completed',
-      checked: 1,
-      processed: 1,
-      total: 1,
+      checked: 2,
+      processed: 2,
+      total: 2,
     })
 
     library.close()
@@ -322,9 +322,9 @@ test(
 
     assert.deepEqual(progress(), {
       status: 'completed',
-      checked: 0,
-      processed: 0,
-      total: 0,
+      checked: 2,
+      processed: 2,
+      total: 2,
     })
 
     library.handle('knowledge.configureIndexTerms', { modelId: '' })
@@ -371,7 +371,7 @@ test(
 
     library.handle('knowledge.configureIndexTerms', { modelId: model.id })
 
-    blockThirdRequest = true
+    blockRequestAt = 3
     const running = library.handle(
       'knowledge.optimizeSearch',
       request,
@@ -410,11 +410,46 @@ test(
 
     calls.length = 0
 
-    blockThirdRequest = false
+    pendingSignal = undefined
 
-    library.handle('knowledge.optimizeSearch', request)
+    blockRequestAt = 1
+
+    const resumed = library.handle(
+      'knowledge.optimizeSearch',
+      request,
+    ) as KnowledgeIndexTermsBackfill
 
     library.handle('knowledge.stopSearchOptimization', { jobId: running.jobId })
+
+    while (!pendingSignal) {
+      await delay(10, undefined, { signal: t.signal })
+    }
+
+    assert.deepEqual(progress(), {
+      status: 'running',
+      checked: 1,
+      processed: 1,
+      total: 2,
+    })
+
+    assert.deepEqual(calls, [pendingTitle])
+
+    library.handle('knowledge.stopSearchOptimization', { jobId: resumed.jobId })
+
+    await waitForIndex()
+
+    assert.deepEqual(progress(), {
+      status: 'cancelled',
+      checked: 1,
+      processed: 1,
+      total: 2,
+    })
+
+    calls.length = 0
+
+    blockRequestAt = 0
+
+    library.handle('knowledge.optimizeSearch', request)
 
     await waitForIndex()
 
@@ -422,9 +457,9 @@ test(
 
     assert.deepEqual(progress(), {
       status: 'completed',
-      checked: 1,
-      processed: 1,
-      total: 1,
+      checked: 2,
+      processed: 2,
+      total: 2,
     })
 
     assert.match(

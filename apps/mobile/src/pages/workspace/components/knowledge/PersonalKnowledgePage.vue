@@ -250,6 +250,15 @@ const optimizingSearch = computed(
     searchOptimization.value?.status === 'running' &&
     searchOptimization.value.operation !== 'restore',
 )
+const pendingSearchOptimization = computed(() => {
+  const job = searchOptimization.value
+
+  if (job?.operation === 'restore' || job?.total === undefined) {
+    return 0
+  }
+
+  return Math.max(0, job.total - (job.checked ?? job.processed + (job.failed ?? 0)))
+})
 const optimizationResult = computed(() => {
   const job = searchOptimization.value
   const restoring = job?.operation === 'restore'
@@ -267,7 +276,11 @@ const optimizationResult = computed(() => {
   }
 
   if (job?.status === 'cancelled' && !restoring) {
-    return `已停止优化。已优化的 ${job.processed} 份资料会保留，下次开始时继续处理剩余资料。`
+    const saved =
+      job.total === undefined ? '已优化的资料' : `已优化的 ${job.processed} 份资料`
+    const failed = job.failed ? `本次有 ${job.failed} 份优化失败。` : ''
+
+    return `已停止优化。${saved}会保留。${failed}下次继续处理未完成的资料。`
   }
 
   if (job?.status !== 'completed') {
@@ -2985,7 +2998,12 @@ async function deleteSource(source: KnowledgeSource) {
                 :disabled="!canOptimizeSearch"
                 @click="optimizeSearch"
               >
-                开始优化
+                {{
+                  searchOptimization?.status === 'cancelled' &&
+                  searchOptimization.operation !== 'restore'
+                    ? '继续优化'
+                    : '开始优化'
+                }}
               </button>
               <button
                 class="knowledge-secondary"
@@ -3005,13 +3023,31 @@ async function deleteSource(source: KnowledgeSource) {
             >
               <AppProgress
                 v-if="searchOptimization.total"
-                :label="searchOptimization.operation === 'restore' ? '正在恢复搜索索引' : '正在优化知识库搜索'"
-                :value="searchOptimization.checked ?? 0"
+                :label="
+                  searchOptimization.operation === 'restore'
+                    ? '正在恢复搜索索引'
+                    : '已优化资料'
+                "
+                :value="
+                  searchOptimization.operation === 'restore'
+                    ? (searchOptimization.checked ?? 0)
+                    : searchOptimization.processed
+                "
                 :total="searchOptimization.total"
                 unit="份"
               />
               <text v-else class="knowledge-muted" role="status">
                 {{ searchOptimization.operation === 'restore' ? '正在统计待恢复的资料…' : '正在统计待优化的资料…' }}
+              </text>
+              <text v-if="pendingSearchOptimization" class="knowledge-muted" role="status">
+                还有 {{ pendingSearchOptimization }} 份待处理。
+              </text>
+              <text
+                v-if="searchOptimization.operation !== 'restore' && searchOptimization.failed"
+                class="knowledge-muted"
+                role="status"
+              >
+                {{ searchOptimization.failed }} 份优化失败，可在本次结束后重试。
               </text>
               <text
                 v-if="!connected || optimizationProgressUnavailable"

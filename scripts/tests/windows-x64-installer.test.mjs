@@ -77,6 +77,7 @@ async function compileFixture(context, options = {}) {
   const {
     fail = false,
     nativeWorker = false,
+    simulateStartupFailure = false,
     interactiveUninstall = false,
     useBundledCompiler = false,
   } = options
@@ -139,10 +140,43 @@ exit 0
   )
 
   if (nativeWorker) {
-    copyFileSync(
-      join(root, 'scripts/windows-native-installer.ps1'),
-      join(staging, 'tools/windows-native-installer.ps1'),
-    )
+    const worker = join(staging, 'tools/windows-native-installer.ps1')
+    copyFileSync(join(root, 'scripts/windows-native-installer.ps1'), worker)
+    if (simulateStartupFailure) {
+      const content = readFileSync(worker, 'utf8')
+      const relay = 'if ($UnicodeLog) {'
+      assert.ok(content.includes(relay))
+      const withRelayFailure = content.replace(
+        relay,
+        () => `
+if ($UnicodeLog -and $Action -eq 'Install' -and $env:CODER_TEST_INSTALLER_STARTUP_FAILURE -eq 'relay') {
+    exit -1073741801
+}
+${relay}`,
+      )
+      const started =
+        "    if ($StartedFile) { [IO.File]::WriteAllText($StartedFile, 'worker') }"
+      assert.ok(content.includes(started))
+      writeFileSync(
+        worker,
+        withRelayFailure.replace(
+          started,
+          () => `
+    if ($Action -eq 'Prepare') {
+        $parentId = (Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $PID").ParentProcessId
+        if ($parentId -ne $InstallerPid) { throw 'Prepare must be launched directly by the wizard.' }
+    }
+    if ($Action -eq 'Install' -and $StartedFile -and $env:CODER_TEST_INSTALLER_STARTUP_FAILURE -eq 'before') {
+        exit -1073741801
+    }
+${started}
+    Add-Content -LiteralPath ($Workspace + '.actions') -Value $Action
+    if ($Action -eq 'Install' -and $StartedFile -and $env:CODER_TEST_INSTALLER_STARTUP_FAILURE -eq 'after') {
+        exit -1073741801
+    }`,
+        ),
+      )
+    }
   }
 
   const { project } = prepareX64InstallerTemplate(staging, configuration, root)
@@ -351,12 +385,15 @@ test('真实日志插件完整显示中文、原生程序输出及失败原因',
   const worker = join(root, 'scripts/windows-native-installer.ps1')
   const message = '首次准备项目依赖，可能需要几分钟…'
   const failure = '下载失败，请检查网络后重试。'
-  const command = new RegExp('nsExec::ExecToLog (.+)')
-    .exec(
-      readFileSync(join(root, 'scripts/windows-x64-installer.nsi'), 'utf8'),
-    )[1]
+  const installerSource = readFileSync(
+    join(root, 'scripts/windows-x64-installer.nsi'),
+    'utf8',
+  )
+  const command = /StrCpy \$WorkerCommand (.+)/
+    .exec(installerSource)[1]
     .replaceAll('${Action}', 'Install')
     .replaceAll('${WorkerArguments}', '')
+  const logArguments = /nsExec::ExecToLog '(.+)'/.exec(installerSource)[1]
 
   mkdirSync(scripts, { recursive: true })
 
@@ -392,12 +429,14 @@ OutFile "${executable}"
 RequestExecutionLevel user
 SilentInstall silent
 Var KeepConfiguration
+Var WorkerCommand
 Section
 InitPluginsDir
 File /oname=$PLUGINSDIR\\coder-native.ps1 "${worker}"
 StrCpy $INSTDIR "${workspace}"
 StrCpy $KeepConfiguration "1"
-nsExec::ExecToStack ${command}
+StrCpy $WorkerCommand ${command}
+nsExec::ExecToStack '${logArguments}'
 Pop $0
 Pop $1
 FileOpen $2 "${output}" w
@@ -545,6 +584,45 @@ test(
     }
   },
 )
+
+test('准备进程直接启动，日志进程启动失败只在安装开始前重试', async (context) => {
+  const { installer, staging, workspace } = await compileFixture(context, {
+    nativeWorker: true,
+    simulateStartupFailure: true,
+  })
+  const install = (stage) =>
+    execute(installer, ['/S', '/D=' + workspace], {
+      env: {
+        ...environment,
+        CODER_CONFIG_DIR: join(staging, 'private'),
+        CODER_TEST_INSTALLER_STARTUP_FAILURE: stage,
+      },
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+      timeout: 30000,
+    })
+
+  await assert.rejects(install('after'), (error) => error.code === 1)
+  assert.equal(existsSync(join(workspace, 'Uninstall-CodeR.exe')), false)
+  const actions = () =>
+    readFileSync(workspace + '.actions', 'utf8')
+      .trim()
+      .split(/\r?\n/)
+  assert.deepEqual(actions(), ['Prepare', 'Install'])
+
+  for (const stage of ['before', 'relay']) {
+    await install(stage)
+  }
+  assert.deepEqual(actions(), [
+    'Prepare',
+    'Install',
+    'Prepare',
+    'Install',
+    'Prepare',
+    'Install',
+  ])
+  assert.ok(existsSync(join(workspace, 'Uninstall-CodeR.exe')))
+})
 
 test(
   '下载失败不显示成功、不登记新安装，也不生成卸载器',

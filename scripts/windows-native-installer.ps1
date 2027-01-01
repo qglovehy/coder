@@ -8,11 +8,13 @@
     [string]$CompletionFile,
     [int]$InstallerPid,
     [switch]$UnicodeLog,
+    [string]$StartedFile,
     [switch]$FunctionsOnly
 )
 
 # Adapt every PowerShell stream for nsExec without changing native program decoding.
 if ($UnicodeLog) {
+    if ($StartedFile) { [IO.File]::WriteAllText($StartedFile, 'relay') }
     $arguments = foreach ($entry in $PSBoundParameters.GetEnumerator()) {
         if ($entry.Key -ne 'UnicodeLog') {
             if ($entry.Value -is [Management.Automation.SwitchParameter]) {
@@ -38,9 +40,10 @@ if ($UnicodeLog) {
     $worker.StartInfo.StandardOutputEncoding = New-Object Text.UTF8Encoding($false)
     $worker.StartInfo.StandardErrorEncoding = New-Object Text.UTF8Encoding($false)
 
+    $workerStarted = $false
     try {
         [IO.File]::WriteAllText($bootstrap, $command, [Text.Encoding]::UTF8)
-        [void]$worker.Start()
+        $workerStarted = $worker.Start()
         $readers = @($worker.StandardOutput, $worker.StandardError)
         $buffers = @((New-Object char[] 1024), (New-Object char[] 1024))
         $pending = @($readers[0].ReadAsync($buffers[0], 0, 1024), $readers[1].ReadAsync($buffers[1], 0, 1024))
@@ -75,10 +78,14 @@ if ($UnicodeLog) {
 
         $worker.WaitForExit()
 
+        # The wizard can bypass the log relay after an OS startup failure, before the script entered.
+        if ($worker.ExitCode -eq -1073741801 -and $StartedFile -and [IO.File]::ReadAllText($StartedFile) -eq 'relay') { exit 2 }
         exit $worker.ExitCode
     } catch {
         $logWriter.WriteLine($_.Exception.Message)
-
+        $reason = $_.Exception.GetBaseException()
+        if (-not $workerStarted -and $StartedFile -and $reason -is [ComponentModel.Win32Exception] -and
+            $reason.NativeErrorCode -in @(8, 14, 1455)) { exit 2 }
         exit 1
     } finally {
         $worker.Dispose()
@@ -532,6 +539,7 @@ if ($FunctionsOnly) { return }
 $nativeExitCode = 1
 
 try {
+    if ($StartedFile) { [IO.File]::WriteAllText($StartedFile, 'worker') }
     if ($ProgressDirectory) { Write-NativeInstallerFile (Join-Path $ProgressDirectory 'coder-process.txt') ([string]$PID) }
     Assert-NativeInstallerTarget $Workspace $ConfigDirectory
 

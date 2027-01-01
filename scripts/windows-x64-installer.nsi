@@ -32,6 +32,7 @@ UninstPage custom un.Options un.SaveOptions
 Var KeepConfiguration
 Var KeepCheckbox
 Var WorkerResult
+Var WorkerCommand
 Var ProgressControl
 Var InstallerPid
 
@@ -82,13 +83,37 @@ Function ExtractCallback
     SendMessage $ProgressControl ${PBM_SETPOS} $0 0
 FunctionEnd
 
-; Both worker commands run in the install thread; the native wizard remains responsive.
-; UnicodeLog gives nsExec UTF-16 output, including npm's network errors.
+!macro RunDirectWorker
+    ClearErrors
+    ExecWait $WorkerCommand $WorkerResult
+    ${If} ${Errors}
+        StrCpy $WorkerResult "error"
+    ${EndIf}
+!macroend
+
 !macro RunWorker Action WorkerArguments
     Delete "$PLUGINSDIR\coder-error.txt"
     DetailPrint "CodeR: ${Action}"
-    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PLUGINSDIR\coder-native.ps1" -UnicodeLog -Action ${Action} -Workspace "$INSTDIR" -KeepConfig $KeepConfiguration -ResultFile "$PLUGINSDIR\coder-error.txt" ${WorkerArguments}'
-    Pop $WorkerResult
+    StrCpy $WorkerCommand '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PLUGINSDIR\coder-native.ps1" -Action ${Action} -Workspace "$INSTDIR" -KeepConfig $KeepConfiguration -ResultFile "$PLUGINSDIR\coder-error.txt" ${WorkerArguments}'
+    !if "${Action}" == "Prepare"
+        ; Preparation only validates the target and closes the old installation.
+        !insertmacro RunDirectWorker
+    !else
+        Delete "$PLUGINSDIR\coder-worker-started.txt"
+        nsExec::ExecToLog '$WorkerCommand -UnicodeLog -StartedFile "$PLUGINSDIR\coder-worker-started.txt"'
+        Pop $WorkerResult
+        ; Either PowerShell failed before the relay entered, or the relay confirmed the worker never entered.
+        ${If} $WorkerResult == "-1073741801"
+        ${AndIfNot} ${FileExists} "$PLUGINSDIR\coder-worker-started.txt"
+            DetailPrint "CodeR: ${Action}, the log relay exited before startup (exit: $WorkerResult)."
+            StrCpy $WorkerResult "2"
+        ${EndIf}
+        ${If} $WorkerResult == "2"
+        ${OrIf} $WorkerResult == "error"
+            DetailPrint "CodeR: ${Action}, retrying without the log relay (exit: $WorkerResult)."
+            !insertmacro RunDirectWorker
+        ${EndIf}
+    !endif
     ${If} $WorkerResult != "0"
         StrCpy $0 "CodeR ${Action} failed (exit: $WorkerResult)."
         ClearErrors

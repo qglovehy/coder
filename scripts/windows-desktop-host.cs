@@ -133,7 +133,8 @@ internal sealed class CodeRDesktop : Form
         var image = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         if (image != null) Icon = image;
         view.Dock = DockStyle.Fill;
-        view.AllowExternalDrop = false;
+        // Let the workbench composer receive files dragged from Windows apps.
+        view.AllowExternalDrop = true;
         Controls.Add(view);
     }
 
